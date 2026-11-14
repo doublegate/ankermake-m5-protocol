@@ -1,0 +1,147 @@
+# Configuration and Docker reference
+
+Config storage, environment variables and Docker deployment detail moved verbatim from AGENTS.md. The always-needed summary stays in `AGENTS.md`.
+
+## Configuration
+
+### Storage Location
+
+- **Linux/macOS:** `~/.config/ankerctl/default.json`
+- **Container:** `/home/ankerctl/.config/ankerctl/` (mounted volume)
+
+### Sensitive Data
+
+- `login.json` and configuration files contain sensitive tokens
+- The `config show` command redacts sensitive values (user_id, auth_token)
+
+### Environment Variables
+
+```bash
+# --- Server ---
+PRINTER_INDEX          # Select/lock active printer (default: 0). When set, also locks the
+                       # web UI printer selector (POST /api/printers/active returns 403)
+FLASK_HOST             # Web server host (default: 127.0.0.1)
+FLASK_PORT             # Web server port (default: 4470)
+FLASK_SECRET_KEY       # Session cookie secret (auto-generated if unset; set for persistence).
+                       # If unset, a random key is generated once and persisted to
+                       # <config_root>/flask_secret.key so it survives restarts.
+UPLOAD_MAX_MB                # Max file upload size in MB (default: 512)
+UPLOAD_MAX_FORM_MEMORY_KB    # Max in-memory form size in KB (default: 512)
+UPLOAD_MAX_FORM_PARTS        # Max multipart form parts (default: 20)
+
+# --- Security ---
+ANKERCTL_API_KEY       # API key for write-operation auth (unset = no auth)
+                       # Takes precedence over key stored in config file
+ANKERCTL_MQTT_CA_CERT  # CA cert path for local MQTT broker TLS verification (same as --mqtt-ca-cert)
+
+# --- Feature Flags ---
+ANKERCTL_DEV_MODE=true   # Enable Debug tab and /api/debug/* endpoints (dev only)
+ANKERCTL_LOG_DIR         # Directory for log files; enables file logging when set
+                         # Default in CLI: /logs if /logs exists, else None
+                         # Default in debug API: /logs
+ANKERCTL_CONSOLE_BUFFER_LINES        # In-memory console log ring buffer size, GET /api/console/logs (default: 2000)
+ANKERCTL_PRINTER_ALERT_BUFFER_SIZE   # In-memory printer alert ring buffer size, GET /api/printer/alerts (default: 100)
+
+# --- Upload Rate ---
+UPLOAD_RATE_MBPS       # Upload speed to printer in Mbit/s (choices: 5, 10, 25, 50, 100)
+                       # Default: 10. Overrides the per-printer config file value.
+
+# --- Apprise Notification Settings (all optional) ---
+APPRISE_ENABLED=true                 # Enable/disable Apprise notifications
+APPRISE_SERVER_URL=http://host:8000  # Apprise API server URL
+APPRISE_KEY=ankerctl                 # Apprise notification key
+APPRISE_TAG=critical                 # Optional tag filter
+
+# Event toggles
+APPRISE_EVENT_PRINT_STARTED=true
+APPRISE_EVENT_PRINT_FINISHED=true
+APPRISE_EVENT_PRINT_FAILED=true
+APPRISE_EVENT_GCODE_UPLOADED=true
+APPRISE_EVENT_PRINT_PROGRESS=true
+
+# Progress settings
+APPRISE_PROGRESS_INTERVAL=25         # Progress interval (%)
+APPRISE_PROGRESS_INCLUDE_IMAGE=false # Attach snapshots to progress notifications
+APPRISE_SNAPSHOT_QUALITY=hd          # 'sd' (848x480), 'hd' (1280x720), 'fhd' (1920x1080)
+APPRISE_SNAPSHOT_FALLBACK=true       # Fallback to G-code preview image when no live snapshot
+APPRISE_SNAPSHOT_LIGHT=false         # Turn printer light on for snapshot duration
+APPRISE_PROGRESS_MAX=0               # Override progress scale divisor (0=auto-detect)
+
+# --- Print History ---
+PRINT_HISTORY_RETENTION_DAYS  # Days to keep history entries (default: 90)
+PRINT_HISTORY_MAX_ENTRIES     # Max history entries (default: 500)
+
+# --- Timelapse ---
+TIMELAPSE_ENABLED=false        # Enable automatic timelapse capture (requires ffmpeg)
+TIMELAPSE_INTERVAL_SEC=30      # Seconds between snapshot captures
+TIMELAPSE_MAX_VIDEOS=10        # Max timelapse videos to keep (oldest pruned first)
+TIMELAPSE_SAVE_PERSISTENT=true # Save assembled videos persistently
+TIMELAPSE_CAPTURES_DIR=/captures  # Directory for timelapse video storage
+TIMELAPSE_LIGHT                # Light control mode: 'snapshot' | 'session' | unset
+                               # 'snapshot': light on, wait 1.5s, shoot, wait 1s, light off
+                               # 'session': light on at capture start, off at finish
+TIMELAPSE_CAMERA_SOURCE=follow # Which camera source feeds the timelapse capture (default: follow active camera)
+
+# --- Home Assistant MQTT Discovery ---
+HA_MQTT_ENABLED=false          # Enable HA MQTT Discovery integration
+HA_MQTT_HOST=localhost         # HA MQTT broker host
+HA_MQTT_PORT=1883              # HA MQTT broker port
+HA_MQTT_USER                   # MQTT broker username (optional)
+HA_MQTT_PASSWORD               # MQTT broker password (optional)
+HA_MQTT_DISCOVERY_PREFIX=homeassistant  # HA discovery prefix
+HA_MQTT_TOPIC_PREFIX=ankerctl  # State/command topic prefix
+HA_BASE_URL=http://homeassistant.local:8123  # HA REST API base URL for MJPEG camera auto-registration
+HA_TOKEN=<long-lived-token>                  # HA long-lived access token (Profile → Long-Lived Access Tokens)
+
+# --- Filament Service (swap wizard / quick extrude-retract defaults, all optional) ---
+# All of these are also stored per-config (not just env) and editable at
+# Filaments tab -> Filament Service, or via GET/POST /api/settings/filament-service.
+FILAMENT_ALLOW_LEGACY_SWAP=false          # Default state of the "guided automatic swap" toggle
+FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C=180   # Default manual-swap preheat temp
+FILAMENT_QUICK_MOVE_LENGTH_MM=40          # Default quick extrude/retract length
+FILAMENT_SWAP_PRIME_LENGTH_MM=10          # Default prime length before unload
+FILAMENT_SWAP_UNLOAD_LENGTH_MM=40         # Default unload length
+FILAMENT_SWAP_LOAD_LENGTH_MM=120          # Default load length
+FILAMENT_SWAP_HOME_PAUSE_S=70             # Pause after Home-All before Z-lift/park move
+                                          # (legacy alias: FILAMENT_SWAP_HOME_SETTLE_S)
+
+# Advanced swap-wizard timing/thresholds (module-level constants in web/__init__.py;
+# also overridable via the local JSON file exposed at
+# GET/POST /api/settings/filament-service/advanced[/open]):
+FILAMENT_SWAP_HOME_READY_TEMP_C=180       # Min nozzle temp considered "ready" before homing move
+FILAMENT_SWAP_COOLDOWN_DELAY_S=0.75       # Delay before issuing cooldown after swap/cancel
+FILAMENT_SWAP_MOTION_SETTLE_S=1.0         # Settle time after a motion command before the next step
+FILAMENT_SWAP_PARK_MIN_TRAVEL_MM=250.0    # Minimum XY travel considered a valid park move
+FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S=3.0 # Timeout waiting for MQTT ack of a target-temp command
+FILAMENT_SERVICE_TEMP_MAX_AGE_S=15.0      # Max age of a cached temperature reading before re-polling
+```
+
+## Docker
+
+### Build and Run
+
+```bash
+docker compose up                    # Build and start
+docker compose up --build            # Force rebuild
+docker compose down                  # Stop
+```
+
+### Docker Networking
+
+**CRITICAL:** Docker deployment requires `network_mode: host` due to PPPP's asymmetric UDP protocol. This currently limits Docker support to Linux hosts only.
+
+### Multi-Architecture Support
+
+CI builds for: `linux/arm/v7`, `linux/arm64`, `linux/amd64`
+
+### Volume Mounts
+
+- Configuration: `/home/ankerctl/.config/ankerctl` (maps to host config)
+- SSL certificates: `/app/ssl`
+- Log files: `/logs` (mapped when `ANKERCTL_LOG_DIR=/logs`)
+- Timelapse captures: `/captures` (mapped when using `TIMELAPSE_CAPTURES_DIR=/captures`)
+
+### Health Check
+
+`GET /api/health` returns `{"status": "ok"}` with HTTP 200. No auth required.
+The `HEALTHCHECK` in `Dockerfile` resolves `FLASK_HOST` (`0.0.0.0`/`::` → `127.0.0.1`).

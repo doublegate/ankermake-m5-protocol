@@ -1,0 +1,216 @@
+# Web API, services and service framework
+
+Web API auth rules, per-printer service instances, per-service notes and the service framework, moved verbatim from AGENTS.md. The always-needed summary stays in `AGENTS.md`.
+
+## Web API Reference
+
+All endpoints are served by `web/__init__.py` (HTTP routes plus a handful of WebSocket routes —
+re-grep `web/__init__.py` for `@app\.(get|post|put|delete)` / `@sock\.route` rather
+than trusting a hardcoded count, since this list changes often). Authentication is enforced by
+the `_check_api_key()` before-request middleware when `ANKERCTL_API_KEY` (or a config-file key)
+is set.
+
+**Multi-printer routing:** almost every endpoint below accepts an optional `?printer_index=N`
+query parameter (resolved by `_requested_printer_index()`) that scopes the request to a specific
+configured printer, independent of whichever printer is globally "active" in the navbar. Always
+prefer this over assuming the active printer — several past bugs (see project memory / CHANGELOG)
+came from endpoints silently falling back to the global active index instead of the requested one.
+
+### Authentication Rules
+
+- **GET/HEAD/OPTIONS requests** are unauthenticated by default (read-only).
+- **POST / PUT / DELETE requests** always require auth (session cookie, `X-Api-Key` header, or `?apikey=` param) once a key is configured. There is no setup-time exemption anymore — if a key is already configured, even the setup endpoints (`/api/ankerctl/config/upload`, `/api/ankerctl/config/login`) require it. If no key is configured at all, everything is open (backwards compatible).
+- **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/__init__.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
+- **All `/api/debug/*` paths** require auth (prefix match), regardless of method.
+- **All `/api/timelapse/*` and `/api/timelapse-snapshot/*` paths** require auth (prefix match) **for every method, including GET** — downloading a timelapse video or snapshot is not anonymous when a key is configured.
+- **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
+- **All WebSocket routes** (`/ws/*`) enforce auth inline via `_validate_ws_auth()` when a key is configured — Flask's `before_request` does not gate WebSocket upgrade requests, so every `@sock.route` handler checks explicitly. This applies to all five WS routes, not just `/ws/ctrl`.
+
+### Endpoint list
+
+The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:
+
+```bash
+grep -nE '@app\.(get|post|put|delete)|@sock\.route' web/__init__.py   # routes; protected GET paths: _PROTECTED_GET_PATHS in the same file
+```
+
+## Web Services Reference
+
+All services are registered in `register_services()` in `web/__init__.py` and managed by
+`ServiceManager` (in `web/lib/service.py`). Always access services via `app.svc.borrow("name")`.
+Per-service methods and attributes are in the source files named in each subsection below.
+
+**Per-printer service instances:** `MqttQueue`, `PPPPService`, and `VideoQueue` are instantiated
+**once per supported printer**, not as global singletons. `register_services()` computes the set
+of supported printer indexes from the config on every reload/printer-switch and registers/starts
+one instance per index, named with an index suffix:
+
+| Service class | Registered name | Registered for |
+|---|---|---|
+| `MqttQueue` | `mqttqueue:<printer_index>` | Every printer whose model is not in `UNSUPPORTED_PRINTERS` |
+| `PPPPService` | `pppp:<printer_index>` | Every camera-supported printer (i.e. not in `PRINTERS_WITHOUT_CAMERA`) |
+| `VideoQueue` | `videoqueue:<printer_index>` | Every camera-supported printer |
+| `FileTransferService` | `filetransfer` | Singleton (one shared upload pipeline for all printers) |
+
+A handful of unqualified legacy names (`"mqttqueue"`, `"pppp"`, `"videoqueue"`) are still
+recognized as fallback aliases for printer index 0 in a few lookup helpers, but new code should
+resolve the indexed name via `mqtt_service_name(idx)` / `pppp_service_name(idx)` /
+`video_service_name(idx)` (all defined near the top of `web/__init__.py`) rather than hardcoding
+the bare name. Route handlers resolve `printer_index` per-request via `_requested_printer_index()`
+(honors `?printer_index=`, falls back to the globally active printer) — see "Multi-printer
+routing" in the Web API Reference.
+
+Switching the active printer (`POST /api/printers/active`) or reloading config
+(`GET /api/ankerctl/server/reload`) calls `register_services()` again, which registers newly
+supported printers, unregisters printers that dropped out of config, and leaves already-running
+per-printer services alone (so an in-progress print/timelapse on a non-active printer is not
+interrupted by switching the UI to a different printer).
+
+**Unsupported-device guard:** models listed in `UNSUPPORTED_PRINTERS` (e.g. the eufyMake E1 UV
+printer, model `V8260`) never get a `MqttQueue`/`PPPPService`/`VideoQueue` registered, and all
+`/api/printer/*`, `/api/files/*`, `/api/filaments*` requests scoped to that printer index are
+rejected with 503 by the `_block_unsupported_device` before-request hook — this runs before auth,
+so the block applies even to unauthenticated requests.
+
+### MqttQueue (`web/service/mqtt.py`)
+
+Core service that drives print state for one printer. One instance per supported printer index
+(constructor takes `printer_index`); registered as `mqttqueue:<printer_index>`.
+
+**Lifecycle:** `worker_init()` creates sub-services (PrintHistory, TimelapseService,
+HomeAssistantService). `worker_start()` opens the MQTT connection. `worker_run()` polls
+for messages every 100ms.
+
+**Key public methods:** `send_gcode(gcode)`, `send_home(axis)`, `send_print_control(value)`,
+`send_auto_leveling()`, `start_stored_file(...)`, `get_z_offset_state()` / `refresh_z_offset()` /
+`wait_for_z_offset_target()`, `mark_pending_print_start(...)`, `get_stored_file_preview_url(...)`,
+`start_timelapse_for_current_print()` / `pause_.../resume_.../stop_.../dismiss_timelapse_start_offer()`,
+`set_gcode_layer_count(count)`, `simulate_event(type, payload)`, `set_debug_logging(enabled)`,
+`get_state()`, `reset_reconnect_backoff()`.
+
+**Properties:** `is_printing` (bool), `is_preparing_print` (bool), `has_pending_print_start` (bool),
+`history` (PrintHistory), `timelapse` (TimelapseService), `ha` (HomeAssistantService),
+`last_message_time`, `nozzle_temp` / `nozzle_temp_target`, `z_offset_mm`.
+
+**MQTT state machine (ct=1000):**
+
+| value | Action |
+|-------|--------|
+| `1` | Print active — records start in history, starts timelapse, sends EVENT_PRINT_STARTED |
+| `0` | Print ended — if stop was requested: record fail/cancelled; else: record finish, sends EVENT_PRINT_FINISHED |
+| `2` | Print paused (no internal state change; ct=1008 value=2 triggers this) |
+| `8` | Printer-side abort (touchscreen cancel) — record fail with reason "aborted" |
+
+**Progress scale:** ct=1001 `progress` field is on a 0-10000 scale. `_normalize_progress()` converts to 0-100 (divides by 100). Frontend divides by 100 directly.
+
+**Layer count:** ct=1052 provides `real_print_layer` and `total_layer`. If `_gcode_layer_count` is set (from GCode header), `total_layer` is overridden before forwarding to WebSocket.
+
+**Nozzle temperature ceiling:** `_hotend_nozzle_max_c()` (module-level helper in `web/__init__.py`,
+not on `MqttQueue` itself) resolves the effective max nozzle temperature per printer — see the
+All-Metal Hotend note under Filament Profiles below. All server-side code paths that set a nozzle
+target (GCode send, filament-profile apply, Filament Service preheat/manual-swap) clamp through
+this helper rather than trusting the caller-supplied value.
+
+### PPPPService (`web/service/pppp.py`)
+
+Manages the LAN (PPPP) connection for one printer. One instance per camera-supported printer index
+(constructor takes `printer_index`); registered as `pppp:<printer_index>`. Reference-counted:
+started when first `borrow()`ed. Key: `connected` (bool), `api_command(commandType, **kwargs)`,
+`await_connected()`. The module also exposes a `reserve_session(printer_index)` context manager
+(not a method on the class) that `FileTransferService` uses to exclusively stop/restart this
+service for the duration of a GCode upload, so the upload doesn't race the printer's single PPPP
+session slot against an active video/timelapse session.
+
+### VideoQueue (`web/service/video.py`)
+
+H.264 video from printer camera over PPPP channel 1. One instance per camera-supported printer
+index; registered as `videoqueue:<printer_index>`.
+Key methods: `api_light_state(bool)`, `api_video_profile(id)`, `viewer_connected()` /
+`viewer_disconnected()` (ref-counted), `set_video_enabled(bool)`, `set_timelapse_enabled(bool)`,
+`request_live_recovery()`.
+Video profiles: `"sd"` (848×480), `"hd"` (1280×720, default), `"fhd"` (1920×1080, snapshot-only).
+Stall detection: no frames for 5 seconds → soft restart; after 3 consecutive failures → `ServiceRestartSignal`.
+
+### FileTransferService (`web/service/filetransfer.py`)
+
+GCode upload pipeline. Singleton, registered as `"filetransfer"` (shared across all printers;
+each call takes an explicit `printer_index`). Calls `patch_gcode_time()`,
+`extract_layer_count()`, and `pppp_send_file()`. Progress streamed via `/ws/upload`. `send_bytes()`
+is the same pipeline used by History's "reprint" action.
+
+### PrintHistory (`web/service/history.py`)
+
+SQLite print log (`~/.config/ankerctl/history.db`, one shared file across all printers). Not a
+`Service` — accessed via `mqtt.history`.
+Schema: `id, filename, printer_index, status, started_at, finished_at, duration_sec, progress,
+failure_reason, task_id, archive_relpath, archive_size, preview_url`.
+Status values: `started`, `finished`, `failed`, `interrupted`.
+Placeholder filenames ignored: `"unknown"`, `"unknown.gcode"`, `""`.
+`archive_upload()` saves the uploaded GCode + a thumbnail (`get_archive_path()`/`get_thumbnail_path()`);
+`POST /api/history/<id>/reprint` re-sends the archived GCode through `FileTransferService`.
+Because all configured printers share one history DB, most read/write methods accept a
+`printer_index` filter — always scope by it explicitly rather than assuming a single-printer DB.
+
+### TimelapseService (`web/service/timelapse.py`)
+
+Periodic JPEG snapshots assembled into MP4. Not a `Service` — accessed via `mqtt.timelapse`.
+FPS formula: `max(1, min(30, ceil(frame_count / 30)))` (targets ~30-second videos).
+Resume window: 60 min after `finish_capture(final=False)` — same filename restarts reuse frames.
+Persistent frames: `TIMELAPSE_CAPTURES_DIR/in_progress/<name>_<ts>/` with `.meta` sidecar (survives restarts).
+
+### HomeAssistantService (`web/service/homeassistant.py`)
+
+External MQTT broker connection for HA Discovery. Not a `Service` — accessed via `mqtt.ha`.
+Publishes: sensors (progress, status, temps, speed, layer, filenames, time), binary sensors
+(mqtt_connected, pppp_connected), Printer Light switch (bidirectional), Camera (MJPEG).
+Topics: `<HA_MQTT_TOPIC_PREFIX>/<printer_sn>/state` (JSON), `.../availability`, `.../light/set`.
+
+### FilamentStore (`web/service/filament.py`)
+
+SQLite filament profiles (`~/.config/ankerctl/filament.db`). Not a `Service` — attached as `app.filaments`.
+Pre-seeded with 4 defaults (PLA, PETG, ABS, TPU). Schema includes: name, brand, material, color,
+nozzle/bed temps (first-layer and other-layer), flow rate, diameter, pressure advance, speeds,
+cooling, seam, scarf, retract, wipe settings, and notes.
+Schema auto-migrates on startup (`ALTER TABLE`). Supports: `list_all()`, `get()`, `create()`, `update()`, `delete()`, `duplicate()`.
+
+## Service Framework (`web/lib/service.py`)
+
+### Service Base Class
+
+`Service` extends `threading.Thread`. The background thread calls lifecycle methods:
+
+| Method | When called |
+|--------|------------|
+| `worker_init()` | Once on thread start (before any state transitions) |
+| `worker_start()` | Each time service transitions Stopped → Running |
+| `worker_run(timeout)` | Repeatedly while Running |
+| `worker_stop()` | Each time service transitions Running → Stopped |
+
+**States:** `Starting` → `Running` → `Stopping` → `Stopped`
+
+**Signals:** Raise `ServiceRestartSignal` from `worker_run()` to trigger a clean restart.
+
+**Notify pattern:** `self.notify(data)` broadcasts `data` to all registered handlers
+(appended to `self.handlers`). Used by `ServiceManager.stream()` to feed WebSocket queues.
+
+### ServiceManager
+
+Ref-counted lifecycle manager. The `svcs` dict holds service instances.
+
+```python
+# Safe service access (use this pattern everywhere in Flask routes)
+with app.svc.borrow("mqttqueue") as mqtt:
+    state = mqtt.get_state()
+    mqtt.send_gcode("G28")
+
+# Non-blocking read (does not wait for service to start)
+pppp = app.svc.get("pppp", ready=False)
+# ... use pppp ...
+app.svc.put("pppp")
+
+# Raw dict access without ref-counting (read-only, no lifecycle effect)
+vq = app.svc.svcs.get("videoqueue")
+```
+
+**Warning:** Accessing a service attribute outside the `with borrow()` block is a
+use-after-release bug — the service may have been stopped.
