@@ -62,66 +62,7 @@ or `libflagship`; the suite was verified green at the adoption point (519 passed
  - Removed a stray empty second `## [Unreleased]` heading from this file. Two such headings
    make the `#unreleased` anchor ambiguous and invite entries being added to the buried one,
    where nobody would see them.
-
-## [1.0.0] - 2026-04-13
-
-### Added
- - External camera feed support (RTSP, HTTP, MJPEG) configurable in Setup tab
- - Snapshot gallery with timelapse integration — manual snapshots archived per print
- - Guided automatic filament swap flow: homes, raises Z, parks, heats, unloads, prompts, loads, purges, cools
- - Per-printer timelapse settings
- - Timelapse pause / resume / stop controls for running captures
- - Snapshot collection browser with individual file download and delete
- - Local G-Code archiving with reprint support from History
- - G-Code thumbnails in History, thumb drive, and printer storage lists
- - Selective delete of individual History entries
- - Filament state indicator on Home page
- - Print-complete alerts via notification path
- - Setup page with Windows launcher `.bat` download
- - Slicer login cache auto-import (OrcaSlicer / EufyMake Studio / PrusaSlicer)
- - Collapsible Home page console viewer
- - Camera frame API endpoint for live JPEG capture (`/api/camera/frame`)
- - Print-state lock on G-Code page (file lists do not refresh while printing)
- - Apprise notification integration with full web UI configuration
- - Email/password login flow as alternative to `login.json` import with CAPTCHA support
- - Home Assistant MQTT Discovery integration
- - Print history with SQLite backend, reprint support, and thumbnail previews
- - Bed level map heatmap with before/after comparison in Setup tab
-
-### Security
- - SSRF closed: External camera URLs validated against an allowlist (`http`, `https`, `rtsp`, `rtmp`) before being passed to ffmpeg
- - Auth gap closed: `GET /api/settings/camera` now requires authentication
- - Injection fix: Newlines and null bytes rejected in Windows launcher `install_dir`
- - XSS fix: Auto-leveling progress value escaped before DOM insertion (CodeQL #21)
- - Stack trace exposure fix: Exception object no longer flows into login error response (CodeQL #25)
- - ReDoS fix: HTML tag stripping regex quantifier bounded to prevent polynomial backtracking (CodeQL #24)
- - `GET /api/settings/mqtt` and `GET /api/notifications/settings` now require auth
- - `/ws/ctrl` WebSocket enforces API key auth inline
- - Timelapse endpoints have path traversal protection
-
-### Fixed
- - Race condition: `_viewer_count` in VideoQueue protected by threading lock
- - Resource leak: Partial MP4 deleted on ffmpeg assembly failure
- - Thread safety: Capture thread join timeout increased to exceed ffmpeg snapshot timeout
- - Ghost temperature flicker: MQTT parser correctly preserves `0°C` cooldown targets
- - PPPP status correctly shows yellow when using stale fallback IP
- - History not saving when prints start in close succession
- - PPPP live video stalls and recovery log noise
- - Stop button freeze and active-print cancel reliability
- - Homing buttons now match official app MQTT payloads
- - MQTT disconnected false-positive on second printer
- - Timelapse delete now removes matching snapshot collection
- - `multiprocessing.Queue` replaced with `queue.Queue` in service framework
- - HomeAssistantService heartbeat thread leak on MQTT reconnect
- - `/ws/ctrl` handler now catches all connection and parse errors gracefully
-
-## [1.0.1] - 2026-04-14
-
-### Fixed
- - Dead message overwrite in filament swap start (legacy path message was silently discarded)
- - Duplicate state update call in filament swap unload phase (first call was never visible)
- - Degree symbol inconsistency in filament swap status messages (`C` → `°C`)
- - ffmpeg stderr no longer leaks embedded URL credentials in camera capture error responses
+ - Moved `1.0.1` (2026-04-14) and `1.0.0` (2026-04-13) into reverse-chronological order below `1.10.0` so `1.11.1` sits at the top of the released versions.
 
 ## [1.11.1] - 2026-08-21
 
@@ -249,6 +190,66 @@ or `libflagship`; the suite was verified green at the adoption point (519 passed
  - Viewer-count underflow is logged instead of being silently hidden
  - Follow-up test and behavior fixes for video, auth, snapshot, and history flows
  - Removed the unused `MjpegHub` service that was never wired into the runtime
+
+## [1.0.1] - 2026-04-14
+
+### Fixed
+ - Dead message overwrite in filament swap start (legacy path message was silently discarded)
+ - Duplicate state update call in filament swap unload phase (first call was never visible)
+ - Degree symbol inconsistency in filament swap status messages (`C` → `°C`)
+ - ffmpeg stderr no longer leaks embedded URL credentials in camera capture error responses
+
+## [1.0.0] - 2026-04-13
+
+### Added
+ - External camera feed support (RTSP, HTTP, MJPEG) configurable in Setup tab
+ - Snapshot gallery with timelapse integration — manual snapshots archived per print
+ - Guided automatic filament swap flow: homes, raises Z, parks, heats, unloads, prompts, loads, purges, cools
+ - Per-printer timelapse settings
+ - Timelapse pause / resume / stop controls for running captures
+ - Snapshot collection browser with individual file download and delete
+ - Local G-Code archiving with reprint support from History
+ - G-Code thumbnails in History, thumb drive, and printer storage lists
+ - Selective delete of individual History entries
+ - Filament state indicator on Home page
+ - Print-complete alerts via notification path
+ - Setup page with Windows launcher `.bat` download
+ - Slicer login cache auto-import (OrcaSlicer / EufyMake Studio / PrusaSlicer)
+ - Collapsible Home page console viewer
+ - Camera frame API endpoint for live JPEG capture (`/api/camera/frame`)
+ - Print-state lock on G-Code page (file lists do not refresh while printing)
+ - Apprise notification integration with full web UI configuration
+ - Email/password login flow as alternative to `login.json` import with CAPTCHA support
+ - Home Assistant MQTT Discovery integration
+ - Print history with SQLite backend, reprint support, and thumbnail previews
+ - Bed level map heatmap with before/after comparison in Setup tab
+
+### Security
+ - SSRF closed: External camera URLs validated against an allowlist (`http`, `https`, `rtsp`, `rtmp`) before being passed to ffmpeg
+ - Auth gap closed: `GET /api/settings/camera` now requires authentication
+ - Injection fix: Newlines and null bytes rejected in Windows launcher `install_dir`
+ - XSS fix: Auto-leveling progress value escaped before DOM insertion (CodeQL #21)
+ - Stack trace exposure fix: Exception object no longer flows into login error response (CodeQL #25)
+ - ReDoS fix: HTML tag stripping regex quantifier bounded to prevent polynomial backtracking (CodeQL #24)
+ - `GET /api/settings/mqtt` and `GET /api/notifications/settings` now require auth
+ - `/ws/ctrl` WebSocket enforces API key auth inline
+ - Timelapse endpoints have path traversal protection
+
+### Fixed
+ - Race condition: `_viewer_count` in VideoQueue protected by threading lock
+ - Resource leak: Partial MP4 deleted on ffmpeg assembly failure
+ - Thread safety: Capture thread join timeout increased to exceed ffmpeg snapshot timeout
+ - Ghost temperature flicker: MQTT parser correctly preserves `0°C` cooldown targets
+ - PPPP status correctly shows yellow when using stale fallback IP
+ - History not saving when prints start in close succession
+ - PPPP live video stalls and recovery log noise
+ - Stop button freeze and active-print cancel reliability
+ - Homing buttons now match official app MQTT payloads
+ - MQTT disconnected false-positive on second printer
+ - Timelapse delete now removes matching snapshot collection
+ - `multiprocessing.Queue` replaced with `queue.Queue` in service framework
+ - HomeAssistantService heartbeat thread leak on MQTT reconnect
+ - `/ws/ctrl` handler now catches all connection and parse errors gracefully
 
 ## [0.9.0] - 2023-04-17
 
