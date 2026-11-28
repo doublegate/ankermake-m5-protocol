@@ -35,6 +35,9 @@ ANKERCTL_API_KEY       # API key for write-operation auth (unset = no auth)
 ANKERCTL_MQTT_CA_CERT  # CA cert path for local MQTT broker TLS verification (same as --mqtt-ca-cert)
 
 # --- Feature Flags ---
+ANKERCTL_ENV_OVERRIDES_CONFIG=0  # 1/true/yes: a set TIMELAPSE_*, HA_MQTT_* or FILAMENT_* (config-backed)
+                                 # variable wins over the value stored in default.json. Default 0
+                                 # keeps the config file winning (changes in v2.0.0); see below.
 ANKERCTL_DEV_MODE=true   # Enable Debug tab and /api/debug/* endpoints (dev only)
 ANKERCTL_LOG_DIR         # Directory for log files; enables file logging when set
                          # Default in CLI: /logs if /logs exists, else None
@@ -121,6 +124,18 @@ FILAMENT_SERVICE_TEMP_MAX_AGE_S=15.0      # Max age of a cached temperature read
 ignored: the default is used and a warning naming the variable is logged once. It never
 raises, so a typo in `.env` cannot stop the server from starting or fail a request. New
 numeric variables must use the same helpers.
+
+**Config file vs environment.** The timelapse, Home Assistant MQTT (`HA_MQTT_*`, not
+`HA_MQTT_TOPIC_PREFIX`) and filament-service variables above are only *defaults* for
+settings stored in `default.json` (`CONFIG_ENV_VARS` in `cli/model.py`). Once a setting has
+been written to the file (any `config import`/`login`, or a save from the web UI), the file
+value wins and a later change to the variable has no effect. ankerctl now logs a warning,
+once per variable, when a set variable differs from the stored value it is shadowed by
+(names only, never values). Set `ANKERCTL_ENV_OVERRIDES_CONFIG=1` to make a set, non-empty,
+parseable variable win instead; web-UI edits to those settings are then replaced by the
+environment value on the next load, and a later save writes that value to the file. The
+default flips to environment-wins in v2.0.0. `ANKERCTL_API_KEY`, `UPLOAD_RATE_MBPS`,
+`APPRISE_*`, `HA_BASE_URL` and `HA_TOKEN` already prefer the environment.
 
 ## Docker
 

@@ -13,6 +13,18 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+ - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
+   filament-service environment variable win over the value already stored in
+   `default.json`. Off by default; the default changes in v2.0.0.
+
+### Changed
+
+ - ankerctl now logs a warning, once per variable, when such an environment variable is set
+   but ignored because the config file holds a different value. Previously the variable was
+   silently ignored.
+
 ### Fixed
 
  - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
