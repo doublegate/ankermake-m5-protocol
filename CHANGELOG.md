@@ -18,6 +18,11 @@ point at that repository. 1.11.2 is the first release of this fork
  - **Home Assistant entities no longer flap to `unavailable` while a printer is idle.** The
    silent-printer MQTT watchdog restart now keeps the HA bridge connected and tears it down
    only on a real stop or a failed reconnect (Django1982 PR #124 by Ron Schaeffer).
+ - **The Home Assistant `MQTT connected` and `PPPP connected` sensors report real link state.**
+   `mqtt_connected` turns on with the first message from the printer (it was set while the
+   broker link was still coming up and dropped), state updated before the HA broker connects
+   is published on connect, and the PPPP service now reports `pppp_connected` (Django1982
+   PR #128 by Ron Schaeffer).
 
 ## [1.11.2] - 2026-11-28
 

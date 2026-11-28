@@ -389,3 +389,84 @@ def test_rapid_reconnect_no_thread_leak():
     svc._stop_event.set()
     if svc._availability_thread:
         svc._availability_thread.join(timeout=2)
+
+
+def test_update_state_before_connect_is_cached_and_published_on_connect(monkeypatch):
+    """An update made while the broker link is still coming up (connect_async)
+    must not be dropped: it is cached and published once connected."""
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    monkeypatch.setattr(svc, "_register_ha_mjpeg_camera", lambda: None)
+    monkeypatch.setattr(
+        "web.service.homeassistant.threading.Thread",
+        lambda *a, **k: SimpleNamespace(start=lambda: None, is_alive=lambda: False, join=lambda timeout=None: None),
+    )
+    client = FakeMQTTClient()
+    svc._client = client
+    svc._connected = False
+
+    svc.update_state(mqtt_connected=True)
+    assert svc._state["mqtt_connected"] is True
+    assert not any(t.endswith("/state") for t, *_ in client.published)
+
+    svc._on_connect(client, None, None, 0)
+
+    states = [json.loads(p) for t, p, *_ in client.published if t.endswith("/state")]
+    assert states and states[-1]["mqtt_connected"] is True
+
+
+def test_on_connect_replay_does_not_wait_for_service_lock(monkeypatch):
+    """stop() holds _lock while loop_stop() joins paho's network thread, which runs
+    _on_connect(). The on-connect state replay must therefore never take _lock, or
+    stop() during a (re)connect deadlocks (adaptation of Django1982 PR #128)."""
+    import threading
+
+    real_thread = threading.Thread  # the patch below replaces it module-wide
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    monkeypatch.setattr(svc, "_register_ha_mjpeg_camera", lambda: None)
+    monkeypatch.setattr(
+        "web.service.homeassistant.threading.Thread",
+        lambda *a, **k: SimpleNamespace(start=lambda: None, is_alive=lambda: False, join=lambda timeout=None: None),
+    )
+    client = FakeMQTTClient()
+    svc._client = client
+
+    done = threading.Event()
+    with svc._lock:  # what stop() holds while joining the paho thread
+        worker = real_thread(target=lambda: (svc._on_connect(client, None, None, 0), done.set()), daemon=True)
+        worker.start()
+        assert done.wait(timeout=2), "_on_connect() blocked on _lock"
+    worker.join(timeout=2)
+    assert any(t.endswith("/state") for t, *_ in client.published)
+
+
+def test_connect_replay_cannot_overwrite_newer_state(monkeypatch):
+    """The on-connect replay (paho thread) and a concurrent update_state() must not
+    leave an older snapshot as the last retained state (from ronschaeffer b9bc109)."""
+    import threading
+    import time as _time
+    import web.service.homeassistant as ha_module
+
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    client = FakeMQTTClient()
+    svc._client = client
+    svc._connected = True
+    svc._state["mqtt_connected"] = False
+
+    real_dumps = ha_module.json.dumps
+    worker = {}
+
+    def slow_first_dumps(obj, *args, **kwargs):
+        out = real_dumps(obj, *args, **kwargs)
+        if "t" not in worker:
+            # Replay has snapshotted the old state; a worker updates meanwhile.
+            worker["t"] = threading.Thread(target=lambda: svc.update_state(mqtt_connected=True))
+            worker["t"].start()
+            _time.sleep(0.2)
+        return out
+
+    monkeypatch.setattr(ha_module.json, "dumps", slow_first_dumps)
+    svc._publish_state()  # the replay
+    worker["t"].join(timeout=5)
+
+    states = [json.loads(p) for t, p, *_ in client.published if t == "ankerctl/SN123/state"]
+    assert states[-1]["mqtt_connected"] is True
