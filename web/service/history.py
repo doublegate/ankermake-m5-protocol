@@ -1,6 +1,7 @@
 """Print history service backed by SQLite."""
 
 import contextlib
+import errno
 import os
 import sqlite3
 import threading
@@ -11,8 +12,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import cli.util
+from web.lib.sqlite_recovery import is_corruption, quarantine_database
 
 log = logging.getLogger("history")
+
+# Free space to keep on the archive's filesystem after storing an upload (the SD card on a Pi).
+_ARCHIVE_MIN_FREE_BYTES = 64 * 1024 * 1024
 
 
 _DEFAULT_RETENTION_DAYS = 90
@@ -82,25 +87,21 @@ class PrintHistory:
         return os.path.join(os.path.dirname(os.path.abspath(db_path)), "gcode_archive")
 
     def _recreate_db_after_corruption(self, exc):
+        """Replace the database only for genuine corruption, keeping the old files.
+
+        Transient errors (locked, read-only, disk full, I/O) are re-raised untouched: the data
+        on disk is intact, and deleting it is the one unrecoverable response.
+        """
         db_path = os.fspath(self._db_path)
-        if db_path == ":memory:":
+        if db_path == ":memory:" or not is_corruption(exc):
             raise exc
-        log.warning(f"History: database corruption detected at {db_path}: {exc}. Recreating database.")
-        try:
-            if self._conn is not None:
-                try:
-                    self._conn.close()
-                except Exception:
-                    pass
-                self._conn = None
-            os.unlink(db_path)
-        except FileNotFoundError:
-            pass
-        for suffix in ("-wal", "-shm"):
+        if self._conn is not None:
             try:
-                os.unlink(db_path + suffix)
-            except FileNotFoundError:
+                self._conn.close()
+            except Exception:
                 pass
+            self._conn = None
+        quarantine_database(db_path, "History")
 
     def _open_connection(self):
         """Open (or reopen) the persistent SQLite connection."""
@@ -263,16 +264,29 @@ class PrintHistory:
         archive_dir = self._ensure_archive_dir()
         if not archive_dir:
             return None
-        payload = bytes(data or b"")
-        if not payload:
+        # Write the caller's buffer as-is: bytes(data) used to copy the whole upload again.
+        if not data:
             raise ValueError("Cannot archive an empty GCode upload")
+        size = len(data)
+        free = shutil.disk_usage(archive_dir).free
+        if free < size + _ARCHIVE_MIN_FREE_BYTES:
+            raise OSError(
+                errno.ENOSPC,
+                f"Not archiving {size} bytes: {free} bytes free in {archive_dir}, "
+                f"keeping at least {_ARCHIVE_MIN_FREE_BYTES} in reserve",
+            )
 
         safe_name = self._sanitize_archive_filename(filename)
         stored_name = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
         archive_path = os.path.join(archive_dir, stored_name)
-        with open(archive_path, "wb") as fh:
-            fh.write(payload)
-        thumbnail_bytes = cli.util.extract_gcode_thumbnail(payload)
+        try:
+            with open(archive_path, "wb") as fh:
+                fh.write(data)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(archive_path)  # never leave a truncated archive behind
+            raise
+        thumbnail_bytes = cli.util.extract_gcode_thumbnail(data)
         if thumbnail_bytes:
             thumbnail_path = self._thumbnail_abspath(self._thumbnail_relpath(stored_name))
             if thumbnail_path:
@@ -280,7 +294,7 @@ class PrintHistory:
                     fh.write(thumbnail_bytes)
         return {
             "archive_relpath": stored_name,
-            "archive_size": len(payload),
+            "archive_size": size,
         }
 
     def _archive_abspath(self, archive_relpath):

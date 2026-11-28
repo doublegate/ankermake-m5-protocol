@@ -267,23 +267,31 @@ capture is configurable. Frames and manual snapshots share the **Snapshots** gal
 
 ## Networking and firewalls
 
-PPPP is asymmetric UDP, so a stateful firewall will silently drop the printer's replies
-unless you allow its ports. `ankerctl` binds predictable local ports specifically to make
-this a static rule rather than a guessing game.
+PPPP is asymmetric UDP. Each LAN session, IP probe and discovery broadcast uses its own
+OS-assigned local UDP port and talks to the printer's UDP `32108`; a session accepts packets
+only from the printer it opened. That lets one printer record a timelapse while another
+receives an upload, and LAN search work while video streams. (Earlier versions bound every
+socket to local `32108` with `SO_REUSEADDR`, so sockets stole each other's replies; upstream
+Django1982 PR #110 replaced that design.)
 
-With `ufw`, allow UDP `32108` for PPPP and LAN discovery, and TCP `4470` for the web UI and
-slicer uploads — run these as root:
+A stateful firewall normally passes replies to directed requests. Replies to the discovery
+**broadcast** are not tracked as replies, so allow incoming UDP from each printer, and TCP
+`4470` for the web UI and slicer uploads, as root:
 
 ```text
-ufw allow in proto udp to any port 32108
+ufw allow in proto udp from <printer-ip> to any
 ufw allow in proto tcp to any port 4470
 ```
 
-If discovery still hangs at *Connecting*, check that the printer shares a broadcast domain
-with the host (no router or VLAN in between), and that a second `ankerctl` is not already
-holding `32108` — that surfaces as `RuntimeError: PPPP local port 32108 already in use`.
+Repeat the UDP rule per printer, and give printers DHCP reservations so the addresses stay put.
+Do not open all incoming UDP. Cloud (WAN) sessions use OS-assigned ports and send to remote UDP
+`32100`; their replies are covered by stateful rules.
 
-Background and the underlying socket work:
+If discovery still hangs at *Connecting*, check that the printer shares a broadcast domain
+with the host (no router or VLAN in between) and that the firewall allows UDP from that
+printer.
+
+Background: the earlier fixed-port design is kept for historical context in
 [`documentation/issue77_code_fix.md`](documentation/issue77_code_fix.md).
 
 ---
