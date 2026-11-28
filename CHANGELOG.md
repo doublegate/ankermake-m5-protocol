@@ -19,6 +19,11 @@ point at that repository. See "Lineage and attribution" in the README.
    browser-session cookie, so after the browser was closed every write, including the Setup
    page's AnkerMake config fetch, failed with `HTTP Error 401`. Override the lifetime with
    `FLASK_PERMANENT_SESSION_LIFETIME` (seconds).
+ - Print history: `PrintHistory._connect()` now holds the store's lock for the whole
+   transaction. The SQLite connection is shared across threads, and a caller that skipped the
+   lock while the background `history-prune` thread was writing hit
+   `cannot start a transaction within a transaction`. This was the intermittent
+   `tests/test_print_history.py` failure on Python 3.10/3.11.
 
 ### Changed — fork maintenance
 

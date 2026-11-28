@@ -155,14 +155,16 @@ Things that have actually cost time here. Most are not visible from the code.
   provides `ServiceManager`, `RunState` and the holdoff/restart signalling; the workers in
   `web/service/` are what actually touch printers. Websocket routes only pump their queues.
 
-- **`tests/test_print_history.py` is flaky on Python 3.10/3.11.** Intermittent
-  `sqlite3.OperationalError: cannot start a transaction within a transaction` (and
-  `cannot rollback - no transaction is active`) from the `_prune` background thread in
-  `web/service/history.py` racing the test's own connection. It surfaces as a *failure* on the
-  3.10 CI job and as an unhandled-thread-exception *warning* on 3.13/3.14. A re-run of the
-  identical commit passes, and upstream's CI is green on the same commit — so treat a lone red
-  3.10 job as the race, re-run it, and investigate only if it reproduces. The underlying bug is
-  real and unfixed.
+- **`PrintHistory` shares one SQLite connection across threads; `_connect()` holds the lock.**
+  The connection is opened with `check_same_thread=False`, so two threads inside one implicit
+  transaction corrupt it (`cannot start a transaction within a transaction`,
+  `cannot commit - no transaction is active`). This was the long-standing
+  `tests/test_print_history.py` flake: tests called `_connect()` directly while the
+  `history-prune` thread spawned by `record_start` held the lock. Fixed (2026-11-28) by having
+  `_connect()` take `self._lock` (an RLock) itself. Regression tests:
+  `test_connect_waits_for_other_lock_holders` and
+  `test_direct_connect_does_not_race_background_prune`. Never touch `self._conn` outside
+  `_connect()`. A new red history test is a real regression, not the old race.
 
 - **`login.json` is credential material.** Its `user_id` authenticates to the MQTT broker and
   works as a password, which is why `config show` redacts it. It is gitignored here. Never
