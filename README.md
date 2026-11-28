@@ -221,7 +221,8 @@ sensitive endpoints** require the key while the read-only UI stays viewable.
 
 Or set `ANKERCTL_API_KEY` in `.env`. Slicers send it as the `X-Api-Key` header; in a
 browser, append `?apikey=your-key` once and a session cookie is set for you. It lasts 365
-days, renewed on each visit, and survives closing the browser.
+days, renewed on each visit, and survives closing the browser. Changing the key logs out
+every browser that used the old one.
 
 > [!TIP]
 > Set an API key before binding to `0.0.0.0`. Without one, anything on your network can

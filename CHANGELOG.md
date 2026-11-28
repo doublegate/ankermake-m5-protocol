@@ -25,6 +25,14 @@ point at that repository. See "Lineage and attribution" in the README.
    `cannot start a transaction within a transaction`. This was the intermittent
    `tests/test_print_history.py` failure on Python 3.10/3.11.
 
+### Security
+
+ - Web UI sessions are now bound to the API key in force: the session stores an
+   HMAC-SHA256 fingerprint of the key (keyed by the Flask secret, never the key itself), and
+   changing `ANKERCTL_API_KEY` logs out every browser that authenticated with the old key.
+   Sessions created before this change carry no fingerprint and must re-authenticate once
+   with `?apikey=`.
+
 ### Changed — fork maintenance
 
 This fork (`doublegate/ankermake-m5-protocol`) adopted the Django1982 tree as its baseline
