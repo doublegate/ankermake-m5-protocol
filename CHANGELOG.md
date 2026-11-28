@@ -32,6 +32,11 @@ point at that repository. 1.11.2 is the first release of this fork
    when the configuration loaded (and, for the swap-wizard timing variables, when the web
    module was imported). All integer and float environment reads now go through one guarded
    helper that logs a warning and uses the default.
+ - **Adding or removing a printer no longer needs a restart.** Reloading after a Setup
+   login or import skipped service registration whenever any service already existed, so a
+   new printer got no MQTT, PPPP or video service and a removed one kept failing with
+   "printer number out of range". The reload now always reconciles the services with the
+   configured printers and falls back to printer 0 when the active index no longer exists.
 
 ## [1.11.2] - 2026-11-28
 
