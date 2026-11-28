@@ -13,6 +13,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+ - **Home Assistant entities no longer flap to `unavailable` while a printer is idle.** The
+   silent-printer MQTT watchdog restart now keeps the HA bridge connected and tears it down
+   only on a real stop or a failed reconnect (Django1982 PR #124 by Ron Schaeffer).
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
