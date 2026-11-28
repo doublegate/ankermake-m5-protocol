@@ -155,7 +155,7 @@ Things that have actually cost time here. Most are not visible from the code.
   provides `ServiceManager`, `RunState` and the holdoff/restart signalling; the workers in
   `web/service/` are what actually touch printers. Websocket routes only pump their queues.
 
-- **`PrintHistory` shares one SQLite connection across threads; `_connect()` holds the lock.**
+- **`PrintHistory` and `FilamentStore` share one SQLite connection across threads; `_connect()` holds the lock.**
   The connection is opened with `check_same_thread=False`, so two threads inside one implicit
   transaction corrupt it (`cannot start a transaction within a transaction`,
   `cannot commit - no transaction is active`). This was the long-standing
@@ -165,6 +165,8 @@ Things that have actually cost time here. Most are not visible from the code.
   `test_connect_waits_for_other_lock_holders` and
   `test_direct_connect_does_not_race_background_prune`. Never touch `self._conn` outside
   `_connect()`. A new red history test is a real regression, not the old race.
+  Start-up recovery (`web/lib/sqlite_recovery.py`) quarantines only genuine corruption to
+  `<name>.corrupt-<ts>`; never delete on `OperationalError` (locked, read-only, disk full).
 
 - **`login.json` is credential material.** Its `user_id` authenticates to the MQTT broker and
   works as a password, which is why `config show` redacts it. It is gitignored here. Never
@@ -183,13 +185,11 @@ Things that have actually cost time here. Most are not visible from the code.
   from `gh api repos/OWNER/REPO/actions/runs`. If CI appears not to fire on a fork, check that
   before debugging the workflow.
 
-- **Version numbering is inconsistent across three sources, inherited from upstream.**
-  `pyproject.toml` says `1.11.0`, `hassio-addon/config.yaml` says `1.11.1`, and `CHANGELOG.md`
-  is not ordered monotonically — its topmost entry is `[1.0.0] - 2026-04-13` while `[1.11.1] -
-  2026-08-21` sits further down, below `[1.0.1]`. Reading the top of the CHANGELOG to answer
-  "what version is this" gives the wrong answer. Treat `pyproject.toml` as the build manifest
-  and reconcile the other two deliberately before cutting any release; do not silently
-  renumber upstream's history to tidy it.
+- **Bump `pyproject.toml` and `hassio-addon/config.yaml` versions together** (equal since 1.11.2).
+
+- **Uploads must stay streaming** (`read_upload()`, `_iter_gcode_lines()`, `iter_chunks()` in
+  `cli/util.py`): no whole-file `decode()`/`splitlines()`/`bytes(data)`. A Pi 3B has <900 MB;
+  `tests/test_upload_memory.py` fails above 1.5x the file size.
 
 - **Default branch here is `main`; upstream's is `master`.** `ci.yml` triggers on both, so it
   works either way — but re-check after any merge from upstream, and note that the release

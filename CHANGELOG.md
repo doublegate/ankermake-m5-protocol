@@ -5,14 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Every release below is the work of the upstream
+Releases up to and including 1.11.1 are the work of the upstream
 [`Django1982/ankermake-m5-protocol`](https://github.com/Django1982/ankermake-m5-protocol)
-line and is preserved here unchanged, including its issue and PR links, which continue to
-point at that repository. See "Lineage and attribution" in the README.
+line and are preserved here unchanged, including their issue and PR links, which continue to
+point at that repository. 1.11.2 is the first release of this fork
+(`doublegate/ankermake-m5-protocol`). See "Lineage and attribution" in the README.
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-11-28
+
+Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
+this fork, all also present upstream: an upload path that could exhaust a Raspberry Pi 3B's
+memory, database "recovery" that deleted valid data, and a shared UDP port that let PPPP
+sockets steal each other's packets. No configuration changes are needed.
+
 ### Fixed
+
+ - **Uploads no longer exhaust memory.** A 50 MiB slicer upload used to peak at about 7.4x
+   its size (~370 MiB) and spend ~14 s in a quadratic chunking loop before the first byte
+   reached the printer. Uploads are now read once from Werkzeug's spooled temporary file into
+   a single buffer with the `;TIME:` marker spliced in, the G-code helpers scan ~256 KiB
+   blocks instead of decoding the whole file into a list of lines, chunks are produced lazily,
+   and the local archive writes the buffer without copying it. Measured with
+   `benchmarks/bench_upload_path.py` (Python 3.11, workstation): peak memory 7.41x -> 1.03x
+   and total time 16.6 s -> 2.5 s at 50 MiB; 7.40x -> 1.16x and 0.51 s -> 0.52 s at 10 MiB.
+   (BUG-02, PERF-01, PERF-02, OPS-02)
+ - **G-code bytes are preserved.** `patch_gcode_time` re-encoded the whole file and replaced
+   any invalid UTF-8 with U+FFFD; it now inserts the `;TIME:` line and leaves every other byte
+   untouched.
+ - **The archive no longer fills the SD card.** Archiving an upload is refused when less than
+   64 MiB would remain free, and a failed write no longer leaves a truncated file. (The upload
+   itself still goes to the printer.)
+ - **History and filament data survive transient database errors.** At start-up both stores
+   treated any `sqlite3.DatabaseError` as corruption and deleted the database with its
+   `-wal`/`-shm`. `OperationalError` ("database is locked", read-only, disk full, I/O error) is
+   a subclass, so a momentary lock erased every print-history entry and filament profile.
+   Transient errors are now re-raised untouched; only genuine corruption (`SQLITE_CORRUPT`,
+   `SQLITE_NOTADB`) is handled, and the old files are moved to
+   `<name>.corrupt-<timestamp>` instead of deleted, with the path logged. (OPS-01)
+ - **Filament store thread safety.** `FilamentStore._connect()` now holds its lock for the
+   whole transaction, as `PrintHistory._connect()` does. (BUG-06)
+ - **PPPP sockets no longer steal each other's packets.** Every LAN session and discovery
+   socket used to bind local UDP `32108` with `SO_REUSEADDR`, so the newest socket received the
+   others' unicast replies: uploads failed while another printer recorded a timelapse, and LAN
+   search broke during video. Each session and probe now uses its own OS-assigned port, and a
+   directed LAN session ignores packets from any other printer. Adopted from upstream
+   Django1982 PR #110 by @P0k3sm0t, with its regression tests. (BUG-01, FORK-09)
 
  - Web UI: logging in with `?apikey=` (or by importing/fetching a config) now sets a
    persistent session cookie lasting 365 days, renewed on each request. Previously it was a
@@ -32,6 +71,18 @@ point at that repository. See "Lineage and attribution" in the README.
    changing `ANKERCTL_API_KEY` logs out every browser that authenticated with the old key.
    Sessions created before this change carry no fingerprint and must re-authenticate once
    with `?apikey=`.
+
+### Changed
+
+ - **Firewall guidance.** With per-session ports, a rule for destination port `32108` no
+   longer matches. Stateful firewalls pass replies to directed requests; for discovery
+   broadcasts, allow incoming UDP from each printer's address
+   (`ufw allow in proto udp from <printer-ip> to any`). See "Networking and firewalls" in the
+   README.
+ - **Release workflow.** A tag now runs the test suite first, and nothing is published unless
+   it passes; the Home Assistant add-on version bump checks out the repository's default branch
+   instead of a hard-coded `master`, which does not exist on this fork. (OPS-13, partial)
+ - Dependency updates from upstream (`requirements.txt`, GitHub Actions).
 
 ### Changed — fork maintenance
 
