@@ -237,8 +237,9 @@ class MqttQueue(Service):
         # to re-derive from (it's a one-shot value pushed from the GCode header
         # at upload time), so it must not be wiped here or it is lost for good.
         self._reset_print_state(preserve_filament_metadata=True)
-        self._ha.start()
-        self._ha.update_state(mqtt_connected=True)
+        if self._ha is not None:
+            self._ha.start()
+        self._ha_update(mqtt_connected=True)
         self._last_query = 0
         self._connection_started_at = time.time()
         self._timelapse_start_prompt_window_until = (
@@ -282,13 +283,19 @@ class MqttQueue(Service):
         if not hasattr(self, "_print_state_event"):
             self._print_state_event = threading.Event()
 
+    def _ha_update(self, **kwargs):
+        """Forward state to Home Assistant; a no-op when HA init failed."""
+        ha = getattr(self, "_ha", None)
+        if ha is not None:
+            ha.update_state(**kwargs)
+
     def _record_failure(self, payload, progress, reason):
         """Record a print failure: history, timelapse, HA state, and notification event."""
         self._remember_recent_completion()
         self._history.record_fail(filename=self._last_filename, reason=reason, task_id=self._last_task_id)
         if self._timelapse:
             self._timelapse.fail_capture()
-        self._ha.update_state(print_status="failed")
+        self._ha_update(print_status="failed")
         self._send_event(
             EVENT_PRINT_FAILED,
             self._build_payload(payload, progress, failure_reason=reason),
@@ -345,7 +352,7 @@ class MqttQueue(Service):
 
         self._state = PrintState.PRINTING
         self._pause_reason = None
-        self._ha.update_state(print_status="printing")
+        self._ha_update(print_status="printing")
         self._sync_timelapse_capture_pause()
         return True
 
@@ -402,7 +409,7 @@ class MqttQueue(Service):
             else:
                 log.info("Print started, history deferred (no filename yet)")
 
-        self._ha.update_state(print_status="printing")
+        self._ha_update(print_status="printing")
         self._send_event(EVENT_PRINT_STARTED, self._build_payload(payload, progress))
 
         return True
@@ -949,8 +956,9 @@ class MqttQueue(Service):
     def worker_stop(self):
         if getattr(self, "_timelapse", None):
             self._timelapse.handle_mqtt_service_stopped()
-        self._ha.update_state(mqtt_connected=False)
-        self._ha.stop()
+        self._ha_update(mqtt_connected=False)
+        if getattr(self, "_ha", None) is not None:
+            self._ha.stop()
         if hasattr(self, "client"):
             del self.client
 
@@ -1344,8 +1352,8 @@ class MqttQueue(Service):
             elif progress is not None and progress >= 100 and self._state == PrintState.PRINTING:
                 ha_updates["print_status"] = "complete"
 
-        if ha_updates and self._ha.enabled:
-            self._ha.update_state(**ha_updates)
+        if ha_updates and getattr(self._ha, "enabled", False):
+            self._ha_update(**ha_updates)
 
     def _handle_notification(self, payload):
         if not isinstance(payload, dict):
@@ -1438,7 +1446,7 @@ class MqttQueue(Service):
                 if getattr(self, "_filament_issue", None) == "runout":
                     self._pause_reason = "filament_runout"
                 self._sync_timelapse_capture_pause()
-                self._ha.update_state(print_status="paused")
+                self._ha_update(print_status="paused")
                 log.info("Print paused (ct 1000 value=2)")
             elif value == 3 and self._state == PrintState.PAUSED:
                 if self._transition_from_paused_to_printing():
@@ -1457,7 +1465,7 @@ class MqttQueue(Service):
                         self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
                         if self._timelapse:
                             self._timelapse.finish_capture(final=True)
-                        self._ha.update_state(print_status="complete", print_progress=100)
+                        self._ha_update(print_status="complete", print_progress=100)
                         self._send_event(
                             EVENT_PRINT_FINISHED,
                             self._build_payload(payload, 100),
@@ -1602,7 +1610,7 @@ class MqttQueue(Service):
                 self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
                 if self._timelapse:
                     self._timelapse.finish_capture(final=True)
-                self._ha.update_state(print_status="complete", print_progress=100)
+                self._ha_update(print_status="complete", print_progress=100)
                 self._reset_print_state()
                 return
 
@@ -1617,7 +1625,7 @@ class MqttQueue(Service):
             self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
             if self._timelapse:
                 self._timelapse.finish_capture(final=True)
-            self._ha.update_state(print_status="complete", print_progress=100)
+            self._ha_update(print_status="complete", print_progress=100)
             self._reset_print_state()
             return
 
