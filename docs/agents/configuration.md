@@ -116,6 +116,12 @@ FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S=3.0 # Timeout waiting for MQTT ack of a ta
 FILAMENT_SERVICE_TEMP_MAX_AGE_S=15.0      # Max age of a cached temperature reading before re-polling
 ```
 
+**Numeric values.** Every integer or float variable above is parsed by `cli/env.py`
+(`env_int` / `env_float`). An empty, malformed or non-finite value (`""`, `abc`, `nan`) is
+ignored: the default is used and a warning naming the variable is logged once. It never
+raises, so a typo in `.env` cannot stop the server from starting or fail a request. New
+numeric variables must use the same helpers.
+
 ## Docker
 
 ### Build and Run

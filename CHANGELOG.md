@@ -13,6 +13,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+ - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
+   value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
+   when the configuration loaded (and, for the swap-wizard timing variables, when the web
+   module was imported). All integer and float environment reads now go through one guarded
+   helper that logs a warning and uses the default.
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
