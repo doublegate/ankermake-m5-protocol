@@ -31,6 +31,8 @@ point at that repository. 1.11.2 is the first release of this fork
  - **Offline Docker stack:** the Mosquitto health check now speaks TLS (`--cafile`; it always
    failed before, so `ankerctl` never started), and the broker names are pinned to the local
    broker with `extra_hosts` (Django1982 PR #114 by mateusz).
+ - The auto-leveling progress label on the Setup tab is in English ("Point", not "Punkt")
+   (Django1982 PR #114 by mateusz).
 
 ## [1.11.2] - 2026-11-28
 
