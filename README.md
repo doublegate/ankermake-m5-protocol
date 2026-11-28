@@ -194,6 +194,7 @@ The ones most people touch:
 | `FLASK_HOST` | `127.0.0.1` | Bind address — set `0.0.0.0` to reach it from the LAN |
 | `FLASK_PORT` | `4470` | Web server port |
 | `FLASK_SECRET_KEY` | *auto* | Set explicitly to keep sessions across restarts |
+| `FLASK_PERMANENT_SESSION_LIFETIME` | `31536000` (365 days) | How long a browser stays logged in after `?apikey=`, in seconds |
 | `PRINTER_INDEX` | `0` | Which configured printer is the default |
 | `UPLOAD_MAX_MB` | `512` | Largest accepted upload |
 | `UPLOAD_RATE_MBPS` | `10` | Transfer rate to printer (5, 10, 25, 50, 100) |
@@ -219,7 +220,8 @@ sensitive endpoints** require the key while the read-only UI stays viewable.
 ```
 
 Or set `ANKERCTL_API_KEY` in `.env`. Slicers send it as the `X-Api-Key` header; in a
-browser, append `?apikey=your-key` once and a session cookie is set for you.
+browser, append `?apikey=your-key` once and a session cookie is set for you. It lasts 365
+days, renewed on each visit, and survives closing the browser.
 
 > [!TIP]
 > Set an API key before binding to `0.0.0.0`. Without one, anything on your network can

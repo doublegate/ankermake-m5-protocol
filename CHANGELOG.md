@@ -12,6 +12,14 @@ point at that repository. See "Lineage and attribution" in the README.
 
 ## [Unreleased]
 
+### Fixed
+
+ - Web UI: logging in with `?apikey=` (or by importing/fetching a config) now sets a
+   persistent session cookie lasting 365 days, renewed on each request. Previously it was a
+   browser-session cookie, so after the browser was closed every write, including the Setup
+   page's AnkerMake config fetch, failed with `HTTP Error 401`. Override the lifetime with
+   `FLASK_PERMANENT_SESSION_LIFETIME` (seconds).
+
 ### Changed — fork maintenance
 
 This fork (`doublegate/ankermake-m5-protocol`) adopted the Django1982 tree as its baseline
