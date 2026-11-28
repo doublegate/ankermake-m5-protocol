@@ -13,6 +13,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+- Filament swap wizard: the nozzle heater is now switched off on every failed, timed-out or
+  cancelled unload/load stage, and two concurrent "Continue" clicks can no longer start two
+  load/purge workers.
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
