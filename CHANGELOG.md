@@ -28,6 +28,9 @@ point at that repository. 1.11.2 is the first release of this fork
    only by progress 100 is now confirmed after 300 s unless progress drops back (an explicit
    finish still completes at once), and a pending or pre-print start survives an MQTT
    reconnect for up to 15 minutes (Django1982 PR #126 by Ron Schaeffer).
+ - **Offline Docker stack:** the Mosquitto health check now speaks TLS (`--cafile`; it always
+   failed before, so `ankerctl` never started), and the broker names are pinned to the local
+   broker with `extra_hosts` (Django1982 PR #114 by mateusz).
 
 ## [1.11.2] - 2026-11-28
 
