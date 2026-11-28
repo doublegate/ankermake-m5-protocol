@@ -23,6 +23,11 @@ point at that repository. 1.11.2 is the first release of this fork
    broker link was still coming up and dropped), state updated before the HA broker connects
    is published on connect, and the PPPP service now reports `pppp_connected` (Django1982
    PR #128 by Ron Schaeffer).
+ - **No more phantom "print finished" during pre-print.** The M5 reports progress 0 to 100
+   while heating, homing and levelling, then starts the real print at 0. A finish signalled
+   only by progress 100 is now confirmed after 300 s unless progress drops back (an explicit
+   finish still completes at once), and a pending or pre-print start survives an MQTT
+   reconnect for up to 15 minutes (Django1982 PR #126 by Ron Schaeffer).
 
 ## [1.11.2] - 2026-11-28
 
