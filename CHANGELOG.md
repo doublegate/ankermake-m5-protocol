@@ -18,6 +18,9 @@ point at that repository. 1.11.2 is the first release of this fork
 - Filament swap wizard: the nozzle heater is now switched off on every failed, timed-out or
   cancelled unload/load stage, and two concurrent "Continue" clicks can no longer start two
   load/purge workers.
+- Camera: the MJPEG preview buffer is bounded even when a frame never ends, stopped ffmpeg
+  processes are reaped and their pipes closed, an external stream whose body is never read no
+  longer orphans ffmpeg, and failed snapshots and notification tests no longer leave temp files.
 
 ## [1.11.2] - 2026-11-28
 
