@@ -21,6 +21,7 @@ STORES = [
     pytest.param(lambda p: PrintHistory(db_path=p), "history.db", id="history"),
     pytest.param(lambda p: FilamentStore(p), "filaments.db", id="filament"),
 ]
+CLASSES = {"history.db": PrintHistory, "filaments.db": FilamentStore}
 
 TRANSIENT_ERRORS = [
     sqlite3.OperationalError("database is locked"),
@@ -33,9 +34,11 @@ TRANSIENT_ERRORS = [
 def _populate(make, path):
     store = make(path)
     store.close()
-    with sqlite3.connect(path) as conn:
+    conn = sqlite3.connect(path)
+    with conn:
         conn.execute("CREATE TABLE IF NOT EXISTS canary (v TEXT)")
         conn.execute("INSERT INTO canary VALUES ('keep me')")
+    conn.close()  # checkpoints the WAL, so the main file holds everything
     return path.read_bytes()
 
 
@@ -44,7 +47,7 @@ def _populate(make, path):
 def test_transient_error_leaves_database_intact(tmp_path, monkeypatch, make, name, error):
     path = tmp_path / name
     before = _populate(make, path)
-    cls = type(make(path))
+    cls = CLASSES[name]
 
     def failing_open(self):
         raise error
