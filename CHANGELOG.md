@@ -13,6 +13,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+- `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
+  range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
+  Unset keeps OS-assigned ports. See README "Networking and firewalls".
+
 ### Fixed
 
 - Filament swap wizard: the nozzle heater is now switched off on every failed, timed-out or
