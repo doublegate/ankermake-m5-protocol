@@ -35,6 +35,9 @@ ANKERCTL_API_KEY       # API key for write-operation auth (unset = no auth)
 ANKERCTL_MQTT_CA_CERT  # CA cert path for local MQTT broker TLS verification (same as --mqtt-ca-cert)
 
 # --- Feature Flags ---
+ANKERCTL_ENV_OVERRIDES_CONFIG=0  # 1/true/yes: a set TIMELAPSE_*, HA_MQTT_* or FILAMENT_* (config-backed)
+                                 # variable wins over the value stored in default.json. Default 0
+                                 # keeps the config file winning (changes in v2.0.0); see below.
 ANKERCTL_DEV_MODE=true   # Enable Debug tab and /api/debug/* endpoints (dev only)
 ANKERCTL_LOG_DIR         # Directory for log files; enables file logging when set
                          # Default in CLI: /logs if /logs exists, else None
@@ -45,6 +48,11 @@ ANKERCTL_PRINTER_ALERT_BUFFER_SIZE   # In-memory printer alert ring buffer size,
 # --- Upload Rate ---
 UPLOAD_RATE_MBPS       # Upload speed to printer in Mbit/s (choices: 5, 10, 25, 50, 100)
                        # Default: 10. Overrides the per-printer config file value.
+
+# --- PPPP local ports ---
+PPPP_LOCAL_PORT_RANGE  # Optional "LOW-HIGH" (e.g. 32109-32140): bind each LAN PPPP
+                       # session/probe/discovery socket to the first free port in it.
+                       # 1024-65535, must not contain 32108; unset = OS-assigned port.
 
 # --- Apprise Notification Settings (all optional) ---
 APPRISE_ENABLED=true                 # Enable/disable Apprise notifications
@@ -115,6 +123,24 @@ FILAMENT_SWAP_PARK_MIN_TRAVEL_MM=250.0    # Minimum XY travel considered a valid
 FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S=3.0 # Timeout waiting for MQTT ack of a target-temp command
 FILAMENT_SERVICE_TEMP_MAX_AGE_S=15.0      # Max age of a cached temperature reading before re-polling
 ```
+
+**Numeric values.** Every integer or float variable above is parsed by `cli/env.py`
+(`env_int` / `env_float`). An empty, malformed or non-finite value (`""`, `abc`, `nan`) is
+ignored: the default is used and a warning naming the variable is logged once. It never
+raises, so a typo in `.env` cannot stop the server from starting or fail a request. New
+numeric variables must use the same helpers.
+
+**Config file vs environment.** The timelapse, Home Assistant MQTT (`HA_MQTT_*`, not
+`HA_MQTT_TOPIC_PREFIX`) and filament-service variables above are only *defaults* for
+settings stored in `default.json` (`CONFIG_ENV_VARS` in `cli/model.py`). Once a setting has
+been written to the file (any `config import`/`login`, or a save from the web UI), the file
+value wins and a later change to the variable has no effect. ankerctl now logs a warning,
+once per variable, when a set variable differs from the stored value it is shadowed by
+(names only, never values). Set `ANKERCTL_ENV_OVERRIDES_CONFIG=1` to make a set, non-empty,
+parseable variable win instead; web-UI edits to those settings are then replaced by the
+environment value on the next load, and a later save writes that value to the file. The
+default flips to environment-wins in v2.0.0. `ANKERCTL_API_KEY`, `UPLOAD_RATE_MBPS`,
+`APPRISE_*`, `HA_BASE_URL` and `HA_TOKEN` already prefer the environment.
 
 ## Docker
 

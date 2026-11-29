@@ -30,12 +30,16 @@ and Web Services Reference sections above. Brief architectural notes per feature
 - Preheat sends `M104 S<nozzle_temp_other_layer>` and `M140 S<bed_temp_other_layer>` via MQTT
 - UI tab: `static/tabs/filaments.html` (between History and Timelapse in navbar)
 - **Nozzle temperature bounds:** the effective max nozzle temperature is 260°C on the stock hotend
-  or 300°C with the **All-Metal Hotend** setting enabled (bed max is always 100°C, `HOTEND_BED_MAX_C`
+  or 300°C with the **All-Metal Hotend** setting enabled, and always 300°C on an M5C (`V8110`,
+  listed in `ALL_METAL_HOTEND_MODELS` in `cli/model.py`, which ships with an all-metal hotend).
+  `Printer.model` is the hardware code (`V8111` = M5, `V8110` = M5C), never the product name;
+  `cli.model.printer_model_name()` maps it. Bed max is always 100°C (`HOTEND_BED_MAX_C`
   in `cli/model.py`). This is a **per-printer** setting, toggled at **Setup tab → Printer → Hotend**
   (checkbox "All-Metal Hotend (raises nozzle limit to 300°C)") — not in the Filaments tab, despite
   living conceptually next to filament temperature settings; it shipped there first and was moved.
   Backend: `GET/POST /api/settings/filament-service` carries an independent `all_metal_hotend`
-  field alongside the rest of that endpoint's tuning payload; resolved server-side by
+  field and the resulting `nozzle_max_temp` (which the Home tab's nozzle input uses as its `max`)
+  alongside the rest of that endpoint's tuning payload; resolved server-side by
   `_hotend_all_metal_enabled()` / `_hotend_nozzle_max_c()` in `web/__init__.py`, backed by
   `HOTEND_STANDARD_NOZZLE_MAX_C = 260` / `HOTEND_ALL_METAL_NOZZLE_MAX_C = 300` in `cli/model.py`.
   Every server-side code path that sets a nozzle target — raw GCode temperature commands are not

@@ -13,6 +13,95 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+- **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
+  filament-service environment variable win over the value already stored in
+  `default.json`. Off by default; the default changes in v2.0.0.
+- `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
+  range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
+  Unset keeps OS-assigned ports. See README "Networking and firewalls".
+- **Printer ETA and layer count for more slicer profiles.** When an upload has no
+  `; estimated printing time` comment, the `;TIME:` marker now comes from `M73 P0 R<minutes>`,
+  and `;LAYER_COUNT:<n>` is added from a header `; total layer number: <n>` when the file has
+  none before its first `G28`. Files that already carry `;TIME:` are left untouched, and the
+  scan still streams the file block by block (idea from andreasqwerty's
+  `ensmartis-hash/ankermake-m5-protocol-windows-v3` fork).
+
+### Changed
+
+- ankerctl now logs a warning, once per variable, when such an environment variable is set
+  but ignored because the config file holds a different value. Previously the variable was
+  silently ignored.
+
+### Fixed
+
+- **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
+  value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
+  when the configuration loaded (and, for the swap-wizard timing variables, when the web
+  module was imported). All integer and float environment reads now go through one guarded
+  helper that logs a warning and uses the default.
+- **Adding or removing a printer no longer needs a restart.** Reloading after a Setup
+  login or import skipped service registration whenever any service already existed, so a
+  new printer got no MQTT, PPPP or video service and a removed one kept failing with
+  "printer number out of range". The reload now always reconciles the services with the
+  configured printers and falls back to printer 0 when the active index no longer exists.
+- Filament swap wizard: the nozzle heater is now switched off on every failed, timed-out or
+  cancelled unload/load stage, and two concurrent "Continue" clicks can no longer start two
+  load/purge workers.
+- Camera: the MJPEG preview buffer is bounded even when a frame never ends, stopped ffmpeg
+  processes are reaped and their pipes closed, an external stream whose body is never read no
+  longer orphans ffmpeg, and failed snapshots and notification tests no longer leave temp files.
+- `GET /api/snapshot` no longer writes to disk unless called with `?save=1` (the UI's Snapshot
+  button does). Home Assistant polling it as a camera still could otherwise delete every archived
+  print frame collection within minutes; manual snapshots now also have their own retention count.
+- A failed PPPP connect attempt no longer leaks its UDP socket (and `--pppp-dump` file); the
+  bed-leveling read closes its MQTT connection; the PPPP packet dump file is closed on teardown.
+- Timeouts, retry holdoffs, PPPP retransmits, MQTT waits and the PPPP status probe now use a
+  monotonic clock, so an NTP step on an RTC-less Pi no longer stalls or skips them. Print durations
+  are never negative and tolerate offset-aware timestamps; timelapse and snapshot times carry a UTC
+  offset, and a repeated local time at DST fall-back no longer overwrites an earlier archive.
+- Cloud region detection gives each host 5 s to accept a connection instead of the OS SYN timeout
+  (about two minutes when a host drops packets). A non-JSON or malformed cloud API reply raises
+  the API's own error, and empty MQTT/PPPP payloads are rejected or passed through instead of
+  crashing the crypto helpers.
+- Home Assistant: layer 0 is reported, the GCode-header layer count is used for the total, and
+  printer commands issued while MQTT reconnects fail with a clean "not connected" error.
+- CLI: `config login` reports an unknown login error instead of crashing with
+  `UnboundLocalError`, and `config decode`/`config import` exit with status 1 when no login file
+  can be found instead of raising `AttributeError`.
+- **Home Assistant entities no longer flap to `unavailable` while a printer is idle.** The
+  silent-printer MQTT watchdog restart now keeps the HA bridge connected and tears it down
+  only on a real stop or a failed reconnect (Django1982 PR #124 by Ron Schaeffer).
+- **The Home Assistant `MQTT connected` and `PPPP connected` sensors report real link state.**
+  `mqtt_connected` turns on with the first message from the printer (it was set while the
+  broker link was still coming up and dropped), state updated before the HA broker connects
+  is published on connect, and the PPPP service now reports `pppp_connected` (Django1982
+  PR #128 by Ron Schaeffer).
+- **No more phantom "print finished" during pre-print.** The M5 reports progress 0 to 100
+  while heating, homing and levelling, then starts the real print at 0. A finish signalled
+  only by progress 100 is now confirmed after 300 s unless progress drops back (an explicit
+  finish still completes at once), and a pending or pre-print start survives an MQTT
+  reconnect for up to 15 minutes (Django1982 PR #126 by Ron Schaeffer).
+- **Offline Docker stack:** the Mosquitto health check now speaks TLS (`--cafile`; it always
+  failed before, so `ankerctl` never started), and the broker names are pinned to the local
+  broker with `extra_hosts` (Django1982 PR #114 by mateusz).
+- The auto-leveling progress label on the Setup tab is in English ("Point", not "Punkt")
+  (Django1982 PR #114 by mateusz).
+- The Instructions tab shows the right host and port when the web UI is opened through an
+  IPv6 address (`[::1]:4470` was split into `[` and `:1]:4470`).
+- **Failed requests say why.** Error banners showed `HTTP Error 401: ` with nothing after
+  the colon when the UI was served over HTTP/2 (for example behind Caddy), because HTTP/2 has
+  no reason phrase. The login form, settings saves, service restarts, the debug tab, the
+  bed-level reader and the printer switcher now show the server's error message, or the
+  status code when there is none.
+- **The Home tab's nozzle limit matches the printer.** It was 260°C for every printer: the
+  template looked for "M5C" in the model, which holds the hardware code (`V8110`), and it
+  ignored the All-Metal Hotend setting. The limit now comes from the server (300°C on an M5C
+  or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
+  same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
+  device model as M5 or M5C instead of always M5.
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of

@@ -322,8 +322,11 @@ def test_register_mjpeg_camera_idempotency_matches_own_entry(monkeypatch):
 
 
 def test_start_and_stop_hold_lock(monkeypatch):
-    """Fix 3: start()/stop() must hold self._lock for their duration so two
-    near-simultaneous reload_config() calls can't race on self._client."""
+    """start() holds self._lock while it creates the client, so two
+    near-simultaneous reload_config() calls can't race on self._client.
+    stop() only swaps the client out under the lock; the blocking teardown
+    (REST DELETE, paho loop_stop) runs outside it, because paho callbacks
+    take the same lock on the network thread being joined."""
     fake_client = FakeMQTTClient()
     svc_holder = []
     lock_states_on_connect = []
@@ -360,7 +363,7 @@ def test_start_and_stop_hold_lock(monkeypatch):
     svc._unregister_ha_mjpeg_camera = spy_unregister
     svc.stop()
 
-    assert lock_states_on_unregister == [True]
+    assert lock_states_on_unregister == [False]
 
 
 def test_rapid_reconnect_no_thread_leak():
@@ -389,3 +392,113 @@ def test_rapid_reconnect_no_thread_leak():
     svc._stop_event.set()
     if svc._availability_thread:
         svc._availability_thread.join(timeout=2)
+
+
+def test_update_state_before_connect_is_cached_and_published_on_connect(monkeypatch):
+    """An update made while the broker link is still coming up (connect_async)
+    must not be dropped: it is cached and published once connected."""
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    monkeypatch.setattr(svc, "_register_ha_mjpeg_camera", lambda: None)
+    monkeypatch.setattr(
+        "web.service.homeassistant.threading.Thread",
+        lambda *a, **k: SimpleNamespace(start=lambda: None, is_alive=lambda: False, join=lambda timeout=None: None),
+    )
+    client = FakeMQTTClient()
+    svc._client = client
+    svc._connected = False
+
+    svc.update_state(mqtt_connected=True)
+    assert svc._state["mqtt_connected"] is True
+    assert not any(t.endswith("/state") for t, *_ in client.published)
+
+    svc._on_connect(client, None, None, 0)
+
+    states = [json.loads(p) for t, p, *_ in client.published if t.endswith("/state")]
+    assert states and states[-1]["mqtt_connected"] is True
+
+
+def test_stop_never_waits_for_the_network_thread_under_the_lock(monkeypatch):
+    """_on_connect() runs on paho's network thread and briefly takes _lock; stop() joins that
+    thread via loop_stop(). Django1982 PR #128 deadlocked because stop() held _lock while
+    joining. Here stop() only swaps the client out under _lock, so the join runs unlocked."""
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    held_during = []
+
+    class Client(FakeMQTTClient):
+        def loop_stop(self, *a, **k):
+            free = svc._lock.acquire(blocking=False)
+            if free:
+                svc._lock.release()
+            held_during.append(not free)
+
+        def disconnect(self, *a, **k):
+            pass
+
+    svc._client = Client()
+    svc.stop()
+    assert held_during == [False], "stop() joined paho's thread while holding _lock"
+
+
+def test_on_connect_publishes_cached_state(monkeypatch):
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    monkeypatch.setattr(svc, "_register_ha_mjpeg_camera", lambda: None)
+    monkeypatch.setattr(
+        "web.service.homeassistant.threading.Thread",
+        lambda *a, **k: SimpleNamespace(start=lambda: None, is_alive=lambda: False, join=lambda timeout=None: None),
+    )
+    client = FakeMQTTClient()
+    svc._client = client
+    svc._on_connect(client, None, None, 0)
+    assert any(t.endswith("/state") for t, *_ in client.published)
+
+
+def test_connect_replay_cannot_overwrite_newer_state(monkeypatch):
+    """The on-connect replay (paho thread) and a concurrent update_state() must not
+    leave an older snapshot as the last retained state (from ronschaeffer b9bc109)."""
+    import threading
+    import time as _time
+    import web.service.homeassistant as ha_module
+
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    client = FakeMQTTClient()
+    svc._client = client
+    svc._connected = True
+    svc._state["mqtt_connected"] = False
+
+    real_dumps = ha_module.json.dumps
+    worker = {}
+
+    def slow_first_dumps(obj, *args, **kwargs):
+        out = real_dumps(obj, *args, **kwargs)
+        if "t" not in worker:
+            # Replay has snapshotted the old state; a worker updates meanwhile.
+            worker["t"] = threading.Thread(target=lambda: svc.update_state(mqtt_connected=True))
+            worker["t"].start()
+            _time.sleep(0.2)
+        return out
+
+    monkeypatch.setattr(ha_module.json, "dumps", slow_first_dumps)
+    svc._publish_state()  # the replay
+    worker["t"].join(timeout=5)
+
+    states = [json.loads(p) for t, p, *_ in client.published if t == "ankerctl/SN123/state"]
+    assert states[-1]["mqtt_connected"] is True
+
+
+def test_device_info_reports_the_printer_model():
+    """FEAT-08: the HA device registry said "M5" for every printer."""
+    m5 = HomeAssistantService(FakeConfigManager(_service_config(enabled=False)), printer_sn="SN1")
+    m5c = HomeAssistantService(
+        FakeConfigManager(_service_config(enabled=False)), printer_sn="SN2", printer_model="V8110"
+    )
+    assert m5._device_info()["model"] == "M5"
+    assert m5c._device_info()["model"] == "M5C"
+
+
+def test_printer_model_names():
+    import cli.model
+
+    assert cli.model.printer_model_name("V8111") == "M5"
+    assert cli.model.printer_model_name("V8110") == "M5C"
+    assert cli.model.printer_model_name("V9999") == "V9999"
+    assert cli.model.printer_model_name(None) == "M5"
