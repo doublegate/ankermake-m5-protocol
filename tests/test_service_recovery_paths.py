@@ -118,7 +118,7 @@ def test_video_queue_worker_start_stop_and_handler(monkeypatch):
     old_svc = app.svc
     app.svc = SimpleNamespace(
         get=lambda name, ready=True: fake_pppp,
-        put=lambda name: puts.append(name),
+        put=lambda name, svc=None: puts.append(name),
     )
 
     class FakeXzyh:
@@ -173,7 +173,7 @@ def test_video_queue_worker_run_detects_disconnect_api_swap_and_stall(monkeypatc
 
     api = object()
     queue.pppp = SimpleNamespace(connected=True, _api=api)
-    queue.api_id = id(api)
+    queue.api_id = VideoQueue._pppp_api_token(queue.pppp)
     commands = []
     queue.pppp.api_command = lambda command, data=None: commands.append((command, data))
     queue._live_auth_data = lambda: {"encryptkey": "secret", "accountId": "user-123456"}
@@ -210,7 +210,7 @@ def test_video_queue_timelapse_only_mode_still_recovers_stalled_video(monkeypatc
     queue._manual_recovery_force_pppp = False
     api = object()
     queue.pppp = SimpleNamespace(connected=True, _api=api)
-    queue.api_id = id(api)
+    queue.api_id = VideoQueue._pppp_api_token(queue.pppp)
     recovery_calls = []
 
     monkeypatch.setattr("web.service.video.time.sleep", lambda seconds: None)
@@ -404,7 +404,7 @@ def test_video_queue_worker_run_honors_manual_recovery_request(monkeypatch):
     queue._manual_recovery_force_pppp = False
     api = object()
     queue.pppp = SimpleNamespace(connected=True, _api=api)
-    queue.api_id = id(api)
+    queue.api_id = VideoQueue._pppp_api_token(queue.pppp)
     refresh_calls = []
 
     monkeypatch.setattr("web.service.video.time.sleep", lambda seconds: None)
@@ -601,7 +601,7 @@ def test_filetransfer_notify_upload_swallow_and_error_paths(monkeypatch):
         with pytest.raises(ConnectionError, match="No pppp connection"):
             svc.send_file(fd, user_name="alice")
 
-        api = SimpleNamespace(stop=lambda: uploads.append({"status": "stopped"}))
+        api = SimpleNamespace(stop=lambda timeout=None: uploads.append({"status": "stopped"}) or True)
         monkeypatch.setattr("web.service.filetransfer.cli.pppp.pppp_open", lambda *args, **kwargs: api)
         monkeypatch.setattr(
             "web.service.filetransfer.cli.pppp.pppp_send_file",

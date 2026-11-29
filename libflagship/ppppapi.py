@@ -1,5 +1,6 @@
 import os
 import socket
+import struct
 import string
 import hashlib
 import logging as log
@@ -139,6 +140,26 @@ class Wire:
             self.buf.extend(data)
             self._cond.notify_all()
 
+    def clear(self):
+        with self._cond:
+            self.buf.clear()
+
+    def resync(self, marker):
+        """Drop bytes before the next `marker` after offset 0.
+
+        Returns True when a marker was found. Otherwise keeps only the last
+        len(marker) - 1 bytes, which may be the start of a split marker.
+        """
+        with self._cond:
+            pos = self.buf.find(marker, 1)
+            if pos >= 0:
+                del self.buf[:pos]
+                return True
+            keep = len(marker) - 1
+            if len(self.buf) > keep:
+                del self.buf[:-keep]
+            return False
+
 
 class Channel:
 
@@ -164,18 +185,20 @@ class Channel:
         self._rx_gap_report_packets = 0
 
     def rx_ack(self, acks):
-        # remove all ACKed packets from transmission queue
-        self.txqueue = [tx for tx in self.txqueue if tx[1] not in acks]
+        # _tx_lock: reset_tx() clears this state from other threads
+        with self._tx_lock:
+            # remove all ACKed packets from transmission queue
+            self.txqueue = [tx for tx in self.txqueue if tx[1] not in acks]
 
-        # record any ACKs that are not yet confirmed
-        for ack in acks:
-            if ack >= self.tx_ack:
-                self.acks.add(ack)
+            # record any ACKs that are not yet confirmed
+            for ack in acks:
+                if ack >= self.tx_ack:
+                    self.acks.add(ack)
 
-        # update tx_ack step by step
-        while self.tx_ack in self.acks:
-            self.acks.remove(self.tx_ack)
-            self.tx_ack += 1
+            # update tx_ack step by step
+            while self.tx_ack in self.acks:
+                self.acks.remove(self.tx_ack)
+                self.tx_ack += 1
 
     def rx_drw(self, index, data):
         # drop any packets we have already recieved
@@ -228,7 +251,7 @@ class Channel:
                 f"after {len(self.rxqueue)} queued packet(s)"
             )
         self.rx_ctr = CyclicU16(next_index)
-        self.rx.buf.clear()
+        self.rx.clear()
 
         while self.rx_ctr in self.rxqueue:
             data = self.rxqueue[self.rx_ctr]
@@ -241,9 +264,9 @@ class Channel:
         # signal event to make blocking reads check status again
         self.event.set()
 
-        txq = self.txqueue
-
         with self._tx_lock:
+            txq = self.txqueue
+
             if self.backlog and len(txq) < self.max_in_flight:
                 while self.backlog and len(txq) < self.max_in_flight:
                     txq.append(self.backlog.pop(0))
@@ -251,19 +274,19 @@ class Channel:
                 # sort list to make sure oldest deadline is first
                 txq.sort()
 
-        res = []
-        now = datetime.now()
+            res = []
+            now = datetime.now()
 
-        retransmitted = False
-        while txq and txq[0][0] < now:
-            deadline, index, pkt = txq.pop(0)
-            res.append(PktDrw(chan=self.index, index=index, data=pkt))
-            txq.append((deadline + self.timeout, index, pkt))
-            retransmitted = True
+            retransmitted = False
+            while txq and txq[0][0] < now:
+                deadline, index, pkt = txq.pop(0)
+                res.append(PktDrw(chan=self.index, index=index, data=pkt))
+                txq.append((deadline + self.timeout, index, pkt))
+                retransmitted = True
 
-        if retransmitted:
-            # restore deadline ordering after appending rescheduled packets
-            txq.sort()
+            if retransmitted:
+                # restore deadline ordering after appending rescheduled packets
+                txq.sort()
 
         # the returned chunks will be (re)transmitted
         return res
@@ -320,11 +343,11 @@ class Channel:
 
     def reset_tx(self):
         with self.lock:
-            self.txqueue.clear()
             with self._tx_lock:
+                self.txqueue.clear()
                 self.backlog.clear()
-            self.acks.clear()
-            self.tx_ack = self.tx_ctr
+                self.acks.clear()
+                self.tx_ack = self.tx_ctr
             self.event.set()
 
 
@@ -394,28 +417,41 @@ class AnkerPPPPBaseApi(Thread):
     def set_dumper(self, dumper):
         self.dumper = dumper
 
-    def stop(self):
+    def stop(self, timeout=None):
+        """Ask the thread to exit; return True once it has (False on timeout)."""
         self.running = False
-        self.stopped.wait()
+        return self.stopped.wait(timeout)
 
     def run(self):
         log.debug("Started pppp thread")
-        while self.running:
+        try:
+            while self.running:
+                try:
+                    msg = self.recv(timeout=0.05)
+                    self.process(msg)
+                except TimeoutError:
+                    pass
+                except ConnectionResetError:
+                    break
+                except OSError as exc:
+                    log.warning("PPPP: socket error, stopping session: %s", exc)
+                    break
+                except (ValueError, AssertionError, IndexError, struct.error) as exc:
+                    # One stray or corrupt datagram must not end the session.
+                    log.warning("PPPP: ignoring malformed packet: %s", exc)
+
+                for idx, ch in enumerate(self.chans):
+                    for pkt in ch.poll():
+                        self.send(pkt)
+
             try:
-                msg = self.recv(timeout=0.05)
-                self.process(msg)
-            except TimeoutError:
-                pass
-            except ConnectionResetError:
-                break
-
-            for idx, ch in enumerate(self.chans):
-                for pkt in ch.poll():
-                    self.send(pkt)
-
-        self.send(PktClose())
-
-        self.stopped.set()
+                self.send(PktClose())
+            except OSError as exc:
+                log.debug("PPPP: could not send CLOSE: %s", exc)
+        finally:
+            # Always signal: stop() waits on this, and callers hold session
+            # locks while they do.
+            self.stopped.set()
 
     @property
     def host(self):
@@ -460,6 +496,9 @@ class AnkerPPPPBaseApi(Thread):
 
         elif msg.type == Type.ALIVE:
             self.send(PktAliveAck())
+
+        elif msg.type in (Type.DRW, Type.DRW_ACK) and not 0 <= msg.chan < len(self.chans):
+            log.warning("PPPP: ignoring packet for invalid channel %s", msg.chan)
 
         elif msg.type == Type.DRW:
             self.send(PktDrwAck(chan=msg.chan, count=1, acks=[msg.index]))

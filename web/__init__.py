@@ -810,7 +810,7 @@ def borrow_pppp(printer_index=None, ready=True):
             try:
                 yield pppp
             finally:
-                app.svc.put(name)
+                app.svc.put(name, pppp)
             return
         except (AssertionError, KeyError, AttributeError) as err:
             last_error = err
@@ -820,10 +820,17 @@ def borrow_pppp(printer_index=None, ready=True):
     raise RuntimeError("No pppp service candidates available")
 
 
-def stream_mqtt(printer_index=None, maxsize=0):
+def _ws_connected(sock):
+    """keep_streaming callback for app.svc.stream(): False once the client left."""
+    return lambda: bool(getattr(sock, "connected", True))
+
+
+def stream_mqtt(printer_index=None, maxsize=0, keep_streaming=None):
     last_error = None
     for name in _mqtt_service_candidates(printer_index):
         try:
+            if keep_streaming is not None:
+                return app.svc.stream(name, maxsize=maxsize, keep_streaming=keep_streaming)
             return app.svc.stream(name, maxsize=maxsize)
         except (AssertionError, KeyError, AttributeError) as err:
             last_error = err
@@ -861,7 +868,7 @@ def borrow_videoqueue(printer_index=None):
     raise RuntimeError("No videoqueue service candidates available")
 
 
-def stream_videoqueue(printer_index=None, maxsize=0):
+def stream_videoqueue(printer_index=None, maxsize=0, keep_streaming=None):
     ordered_names = [resolve_video_service_name(printer_index)]
     ordered_names.extend(
         name for name in _video_service_candidates(printer_index)
@@ -870,6 +877,8 @@ def stream_videoqueue(printer_index=None, maxsize=0):
     last_error = None
     for name in ordered_names:
         try:
+            if keep_streaming is not None:
+                return app.svc.stream(name, maxsize=maxsize, keep_streaming=keep_streaming)
             return app.svc.stream(name, maxsize=maxsize)
         except (AssertionError, KeyError, AttributeError) as err:
             last_error = err
@@ -2424,7 +2433,9 @@ def mqtt(sock):
             log.info("/ws/mqtt: new client connected, cancelling MQTT reconnect back-off")
             _mqtt_svc_ref.reset_reconnect_backoff()
     try:
-        for data in stream_mqtt(printer_index, maxsize=MQTT_STREAM_QUEUE_MAX):
+        for data in stream_mqtt(
+            printer_index, maxsize=MQTT_STREAM_QUEUE_MAX, keep_streaming=_ws_connected(sock)
+        ):
             log.debug(f"MQTT message: {data}")
             sock.send(json.dumps(data))
     except ConnectionClosed:
@@ -2459,7 +2470,9 @@ def video(sock):
 
     vq.viewer_connected()
     try:
-        for msg in stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX):
+        for msg in stream_videoqueue(
+            printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX, keep_streaming=_ws_connected(sock)
+        ):
             payload = getattr(msg, "data", None)
             if not payload:
                 continue
@@ -2580,6 +2593,7 @@ def pppp_state(sock):
     States emitted:
       "dormant"      — service not running (video/timelapse not active)
       "connected"    — service running and PPPP handshake complete, or probe succeeded
+      "connecting"   — service wanted and attempting its first handshake
       "disconnected" — service was connected but the connection was lost, or probe failed
     """
     if not app.config["login"]:
@@ -2614,7 +2628,9 @@ def pppp_state(sock):
         _maybe_start_pppp_probe("first client", printer_index=printer_index)
 
     try:
-        while True:
+        # State only changes are sent, so a client that left during a steady
+        # state would otherwise keep this loop (and its probes) running.
+        while getattr(sock, "connected", True):
             now = time.time()
 
             # Passive read — no ref-count increment, never starts the service.
@@ -2689,6 +2705,10 @@ def pppp_state(sock):
                 elif pppp is not None and getattr(pppp, "wanted", False) and pppp_was_connected:
                     # Service is still wanted but lost its PPPP connection.
                     current_status = "disconnected"
+                    current_source = "service"
+                elif pppp is not None and getattr(pppp, "wanted", False):
+                    # Wanted but not connected yet: first handshake in progress.
+                    current_status = "connecting"
                     current_source = "service"
                 else:
                     # Service not running or connecting for the first time → dormant.
@@ -5460,7 +5480,7 @@ def app_api_timelapses():
     """List available timelapse videos."""
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         videos = mqtt.timelapse.list_videos()
         enabled = mqtt.timelapse.enabled
@@ -5472,7 +5492,7 @@ def app_api_timelapse_snapshots():
     """List available timelapse snapshot collections and frames."""
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         collections = mqtt.timelapse.list_snapshots()
         enabled = mqtt.timelapse.enabled
@@ -5554,7 +5574,7 @@ def app_api_timelapse_download(filename):
         return jsonify({"error": "invalid filename"}), 400
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         path = mqtt.timelapse.get_video_path(filename)
         captures_dir = os.path.realpath(mqtt.timelapse._captures_dir)
@@ -5572,7 +5592,7 @@ def app_api_timelapse_delete(filename):
         return jsonify({"error": "invalid filename"}), 400
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         captures_dir = os.path.realpath(mqtt.timelapse._captures_dir)
         path = mqtt.timelapse.get_video_path(filename)
@@ -5597,7 +5617,7 @@ def app_api_timelapse_snapshot_download(collection_id, filename):
 
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         path = mqtt.timelapse.get_snapshot_path(collection_id, filename)
         captures_dir = os.path.realpath(mqtt.timelapse._captures_dir)
@@ -5624,7 +5644,7 @@ def app_api_timelapse_snapshot_collection_delete(collection_id):
 
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         try:
             deleted = mqtt.timelapse.delete_snapshot_collection(collection_id)
@@ -5647,7 +5667,7 @@ def app_api_timelapse_snapshot_delete(collection_id, filename):
 
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
+        if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         try:
             deleted = mqtt.timelapse.delete_snapshot(collection_id, filename)
