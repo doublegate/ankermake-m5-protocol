@@ -33,6 +33,8 @@ point at that repository. 1.11.2 is the first release of this fork
    broker with `extra_hosts` (Django1982 PR #114 by mateusz).
  - The auto-leveling progress label on the Setup tab is in English ("Point", not "Punkt")
    (Django1982 PR #114 by mateusz).
+ - The Instructions tab shows the right host and port when the web UI is opened through an
+   IPv6 address (`[::1]:4470` was split into `[` and `:1]:4470`).
 
 ## [1.11.2] - 2026-11-28
 
