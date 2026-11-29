@@ -417,13 +417,29 @@ def test_update_state_before_connect_is_cached_and_published_on_connect(monkeypa
     assert states and states[-1]["mqtt_connected"] is True
 
 
-def test_on_connect_replay_does_not_wait_for_service_lock(monkeypatch):
-    """stop() holds _lock while loop_stop() joins paho's network thread, which runs
-    _on_connect(). The on-connect state replay must therefore never take _lock, or
-    stop() during a (re)connect deadlocks (adaptation of Django1982 PR #128)."""
-    import threading
+def test_stop_never_waits_for_the_network_thread_under_the_lock(monkeypatch):
+    """_on_connect() runs on paho's network thread and briefly takes _lock; stop() joins that
+    thread via loop_stop(). Django1982 PR #128 deadlocked because stop() held _lock while
+    joining. Here stop() only swaps the client out under _lock, so the join runs unlocked."""
+    svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
+    held_during = []
 
-    real_thread = threading.Thread  # the patch below replaces it module-wide
+    class Client(FakeMQTTClient):
+        def loop_stop(self, *a, **k):
+            free = svc._lock.acquire(blocking=False)
+            if free:
+                svc._lock.release()
+            held_during.append(not free)
+
+        def disconnect(self, *a, **k):
+            pass
+
+    svc._client = Client()
+    svc.stop()
+    assert held_during == [False], "stop() joined paho's thread while holding _lock"
+
+
+def test_on_connect_publishes_cached_state(monkeypatch):
     svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")
     monkeypatch.setattr(svc, "_register_ha_mjpeg_camera", lambda: None)
     monkeypatch.setattr(
@@ -432,13 +448,7 @@ def test_on_connect_replay_does_not_wait_for_service_lock(monkeypatch):
     )
     client = FakeMQTTClient()
     svc._client = client
-
-    done = threading.Event()
-    with svc._lock:  # what stop() holds while joining the paho thread
-        worker = real_thread(target=lambda: (svc._on_connect(client, None, None, 0), done.set()), daemon=True)
-        worker.start()
-        assert done.wait(timeout=2), "_on_connect() blocked on _lock"
-    worker.join(timeout=2)
+    svc._on_connect(client, None, None, 0)
     assert any(t.endswith("/state") for t, *_ in client.published)
 
 
