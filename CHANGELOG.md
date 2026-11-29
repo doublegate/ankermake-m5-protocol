@@ -36,6 +36,15 @@ point at that repository. 1.11.2 is the first release of this fork
  - The Instructions tab shows the right host and port when the web UI is opened through an
    IPv6 address (`[::1]:4470` was split into `[` and `:1]:4470`).
 
+### Added
+
+ - **Printer ETA and layer count for more slicer profiles.** When an upload has no
+   `; estimated printing time` comment, the `;TIME:` marker now comes from `M73 P0 R<minutes>`,
+   and `;LAYER_COUNT:<n>` is added from a header `; total layer number: <n>` when the file has
+   none before its first `G28`. Files that already carry `;TIME:` are left untouched, and the
+   scan still streams the file block by block (idea from andreasqwerty's
+   `ensmartis-hash/ankermake-m5-protocol-windows-v3` fork).
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
