@@ -36,6 +36,9 @@ point at that repository. 1.11.2 is the first release of this fork
   crashing the crypto helpers.
 - Home Assistant: layer 0 is reported, the GCode-header layer count is used for the total, and
   printer commands issued while MQTT reconnects fail with a clean "not connected" error.
+- CLI: `config login` reports an unknown login error instead of crashing with
+  `UnboundLocalError`, and `config decode`/`config import` exit with status 1 when no login file
+  can be found instead of raising `AttributeError`.
 
 ## [1.11.2] - 2026-11-28
 
