@@ -24,6 +24,8 @@ point at that repository. 1.11.2 is the first release of this fork
 - `GET /api/snapshot` no longer writes to disk unless called with `?save=1` (the UI's Snapshot
   button does). Home Assistant polling it as a camera still could otherwise delete every archived
   print frame collection within minutes; manual snapshots now also have their own retention count.
+- A failed PPPP connect attempt no longer leaks its UDP socket (and `--pppp-dump` file); the
+  bed-leveling read closes its MQTT connection; the PPPP packet dump file is closed on teardown.
 
 ## [1.11.2] - 2026-11-28
 
