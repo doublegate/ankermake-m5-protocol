@@ -30,6 +30,10 @@ point at that repository. 1.11.2 is the first release of this fork
   monotonic clock, so an NTP step on an RTC-less Pi no longer stalls or skips them. Print durations
   are never negative and tolerate offset-aware timestamps; timelapse and snapshot times carry a UTC
   offset, and a repeated local time at DST fall-back no longer overwrites an earlier archive.
+- Cloud region detection gives each host 5 s to accept a connection instead of the OS SYN timeout
+  (about two minutes when a host drops packets). A non-JSON or malformed cloud API reply raises
+  the API's own error, and empty MQTT/PPPP payloads are rejected or passed through instead of
+  crashing the crypto helpers.
 
 ## [1.11.2] - 2026-11-28
 
