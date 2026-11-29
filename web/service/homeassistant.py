@@ -20,6 +20,8 @@ log = logging.getLogger("homeassistant")
 
 import paho.mqtt.client as paho_mqtt
 
+from cli.model import printer_model_name
+
 
 # ---------------------------------------------------------------------------
 # Default configuration
@@ -35,8 +37,9 @@ _AVAILABILITY_TIMEOUT = 60  # seconds between availability pings
 class HomeAssistantService:
     """Bridges ankerctl printer data to Home Assistant via MQTT Discovery."""
 
-    def __init__(self, config_manager, printer_sn=None, printer_name=None, printer_index=None):
+    def __init__(self, config_manager, printer_sn=None, printer_name=None, printer_index=None, printer_model=None):
         self._config_manager = config_manager
+        self._printer_model = printer_model
         self._printer_sn = printer_sn or "ankerctl"
         self._printer_name = printer_name or "AnkerMake M5"
         self._printer_index = 0 if printer_index is None else int(printer_index)
@@ -45,6 +48,12 @@ class HomeAssistantService:
         self._client = None
         self._connected = False
         self._lock = threading.Lock()
+        # Serialises snapshot+publish of the state topic between update_state()
+        # (worker threads, under _lock) and the replay in _on_connect() (paho's
+        # network thread). It is separate from _lock because stop() holds _lock
+        # while loop_stop() joins the paho thread, so _on_connect() must never
+        # wait for _lock. Lock order: _lock -> _state_publish_lock.
+        self._state_publish_lock = threading.Lock()
         self._availability_thread = None
         self._stop_event = threading.Event()
         self._availability_generation = 0
@@ -277,10 +286,10 @@ class HomeAssistantService:
         # Mark device online
         self._publish(self._availability_topic(), "online", retain=True)
 
-        # State cached while disconnected (update_state() keeps it) is
-        # published now instead of waiting for the next change.
-        with self._lock:
-            self._publish_state()
+        # Publish the cached state: updates made before the link came up
+        # (e.g. mqtt_connected right after start()) were only cached. Not under
+        # _lock: see _state_publish_lock.
+        self._publish_state()
 
         # Subscribe to command topics (light switch)
         light_cmd_topic = f"{self._topic_prefix}/{self._printer_sn}/light/set"
@@ -353,6 +362,8 @@ class HomeAssistantService:
                     self._state[key] = value
                     changed = True
 
+            # While the broker link is still coming up the cached state is kept
+            # current; _on_connect() publishes it once connected.
             if changed and self._connected:
                 self._publish_state()
 
@@ -387,9 +398,14 @@ class HomeAssistantService:
             stop_event.wait(_AVAILABILITY_TIMEOUT)
 
     def _publish_state(self):
-        """Publish the full state JSON to the state topic."""
-        payload = json.dumps(self._state)
-        self._publish(self._state_topic(), payload, retain=True)
+        """Publish the full state JSON to the state topic.
+
+        The snapshot is taken under _state_publish_lock, so whichever publish
+        runs last also carries the newest cached state.
+        """
+        with self._state_publish_lock:
+            payload = json.dumps(self._state)
+            self._publish(self._state_topic(), payload, retain=True)
 
     # ------------------------------------------------------------------
     # MQTT Discovery
@@ -401,7 +417,7 @@ class HomeAssistantService:
             "identifiers": [self._node_id],
             "name": self._printer_name,
             "manufacturer": "AnkerMake",
-            "model": "M5",
+            "model": printer_model_name(self._printer_model),
             "sw_version": "ankerctl",
         }
 

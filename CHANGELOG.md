@@ -21,6 +21,12 @@ point at that repository. 1.11.2 is the first release of this fork
 - `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
   range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
   Unset keeps OS-assigned ports. See README "Networking and firewalls".
+- **Printer ETA and layer count for more slicer profiles.** When an upload has no
+  `; estimated printing time` comment, the `;TIME:` marker now comes from `M73 P0 R<minutes>`,
+  and `;LAYER_COUNT:<n>` is added from a header `; total layer number: <n>` when the file has
+  none before its first `G28`. Files that already carry `;TIME:` are left untouched, and the
+  scan still streams the file block by block (idea from andreasqwerty's
+  `ensmartis-hash/ankermake-m5-protocol-windows-v3` fork).
 
 ### Changed
 
@@ -64,6 +70,37 @@ point at that repository. 1.11.2 is the first release of this fork
 - CLI: `config login` reports an unknown login error instead of crashing with
   `UnboundLocalError`, and `config decode`/`config import` exit with status 1 when no login file
   can be found instead of raising `AttributeError`.
+- **Home Assistant entities no longer flap to `unavailable` while a printer is idle.** The
+  silent-printer MQTT watchdog restart now keeps the HA bridge connected and tears it down
+  only on a real stop or a failed reconnect (Django1982 PR #124 by Ron Schaeffer).
+- **The Home Assistant `MQTT connected` and `PPPP connected` sensors report real link state.**
+  `mqtt_connected` turns on with the first message from the printer (it was set while the
+  broker link was still coming up and dropped), state updated before the HA broker connects
+  is published on connect, and the PPPP service now reports `pppp_connected` (Django1982
+  PR #128 by Ron Schaeffer).
+- **No more phantom "print finished" during pre-print.** The M5 reports progress 0 to 100
+  while heating, homing and levelling, then starts the real print at 0. A finish signalled
+  only by progress 100 is now confirmed after 300 s unless progress drops back (an explicit
+  finish still completes at once), and a pending or pre-print start survives an MQTT
+  reconnect for up to 15 minutes (Django1982 PR #126 by Ron Schaeffer).
+- **Offline Docker stack:** the Mosquitto health check now speaks TLS (`--cafile`; it always
+  failed before, so `ankerctl` never started), and the broker names are pinned to the local
+  broker with `extra_hosts` (Django1982 PR #114 by mateusz).
+- The auto-leveling progress label on the Setup tab is in English ("Point", not "Punkt")
+  (Django1982 PR #114 by mateusz).
+- The Instructions tab shows the right host and port when the web UI is opened through an
+  IPv6 address (`[::1]:4470` was split into `[` and `:1]:4470`).
+- **Failed requests say why.** Error banners showed `HTTP Error 401: ` with nothing after
+  the colon when the UI was served over HTTP/2 (for example behind Caddy), because HTTP/2 has
+  no reason phrase. The login form, settings saves, service restarts, the debug tab, the
+  bed-level reader and the printer switcher now show the server's error message, or the
+  status code when there is none.
+- **The Home tab's nozzle limit matches the printer.** It was 260°C for every printer: the
+  template looked for "M5C" in the model, which holds the hardware code (`V8110`), and it
+  ignored the All-Metal Hotend setting. The limit now comes from the server (300°C on an M5C
+  or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
+  same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
+  device model as M5 or M5C instead of always M5.
 
 ## [1.11.2] - 2026-11-28
 

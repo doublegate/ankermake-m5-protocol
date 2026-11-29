@@ -867,3 +867,19 @@ def test_pppp_force_close_api_closes_packet_dumper():
 
     assert sock.closed is True
     assert dumper.closed is True
+
+
+def test_pppp_reports_link_state_to_ha(monkeypatch):
+    """pppp_connected is reported to the HA bridge when the link stops."""
+    from types import SimpleNamespace
+    import web
+    from web.service.pppp import PPPPService
+
+    updates = []
+    mqtt = SimpleNamespace(_ha=SimpleNamespace(update_state=lambda **kw: updates.append(kw)))
+    monkeypatch.setattr(web, "get_mqtt_service", lambda printer_index=None: mqtt)
+    svc = PPPPService.__new__(PPPPService)
+    svc.printer_index = 0
+    svc._set_ha_pppp_connected(True)
+    svc.worker_stop()
+    assert updates == [{"pppp_connected": True}, {"pppp_connected": False}]

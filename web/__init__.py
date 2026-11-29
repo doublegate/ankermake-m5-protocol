@@ -345,6 +345,24 @@ def _ffmpeg_available():
     return _ffmpeg_path() is not None
 
 
+def _split_request_host(host):
+    """Split a Host header value into (host, port) for display.
+
+    An IPv6 literal keeps its brackets ("[::1]:4470" -> ("[::1]", "4470")),
+    so "host:port" rebuilt from the parts stays valid. The port defaults to
+    "80" when absent.
+    """
+    if host.startswith("["):
+        end = host.find("]")
+        if end != -1:
+            port = host[end + 1:]
+            return host[:end + 1], (port[1:] if port.startswith(":") and port[1:] else "80")
+    if ":" in host:
+        name, port = host.split(":", 1)
+        return name, port or "80"
+    return host, "80"
+
+
 SNAPSHOT_FRAME_WAIT_SEC = 3.0
 SNAPSHOT_FRAME_MAX_AGE_SEC = 2.0
 SNAPSHOT_FFMPEG_TIMEOUT_SEC = 30
@@ -1231,8 +1249,9 @@ def _hotend_nozzle_max_c(cfg=None, printer_index=None):
     """Return the nozzle temperature ceiling for the given printer's hotend.
 
     260C for the stock hotend, 300C if the printer's all_metal_hotend
-    per-printer setting is enabled. Falls back to the standard (lower,
-    safer) ceiling if the printer/config can't be resolved.
+    per-printer setting is enabled or the model ships with an all-metal
+    hotend (M5C). Falls back to the standard (lower, safer) ceiling if the
+    printer/config can't be resolved.
     """
     printer_index = _service_printer_index(printer_index)
 
@@ -1240,6 +1259,11 @@ def _hotend_nozzle_max_c(cfg=None, printer_index=None):
         if not cfg:
             return cli.model.HOTEND_STANDARD_NOZZLE_MAX_C
         if _hotend_all_metal_enabled(cfg, printer_index):
+            return cli.model.HOTEND_ALL_METAL_NOZZLE_MAX_C
+        printers = getattr(cfg, "printers", None) or []
+        if 0 <= printer_index < len(printers) and getattr(
+            printers[printer_index], "model", None
+        ) in cli.model.ALL_METAL_HOTEND_MODELS:
             return cli.model.HOTEND_ALL_METAL_NOZZLE_MAX_C
         return cli.model.HOTEND_STANDARD_NOZZLE_MAX_C
 
@@ -2951,16 +2975,18 @@ def app_root():
             or (active_camera.get("external") or {}).get("configured")
         )
 
-        if ":" in request.host:
-            request_host, request_port = request.host.split(":", 1)
-        else:
-            request_host = request.host
-            request_port = "80"
+        request_host, request_port = _split_request_host(request.host)
+        nozzle_max_temp = (
+            _hotend_nozzle_max_c(cfg, printer_index=active_printer_index)
+            if cfg
+            else cli.model.HOTEND_STANDARD_NOZZLE_MAX_C
+        )
 
         return render_template(
             "index.html",
             request_host=request_host,
             request_port=request_port,
+            nozzle_max_temp=nozzle_max_temp,
             configure=bool(app.config["login"] and printer is not None),
             login_file_path=web.platform.login_path(web.platform.current_platform()),
             anker_config=anker_config,
@@ -3743,6 +3769,7 @@ def app_api_settings_filament_service():
             _resolve_filament_service_settings(cfg), printer_index=printer_index, cfg=cfg
         )
         filament_config["all_metal_hotend"] = _hotend_all_metal_enabled(cfg, printer_index)
+        filament_config["nozzle_max_temp"] = _hotend_nozzle_max_c(cfg, printer_index=printer_index)
     return {"filament_service": filament_config}
 
 
@@ -3804,9 +3831,11 @@ def app_api_settings_filament_service_update():
         new_config = _normalize_filament_service_settings(new_config, printer_index=printer_index, cfg=cfg)
         cfg.filament_service = new_config
         response_all_metal = _hotend_all_metal_enabled(cfg, printer_index)
+        response_nozzle_max = _hotend_nozzle_max_c(cfg, printer_index=printer_index)
 
     result = dict(new_config)
     result["all_metal_hotend"] = response_all_metal
+    result["nozzle_max_temp"] = response_nozzle_max
     return {"status": "ok", "filament_service": result}
 
 
