@@ -34,6 +34,8 @@ point at that repository. 1.11.2 is the first release of this fork
   (about two minutes when a host drops packets). A non-JSON or malformed cloud API reply raises
   the API's own error, and empty MQTT/PPPP payloads are rejected or passed through instead of
   crashing the crypto helpers.
+- Home Assistant: layer 0 is reported, the GCode-header layer count is used for the total, and
+  printer commands issued while MQTT reconnects fail with a clean "not connected" error.
 
 ## [1.11.2] - 2026-11-28
 
