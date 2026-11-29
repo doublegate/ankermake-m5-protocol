@@ -49,6 +49,11 @@ ANKERCTL_PRINTER_ALERT_BUFFER_SIZE   # In-memory printer alert ring buffer size,
 UPLOAD_RATE_MBPS       # Upload speed to printer in Mbit/s (choices: 5, 10, 25, 50, 100)
                        # Default: 10. Overrides the per-printer config file value.
 
+# --- PPPP local ports ---
+PPPP_LOCAL_PORT_RANGE  # Optional "LOW-HIGH" (e.g. 32109-32140): bind each LAN PPPP
+                       # session/probe/discovery socket to the first free port in it.
+                       # 1024-65535, must not contain 32108; unset = OS-assigned port.
+
 # --- Apprise Notification Settings (all optional) ---
 APPRISE_ENABLED=true                 # Enable/disable Apprise notifications
 APPRISE_SERVER_URL=http://host:8000  # Apprise API server URL

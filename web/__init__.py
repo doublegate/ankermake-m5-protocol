@@ -303,7 +303,7 @@ app.printer_switch_lock = threading.Lock()
 def _default_pppp_probe_state():
     return {
         "result": None,          # None=never probed, True=reachable, False=unreachable
-        "last_time": 0.0,        # time.time() of last completed probe
+        "last_time": 0.0,        # time.monotonic() of last completed probe
         "fail_count": 0,         # consecutive failures since last success
         "thread": None,          # current probe Thread or None
         "client_count": 0,       # active WS clients watching pppp-state
@@ -1713,11 +1713,49 @@ def _filament_swap_state_clear(token=None, printer_index=None):
         return dict(state)
 
 
+def _filament_swap_claim_stage(token, printer_index=None, **updates):
+    """Atomically move a swap out of a waiting phase into a running one.
+
+    Returns the updated state, or None when the swap is gone, a stage is
+    already running, or a previous worker thread is still alive. Doing the
+    check and the update under one lock keeps two concurrent confirms from
+    both starting a load worker.
+    """
+    with app.filament_swap_lock:
+        states = _filament_swap_states_locked()
+        resolved_index, state = _filament_swap_state_by_token_locked(
+            states,
+            token,
+            printer_index=printer_index,
+        )
+        if state is None or state.get("phase") in _FILAMENT_SWAP_RUNNING_PHASES:
+            return None
+        thread = app.filament_swap_threads.get(resolved_index)
+        if thread is not None and thread.is_alive():
+            return None
+        if updates.get("phase") != "homing":
+            updates.setdefault("home_pause_started_at", None)
+            updates.setdefault("home_pause_until", None)
+        state.update(updates)
+        return dict(state)
+
+
+def _filament_swap_cooldown(printer_index):
+    """Best-effort nozzle heater off; used on every non-success worker exit."""
+    try:
+        with borrow_mqtt(printer_index) as mqtt:
+            if mqtt:
+                mqtt.send_gcode(_format_filament_swap_command("cooldown_nozzle", required=True))
+    except Exception as exc:
+        log.warning("Filament swap: could not send nozzle cooldown: %s", exc)
+
+
 def _filament_swap_start_background(target, token, printer_index):
     thread = threading.Thread(target=target, args=(token,), daemon=True)
-    thread.start()
+    # Register before start so a cancel or a new start never misses a live worker.
     with app.filament_swap_lock:
         app.filament_swap_threads[_service_printer_index(printer_index)] = thread
+    thread.start()
     return thread
 
 
@@ -2128,6 +2166,9 @@ def _run_legacy_swap_unload(token):
         )
     except _FilamentSwapCancelled:
         _filament_swap_state_clear(token, printer_index=printer_index)
+        # The cancel route also cools down, but only after a bounded join; the
+        # worker's own last command must never leave the heater on.
+        _filament_swap_cooldown(printer_index)
     except (RuntimeError, TimeoutError, ConnectionError) as exc:
         _filament_swap_state_update(
             token,
@@ -2136,6 +2177,7 @@ def _run_legacy_swap_unload(token):
             message=f"Automatic unload failed: {exc}",
             error=str(exc),
         )
+        _filament_swap_cooldown(printer_index)
     except Exception as exc:
         log.exception("Filament swap unload worker crashed unexpectedly")
         _filament_swap_state_update(
@@ -2145,12 +2187,7 @@ def _run_legacy_swap_unload(token):
             message=f"Automatic unload failed: {exc}",
             error=str(exc),
         )
-        try:
-            with borrow_mqtt(printer_index) as mqtt:
-                if mqtt:
-                    mqtt.send_gcode(_format_filament_swap_command("cooldown_nozzle", required=True))
-        except Exception:
-            pass
+        _filament_swap_cooldown(printer_index)
 
 
 def _run_legacy_swap_load(token):
@@ -2234,6 +2271,9 @@ def _run_legacy_swap_load(token):
         _filament_swap_state_clear(token, printer_index=printer_index)
     except _FilamentSwapCancelled:
         _filament_swap_state_clear(token, printer_index=printer_index)
+        # The cancel route also cools down, but only after a bounded join; the
+        # worker's own last command must never leave the heater on.
+        _filament_swap_cooldown(printer_index)
     except (RuntimeError, TimeoutError, ConnectionError) as exc:
         _filament_swap_state_update(
             token,
@@ -2242,6 +2282,7 @@ def _run_legacy_swap_load(token):
             message=f"Automatic load / purge failed: {exc}",
             error=str(exc),
         )
+        _filament_swap_cooldown(printer_index)
     except Exception as exc:
         log.exception("Filament swap load worker crashed unexpectedly")
         _filament_swap_state_update(
@@ -2251,12 +2292,7 @@ def _run_legacy_swap_load(token):
             message=f"Automatic load / purge failed: {exc}",
             error=str(exc),
         )
-        try:
-            with borrow_mqtt(printer_index) as mqtt:
-                if mqtt:
-                    mqtt.send_gcode(_format_filament_swap_command("cooldown_nozzle", required=True))
-        except Exception:
-            pass
+        _filament_swap_cooldown(printer_index)
 
 
 def _z_offset_steps_to_mm(steps):
@@ -2526,7 +2562,7 @@ def _maybe_start_pppp_probe(reason="scheduled", printer_index=None):
             result = pppp_svc.probe_pppp(config, idx)
             with app.pppp_probe_lock:
                 probe["result"] = result
-                probe["last_time"] = time.time()
+                probe["last_time"] = time.monotonic()
                 if result:
                     probe["fail_count"] = 0
                 else:
@@ -2618,6 +2654,7 @@ def pppp_state(sock):
         # state would otherwise keep this loop (and its probes) running.
         while getattr(sock, "connected", True):
             now = time.time()
+            mono_now = time.monotonic()  # probe intervals survive NTP steps
 
             # Passive read — no ref-count increment, never starts the service.
             probe = _get_pppp_probe_state(printer_index)
@@ -2660,7 +2697,7 @@ def pppp_state(sock):
                 probe_success_fresh = (
                     probe_result is True
                     and last_probe_time > 0
-                    and (now - last_probe_time) <= PROBE_SUCCESS_FRESH_SEC
+                    and (mono_now - last_probe_time) <= PROBE_SUCCESS_FRESH_SEC
                 )
                 stale_probe_success = probe_result is True and not probe_success_fresh
 
@@ -2673,7 +2710,7 @@ def pppp_state(sock):
                         or probe_result is False
                         or pppp_went_dormant
                     )
-                    and (now - last_probe_time) > next_interval
+                    and (mono_now - last_probe_time) > next_interval
                 )
                 if should_probe:
                     reason = ("PPPP service stopped" if pppp_went_dormant
@@ -3509,11 +3546,12 @@ def app_api_notifications_test():
     notifier = AppriseNotifier(config, settings=apprise_config)
     attachments, cleanup = notifier.build_attachments()
 
-    client = AppriseClient(apprise_config)
-    # Manually send via _post to bypass event checks for testing
-    ok, message = client._post("Ankerctl Test", "Test notification sent from ankerctl settings page.", attachments=attachments)
-
-    notifier.cleanup_attachments(cleanup)
+    try:
+        client = AppriseClient(apprise_config)
+        # Manually send via _post to bypass event checks for testing
+        ok, message = client._post("Ankerctl Test", "Test notification sent from ankerctl settings page.", attachments=attachments)
+    finally:
+        notifier.cleanup_attachments(cleanup)
     if ok:
         return {"status": "ok", "message": message}
     return {"error": message}, 400
@@ -4036,6 +4074,8 @@ def _read_bed_leveling_grid(printer_index=None):
     except Exception as exc:
         log.warning(f"bed-leveling: gcode dump failed: {exc}")
         return None, ({"error": f"GCode dump failed: {exc}"}, 503)
+    finally:
+        _disconnect_mqtt_client(client)
 
     # Combine all resData fields into one text block for parsing
     combined = "\n".join(
@@ -4722,6 +4762,15 @@ def app_api_camera_stream():
         except web.camera.CameraCaptureError as exc:
             return {"error": str(exc)}, 502
 
+        stop_once = threading.Lock()
+
+        def stop_stream():
+            # ffmpeg is already running here. If the body is never iterated
+            # (HEAD, early disconnect) generate()'s finally never runs, so the
+            # response's close hook reaps it too; whichever runs first wins.
+            if stop_once.acquire(blocking=False):
+                web.camera.stop_external_mjpeg_stream(proc)
+
         def generate():
             try:
                 for frame in web.camera.iter_mjpeg_frames(proc):
@@ -4733,19 +4782,28 @@ def app_api_camera_stream():
                         + frame + b"\r\n"
                     )
             finally:
-                web.camera.stop_external_mjpeg_stream(proc)
+                stop_stream()
 
     else:
         return {"error": "No camera source is currently active."}, 400
 
     response = Response(generate(), mimetype="multipart/x-mixed-replace; boundary=frame")
     response.headers["Cache-Control"] = "no-store"
+    if effective_source == web.camera.CAMERA_SOURCE_EXTERNAL:
+        response.call_on_close(stop_stream)
     return response
+
+
+def _truthy_query_flag(value):
+    return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 @app.get("/api/snapshot")
 def app_api_snapshot():
-    """Capture a JPEG snapshot from the camera and return it as a file download."""
+    """Capture a JPEG snapshot from the camera and return it.
+
+    With ``?save=1`` the snapshot is also archived into the Snapshots gallery.
+    """
     import subprocess
     from datetime import datetime
     from flask import after_this_request, send_file
@@ -4778,6 +4836,21 @@ def app_api_snapshot():
         if prewarm_vq is not None:
             prewarm_vq.viewer_disconnected()
 
+    # Register the temp-file cleanup before anything else can fail.
+    @after_this_request
+    def _cleanup(response):
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        return response
+
+    # Archiving into the Snapshots gallery is opt-in (?save=1, the UI button).
+    # Home Assistant polls this URL as a camera still image; a plain GET must
+    # not write to disk or count against snapshot retention.
+    if not _truthy_query_flag(request.args.get("save")):
+        return send_file(temp_path, mimetype="image/jpeg", as_attachment=False)
+
     taken_at = datetime.now()
     with borrow_mqtt(printer_index) as mqtt:
         timelapse = getattr(mqtt, "timelapse", None) if mqtt else None
@@ -4790,14 +4863,6 @@ def app_api_snapshot():
                 )
             except OSError as err:
                 log.warning(f"Manual snapshot archive save failed: {err}")
-
-    @after_this_request
-    def _cleanup(response):
-        try:
-            os.remove(temp_path)
-        except OSError:
-            pass
-        return response
 
     return send_file(temp_path, mimetype="image/jpeg", as_attachment=False)
 
@@ -5382,7 +5447,7 @@ def app_api_filament_service_swap_confirm():
             "swap": None,
         }
 
-    _filament_swap_state_update(
+    claimed = _filament_swap_claim_stage(
         swap_state["token"],
         printer_index=printer_index,
         phase="heating_load",
@@ -5392,6 +5457,8 @@ def app_api_filament_service_swap_confirm():
         ),
         error=None,
     )
+    if claimed is None:
+        return {"error": "Swap stage is still running; wait for it to finish first"}, 409
     try:
         with borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)

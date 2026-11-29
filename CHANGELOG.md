@@ -15,28 +15,55 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
- - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
-   filament-service environment variable win over the value already stored in
-   `default.json`. Off by default; the default changes in v2.0.0.
+- **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
+  filament-service environment variable win over the value already stored in
+  `default.json`. Off by default; the default changes in v2.0.0.
+- `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
+  range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
+  Unset keeps OS-assigned ports. See README "Networking and firewalls".
 
 ### Changed
 
- - ankerctl now logs a warning, once per variable, when such an environment variable is set
-   but ignored because the config file holds a different value. Previously the variable was
-   silently ignored.
+- ankerctl now logs a warning, once per variable, when such an environment variable is set
+  but ignored because the config file holds a different value. Previously the variable was
+  silently ignored.
 
 ### Fixed
 
- - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
-   value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
-   when the configuration loaded (and, for the swap-wizard timing variables, when the web
-   module was imported). All integer and float environment reads now go through one guarded
-   helper that logs a warning and uses the default.
- - **Adding or removing a printer no longer needs a restart.** Reloading after a Setup
-   login or import skipped service registration whenever any service already existed, so a
-   new printer got no MQTT, PPPP or video service and a removed one kept failing with
-   "printer number out of range". The reload now always reconciles the services with the
-   configured printers and falls back to printer 0 when the active index no longer exists.
+- **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
+  value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
+  when the configuration loaded (and, for the swap-wizard timing variables, when the web
+  module was imported). All integer and float environment reads now go through one guarded
+  helper that logs a warning and uses the default.
+- **Adding or removing a printer no longer needs a restart.** Reloading after a Setup
+  login or import skipped service registration whenever any service already existed, so a
+  new printer got no MQTT, PPPP or video service and a removed one kept failing with
+  "printer number out of range". The reload now always reconciles the services with the
+  configured printers and falls back to printer 0 when the active index no longer exists.
+- Filament swap wizard: the nozzle heater is now switched off on every failed, timed-out or
+  cancelled unload/load stage, and two concurrent "Continue" clicks can no longer start two
+  load/purge workers.
+- Camera: the MJPEG preview buffer is bounded even when a frame never ends, stopped ffmpeg
+  processes are reaped and their pipes closed, an external stream whose body is never read no
+  longer orphans ffmpeg, and failed snapshots and notification tests no longer leave temp files.
+- `GET /api/snapshot` no longer writes to disk unless called with `?save=1` (the UI's Snapshot
+  button does). Home Assistant polling it as a camera still could otherwise delete every archived
+  print frame collection within minutes; manual snapshots now also have their own retention count.
+- A failed PPPP connect attempt no longer leaks its UDP socket (and `--pppp-dump` file); the
+  bed-leveling read closes its MQTT connection; the PPPP packet dump file is closed on teardown.
+- Timeouts, retry holdoffs, PPPP retransmits, MQTT waits and the PPPP status probe now use a
+  monotonic clock, so an NTP step on an RTC-less Pi no longer stalls or skips them. Print durations
+  are never negative and tolerate offset-aware timestamps; timelapse and snapshot times carry a UTC
+  offset, and a repeated local time at DST fall-back no longer overwrites an earlier archive.
+- Cloud region detection gives each host 5 s to accept a connection instead of the OS SYN timeout
+  (about two minutes when a host drops packets). A non-JSON or malformed cloud API reply raises
+  the API's own error, and empty MQTT/PPPP payloads are rejected or passed through instead of
+  crashing the crypto helpers.
+- Home Assistant: layer 0 is reported, the GCode-header layer count is used for the total, and
+  printer commands issued while MQTT reconnects fail with a clean "not connected" error.
+- CLI: `config login` reports an unknown login error instead of crashing with
+  `UnboundLocalError`, and `config decode`/`config import` exit with status 1 when no login file
+  can be found instead of raising `AttributeError`.
 
 ## [1.11.2] - 2026-11-28
 

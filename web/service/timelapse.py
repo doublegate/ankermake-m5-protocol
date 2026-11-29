@@ -40,6 +40,17 @@ def _resolve_ffmpeg_path():
     return shutil.which("ffmpeg")
 
 
+def _with_utc_offset(stamp):
+    """Return an ISO timestamp with an explicit offset; naive ones are local time."""
+    if not stamp:
+        return stamp
+    try:
+        parsed = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return stamp
+    return parsed.astimezone().isoformat()
+
+
 class TimelapseService:
     """Captures periodic snapshots during a print and assembles a timelapse video."""
 
@@ -1124,7 +1135,7 @@ class TimelapseService:
             frame_items.append({
                 "filename": frame_name,
                 "size_bytes": stat.st_size,
-                "created_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
             })
         if not frame_items:
             return None
@@ -1134,7 +1145,7 @@ class TimelapseService:
             "label": meta.get("filename") or os.path.basename(dir_path),
             "video_filename": meta.get("video_filename"),
             "frame_count": len(frame_items),
-            "created_at": meta.get("archived_at") or datetime.fromtimestamp(dir_stat.st_mtime).isoformat(),
+            "created_at": _with_utc_offset(meta.get("archived_at")) or datetime.fromtimestamp(dir_stat.st_mtime).astimezone().isoformat(),
             "state": record_state,
             "source_label": meta.get("source_label"),
             "allow_delete": bool(allow_delete),
@@ -1152,6 +1163,13 @@ class TimelapseService:
             collection_id = f"{self._printer_scope}_{safe_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
         archive_dir = os.path.join(self._snapshot_archive_base(), collection_id)
+        if not video_filename:
+            # Local-time stamps repeat when DST falls back; never replace an
+            # earlier print's archive that happens to share the stamp.
+            base_dir, suffix = archive_dir, 2
+            while os.path.exists(archive_dir):
+                archive_dir = f"{base_dir}_{suffix}"
+                suffix += 1
         try:
             if os.path.isdir(archive_dir):
                 shutil.rmtree(archive_dir, ignore_errors=True)
@@ -1161,7 +1179,7 @@ class TimelapseService:
                 filename,
                 frame_count,
                 video_filename=video_filename,
-                archived_at=datetime.now().isoformat(),
+                archived_at=datetime.now().astimezone().isoformat(),
                 status="archived",
             )
             log.info(
@@ -1173,25 +1191,29 @@ class TimelapseService:
             log.warning(f"Timelapse: could not archive snapshots: {err}")
             return False
 
-    def _prune_old_snapshot_collections(self):
-        """Remove oldest archived snapshot collections if over max count."""
+    def _prune_old_snapshot_collections(self, *, manual=False):
+        """Remove the oldest snapshot collections of one kind if over max count.
+
+        Manual snapshots and archived print frame collections are counted
+        separately, so taking snapshots can never evict a print's frames.
+        """
         if self._max_videos <= 0:
             return
         with self._prune_lock:
             try:
                 base = self._snapshot_archive_base()
-                collections = sorted(
-                    (
-                        os.path.join(base, name)
-                        for name in os.listdir(base)
-                        if os.path.isdir(os.path.join(base, name))
-                        and self._media_name_belongs_to_this_printer(
-                            name,
-                            self._read_meta(os.path.join(base, name)),
-                        )
-                    ),
-                    key=os.path.getmtime,
-                )
+                candidates = []
+                for name in os.listdir(base):
+                    path = os.path.join(base, name)
+                    if not os.path.isdir(path):
+                        continue
+                    meta = self._read_meta(path)
+                    if not self._media_name_belongs_to_this_printer(name, meta):
+                        continue
+                    is_manual = isinstance(meta, dict) and meta.get("status") == "manual"
+                    if is_manual == manual:
+                        candidates.append(path)
+                collections = sorted(candidates, key=os.path.getmtime)
                 while len(collections) > self._max_videos:
                     oldest = collections.pop(0)
                     shutil.rmtree(oldest, ignore_errors=True)
@@ -1220,11 +1242,11 @@ class TimelapseService:
                 archive_dir,
                 display_label,
                 1,
-                archived_at=taken_at.isoformat(),
+                archived_at=taken_at.astimezone().isoformat(),
                 status="manual",
                 source_label=source_label,
             )
-            self._prune_old_snapshot_collections()
+            self._prune_old_snapshot_collections(manual=True)
             log.info(f"Timelapse: saved manual snapshot ({source_label}) as {collection_id}")
             return {
                 "collection_id": collection_id,
@@ -1443,7 +1465,7 @@ class TimelapseService:
                 videos.append({
                     "filename": f,
                     "size_bytes": stat.st_size,
-                    "created_at": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                    "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
                 })
         except OSError:
             pass

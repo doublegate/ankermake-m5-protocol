@@ -260,7 +260,10 @@ capture fails).
 Set `TIMELAPSE_ENABLED=true` and install `ffmpeg`. Capture starts with the print and
 assembles an MP4 at the end; a failed print still saves what it got. Camera source is
 per-printer (`follow`, the printer camera, or an external feed), and light behaviour during
-capture is configurable. Frames and manual snapshots share the **Snapshots** gallery.
+capture is configurable. Frames and manual snapshots share the **Snapshots** gallery but are
+retained separately (each kind up to `TIMELAPSE_MAX_VIDEOS`), so snapshots never evict a
+print's frames. `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
+`?save=1` (the UI's Snapshot button), so Home Assistant polling it as a still image writes nothing.
 </details>
 
 ---
@@ -286,6 +289,21 @@ ufw allow in proto tcp to any port 4470
 Repeat the UDP rule per printer, and give printers DHCP reservations so the addresses stay put.
 Do not open all incoming UDP. Cloud (WAN) sessions use OS-assigned ports and send to remote UDP
 `32100`; their replies are covered by stateful rules.
+
+To pin the local ports instead, set `PPPP_LOCAL_PORT_RANGE` to `LOW-HIGH`
+(for example `32109-32140`). Every LAN session, probe and discovery socket then binds the
+first free port in that range, still one port per session, so a firewall can allow just the
+range instead of all UDP from the printer:
+
+```text
+ufw allow in proto udp from <printer-ip> to any port 32109:32140
+```
+
+The range must lie within `1024-65535` and must not contain `32108`; anything else is rejected
+with an error naming the variable. Size it for the sessions you run at once (each printer's
+video or upload, plus probes and discovery): when every port is taken, a new session fails with
+a "no free UDP port" error. Leave it unset to keep OS-assigned ports. Cloud (WAN) sessions are
+not affected.
 
 If discovery still hangs at *Connecting*, check that the printer shares a broadcast domain
 with the host (no router or VLAN in between) and that the firewall allows UDP from that
