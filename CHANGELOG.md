@@ -35,6 +35,11 @@ point at that repository. 1.11.2 is the first release of this fork
    (Django1982 PR #114 by mateusz).
  - The Instructions tab shows the right host and port when the web UI is opened through an
    IPv6 address (`[::1]:4470` was split into `[` and `:1]:4470`).
+ - **Failed requests say why.** Error banners showed `HTTP Error 401: ` with nothing after
+   the colon when the UI was served over HTTP/2 (for example behind Caddy), because HTTP/2 has
+   no reason phrase. The login form, settings saves, service restarts, the debug tab, the
+   bed-level reader and the printer switcher now show the server's error message, or the
+   status code when there is none.
 
 ### Added
 
