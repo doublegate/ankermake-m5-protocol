@@ -282,6 +282,7 @@ from cli.model import (
     default_notifications_config,
     merge_dict_defaults,
 )
+from cli.env import env_float, env_int
 
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
@@ -315,22 +316,7 @@ app.pppp_probe = {
 
 
 def _env_int(name, default, min_value=1, env=None):
-    env = os.environ if env is None else env
-    raw = env.get(name)
-    if raw in (None, ""):
-        return default
-
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        log.warning("Ignoring invalid integer value for %s: %r", name, raw)
-        return default
-
-    if value < min_value:
-        log.warning("Ignoring %s=%r because it is smaller than %d", name, raw, min_value)
-        return default
-
-    return value
+    return env_int(name, default, min_value=min_value, env=env)
 
 
 def _ffmpeg_path():
@@ -1141,20 +1127,20 @@ FILAMENT_SERVICE_SWAP_PARK_Y_MM = 230.0
 FILAMENT_SERVICE_SWAP_Z_LIFT_MM = 50.0
 FILAMENT_SERVICE_SWAP_PARK_FEEDRATE_MM_MIN = 3000
 FILAMENT_SERVICE_SWAP_Z_FEEDRATE_MM_MIN = 600
-FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C = int(os.getenv("FILAMENT_SWAP_HOME_READY_TEMP_C", 180))
-FILAMENT_SERVICE_SWAP_HOME_SETTLE_S = float(os.getenv(
+FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C = env_int("FILAMENT_SWAP_HOME_READY_TEMP_C", 180)
+FILAMENT_SERVICE_SWAP_HOME_SETTLE_S = env_float(
     "FILAMENT_SWAP_HOME_PAUSE_S",
-    os.getenv("FILAMENT_SWAP_HOME_SETTLE_S", 70.0),
-))
-FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S = float(os.getenv("FILAMENT_SWAP_COOLDOWN_DELAY_S", 0.75))
-FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S = float(os.getenv("FILAMENT_SWAP_MOTION_SETTLE_S", 1.0))
-FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM = float(os.getenv("FILAMENT_SWAP_PARK_MIN_TRAVEL_MM", 250.0))
+    env_float("FILAMENT_SWAP_HOME_SETTLE_S", 70.0),
+)
+FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S = env_float("FILAMENT_SWAP_COOLDOWN_DELAY_S", 0.75)
+FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S = env_float("FILAMENT_SWAP_MOTION_SETTLE_S", 1.0)
+FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM = env_float("FILAMENT_SWAP_PARK_MIN_TRAVEL_MM", 250.0)
 FILAMENT_SERVICE_SWAP_MAX_WAIT_S = 180.0
-FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S = float(os.getenv("FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S", 3.0))
+FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S = env_float("FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S", 3.0)
 FILAMENT_SERVICE_HEAT_TIMEOUT_S = 240.0
 FILAMENT_SERVICE_HEAT_POLL_S = 0.5
 FILAMENT_SERVICE_HEAT_TOLERANCE_C = 5
-FILAMENT_SERVICE_TEMP_MAX_AGE_S = float(os.getenv("FILAMENT_SERVICE_TEMP_MAX_AGE_S", 15.0))
+FILAMENT_SERVICE_TEMP_MAX_AGE_S = env_float("FILAMENT_SERVICE_TEMP_MAX_AGE_S", 15.0)
 FILAMENT_SERVICE_MANUAL_SWAP_DEFAULT_TEMP_C = 180
 FILAMENT_SERVICE_MANUAL_SWAP_MIN_TEMP_C = 130
 FILAMENT_SWAP_CANCEL_JOIN_TIMEOUT_S = 2.0
@@ -3249,6 +3235,14 @@ def app_api_ankerctl_server_reload():
             session["_flashes"].clear()
 
         printer_index = app.config.get("printer_index", 0)
+        if not 0 <= printer_index < len(cfg.printers):
+            # The reloaded config has fewer printers than before; fall back to the first.
+            log.warning(
+                f"Active printer index {printer_index} is out of range for "
+                f"{len(cfg.printers)} configured printer(s); using printer 0"
+            )
+            printer_index = 0
+            app.config["printer_index"] = printer_index
         active_model = cfg.printers[printer_index].model if printer_index < len(cfg.printers) else None
         app.config["video_supported"] = bool(active_model and active_model not in PRINTERS_WITHOUT_CAMERA)
         unsupported = active_model in UNSUPPORTED_PRINTERS
@@ -3259,8 +3253,9 @@ def app_api_ankerctl_server_reload():
                 "only supported printers will get background MQTT observers."
             )
 
-        if not app.svc.svcs:
-            register_services(app)
+        # Always reconcile: register_services() is idempotent, adds services for newly
+        # added printers and stops those of printers no longer in the config.
+        register_services(app)
 
         try:
             app.svc.restart_all(await_ready=False)

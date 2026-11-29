@@ -13,6 +13,31 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+ - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
+   filament-service environment variable win over the value already stored in
+   `default.json`. Off by default; the default changes in v2.0.0.
+
+### Changed
+
+ - ankerctl now logs a warning, once per variable, when such an environment variable is set
+   but ignored because the config file holds a different value. Previously the variable was
+   silently ignored.
+
+### Fixed
+
+ - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
+   value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
+   when the configuration loaded (and, for the swap-wizard timing variables, when the web
+   module was imported). All integer and float environment reads now go through one guarded
+   helper that logs a warning and uses the default.
+ - **Adding or removing a printer no longer needs a restart.** Reloading after a Setup
+   login or import skipped service registration whenever any service already existed, so a
+   new printer got no MQTT, PPPP or video service and a removed one kept failing with
+   "printer number out of range". The reload now always reconciles the services with the
+   configured printers and falls back to printer 0 when the active index no longer exists.
+
 ## [1.11.2] - 2026-11-28
 
 Patch release. It removes the three critical root causes found by a multi-viewpoint audit of
