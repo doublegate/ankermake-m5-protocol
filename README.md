@@ -260,7 +260,10 @@ capture fails).
 Set `TIMELAPSE_ENABLED=true` and install `ffmpeg`. Capture starts with the print and
 assembles an MP4 at the end; a failed print still saves what it got. Camera source is
 per-printer (`follow`, the printer camera, or an external feed), and light behaviour during
-capture is configurable. Frames and manual snapshots share the **Snapshots** gallery.
+capture is configurable. Frames and manual snapshots share the **Snapshots** gallery but are
+retained separately (each kind up to `TIMELAPSE_MAX_VIDEOS`), so snapshots never evict a
+print's frames. `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
+`?save=1` (the UI's Snapshot button), so Home Assistant polling it as a still image writes nothing.
 </details>
 
 ---

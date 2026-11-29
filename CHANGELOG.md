@@ -21,6 +21,9 @@ point at that repository. 1.11.2 is the first release of this fork
 - Camera: the MJPEG preview buffer is bounded even when a frame never ends, stopped ffmpeg
   processes are reaped and their pipes closed, an external stream whose body is never read no
   longer orphans ffmpeg, and failed snapshots and notification tests no longer leave temp files.
+- `GET /api/snapshot` no longer writes to disk unless called with `?save=1` (the UI's Snapshot
+  button does). Home Assistant polling it as a camera still could otherwise delete every archived
+  print frame collection within minutes; manual snapshots now also have their own retention count.
 
 ## [1.11.2] - 2026-11-28
 
