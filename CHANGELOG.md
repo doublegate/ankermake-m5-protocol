@@ -40,6 +40,12 @@ point at that repository. 1.11.2 is the first release of this fork
    no reason phrase. The login form, settings saves, service restarts, the debug tab, the
    bed-level reader and the printer switcher now show the server's error message, or the
    status code when there is none.
+ - **The Home tab's nozzle limit matches the printer.** It was 260°C for every printer: the
+   template looked for "M5C" in the model, which holds the hardware code (`V8110`), and it
+   ignored the All-Metal Hotend setting. The limit now comes from the server (300°C on an M5C
+   or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
+   same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
+   device model as M5 or M5C instead of always M5.
 
 ### Added
 

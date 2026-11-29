@@ -470,3 +470,22 @@ def test_connect_replay_cannot_overwrite_newer_state(monkeypatch):
 
     states = [json.loads(p) for t, p, *_ in client.published if t == "ankerctl/SN123/state"]
     assert states[-1]["mqtt_connected"] is True
+
+
+def test_device_info_reports_the_printer_model():
+    """FEAT-08: the HA device registry said "M5" for every printer."""
+    m5 = HomeAssistantService(FakeConfigManager(_service_config(enabled=False)), printer_sn="SN1")
+    m5c = HomeAssistantService(
+        FakeConfigManager(_service_config(enabled=False)), printer_sn="SN2", printer_model="V8110"
+    )
+    assert m5._device_info()["model"] == "M5"
+    assert m5c._device_info()["model"] == "M5C"
+
+
+def test_printer_model_names():
+    import cli.model
+
+    assert cli.model.printer_model_name("V8111") == "M5"
+    assert cli.model.printer_model_name("V8110") == "M5C"
+    assert cli.model.printer_model_name("V9999") == "V9999"
+    assert cli.model.printer_model_name(None) == "M5"
