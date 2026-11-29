@@ -26,6 +26,10 @@ point at that repository. 1.11.2 is the first release of this fork
   print frame collection within minutes; manual snapshots now also have their own retention count.
 - A failed PPPP connect attempt no longer leaks its UDP socket (and `--pppp-dump` file); the
   bed-leveling read closes its MQTT connection; the PPPP packet dump file is closed on teardown.
+- Timeouts, retry holdoffs, PPPP retransmits, MQTT waits and the PPPP status probe now use a
+  monotonic clock, so an NTP step on an RTC-less Pi no longer stalls or skips them. Print durations
+  are never negative and tolerate offset-aware timestamps; timelapse and snapshot times carry a UTC
+  offset, and a repeated local time at DST fall-back no longer overwrites an earlier archive.
 
 ## [1.11.2] - 2026-11-28
 

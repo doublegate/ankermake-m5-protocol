@@ -57,6 +57,19 @@ _HISTORY_COLUMNS = (
 _HISTORY_SELECT = ", ".join(_HISTORY_COLUMNS)
 
 
+def _elapsed_seconds(started_at, now):
+    """Whole seconds from a stored ``started_at`` to naive-UTC ``now``, never negative.
+
+    Rows are written as naive UTC; one carrying an explicit offset (or ``Z``)
+    is converted instead of raising, and a backward wall-clock step (NTP on an
+    RTC-less Pi) yields 0 rather than a negative duration.
+    """
+    started = datetime.fromisoformat(str(started_at).replace("Z", "+00:00"))
+    if started.tzinfo is not None:
+        started = started.astimezone(timezone.utc).replace(tzinfo=None)
+    return max(0, int((now - started).total_seconds()))
+
+
 class PrintHistory:
     """Thread-safe SQLite print history store."""
 
@@ -511,8 +524,7 @@ class PrintHistory:
                         # If task_id was NOT provided, maybe we fall back to filename matching?
                         # But caller (mqtt) usually provides task_id now.
                         
-                        started = datetime.fromisoformat(row["started_at"])
-                        duration = int((now - started).total_seconds())
+                        duration = _elapsed_seconds(row["started_at"], now)
                         conn.execute(
                             "UPDATE print_history SET status='interrupted', finished_at=?,"
                             " duration_sec=? WHERE id=?",
@@ -550,8 +562,7 @@ class PrintHistory:
                     log.debug("No active print to finish")
                     return
                 now = datetime.now(timezone.utc).replace(tzinfo=None)
-                started = datetime.fromisoformat(row["started_at"])
-                duration = int((now - started).total_seconds())
+                duration = _elapsed_seconds(row["started_at"], now)
                 if self._printer_index is None:
                     conn.execute(
                         "UPDATE print_history SET status='finished', finished_at=?, duration_sec=?, progress=? WHERE id=?",
@@ -574,8 +585,7 @@ class PrintHistory:
                     log.debug("No active print to fail")
                     return
                 now = datetime.now(timezone.utc).replace(tzinfo=None)
-                started = datetime.fromisoformat(row["started_at"])
-                duration = int((now - started).total_seconds())
+                duration = _elapsed_seconds(row["started_at"], now)
                 if self._printer_index is None:
                     conn.execute(
                         "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? WHERE id=?",

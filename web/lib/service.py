@@ -6,7 +6,6 @@ import time
 
 from enum import Enum
 from threading import Thread, Event, Lock, RLock, current_thread
-from datetime import datetime, timedelta
 import queue
 from queue import Queue
 
@@ -22,14 +21,16 @@ class Holdoff:
     def __init__(self):
         self.deadline = None
 
+    # Monotonic seconds: an NTP step of the wall clock must not stretch or
+    # skip a retry holdoff.
     def reset(self, delay=None):
-        self.deadline = datetime.now()
+        self.deadline = time.monotonic()
         if delay:
-            self.deadline += timedelta(seconds=delay)
+            self.deadline += delay
 
     @property
     def passed(self):
-        return self.deadline is None or datetime.now() > self.deadline
+        return self.deadline is None or time.monotonic() > self.deadline
 
 
 class ServiceError(Exception):
@@ -113,7 +114,7 @@ class Service(Thread):
         Safe to call from any thread. Used when an external event means the
         service should stop waiting (e.g. a new WebSocket client connected).
         """
-        self._holdoff.deadline = datetime.now()
+        self._holdoff.deadline = time.monotonic()
         self._event.set()
 
     def restart(self):
