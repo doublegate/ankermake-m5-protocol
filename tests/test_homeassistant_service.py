@@ -322,8 +322,11 @@ def test_register_mjpeg_camera_idempotency_matches_own_entry(monkeypatch):
 
 
 def test_start_and_stop_hold_lock(monkeypatch):
-    """Fix 3: start()/stop() must hold self._lock for their duration so two
-    near-simultaneous reload_config() calls can't race on self._client."""
+    """start() holds self._lock while it creates the client, so two
+    near-simultaneous reload_config() calls can't race on self._client.
+    stop() only swaps the client out under the lock; the blocking teardown
+    (REST DELETE, paho loop_stop) runs outside it, because paho callbacks
+    take the same lock on the network thread being joined."""
     fake_client = FakeMQTTClient()
     svc_holder = []
     lock_states_on_connect = []
@@ -360,7 +363,7 @@ def test_start_and_stop_hold_lock(monkeypatch):
     svc._unregister_ha_mjpeg_camera = spy_unregister
     svc.stop()
 
-    assert lock_states_on_unregister == [True]
+    assert lock_states_on_unregister == [False]
 
 
 def test_rapid_reconnect_no_thread_leak():
