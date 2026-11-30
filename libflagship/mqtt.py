@@ -82,7 +82,7 @@ class _MqttMsg:
     size       : u16le # length of packet, including header and checksum (minimum 65).
     m3         : u8 # Magic constant: 5
     m4         : u8 # Magic constant: 1
-    m5         : u8 # Magic constant: 2
+    m5         : u8 # Magic constant: 2 (AnkerMake M5) or 1 (AnkerMake M5C)
     m6         : u8 # Magic constant: 5
     m7         : u8 # Magic constant: 'F'
     packet_type: MqttPktType # Packet type

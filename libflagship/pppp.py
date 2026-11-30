@@ -1191,3 +1191,4 @@ MessageTypeTable = {
     Type.CLOSE                : PktClose,
     Type.REPORT_SESSION_READY : PktSessionReady,
 }
+
