@@ -76,6 +76,7 @@ def default_timelapse_config():
         ),
         "light": os.getenv("TIMELAPSE_LIGHT", None),
         "camera_source": os.getenv("TIMELAPSE_CAMERA_SOURCE", "follow"),
+        "per_printer": {},
     }
 
 

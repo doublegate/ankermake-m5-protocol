@@ -1,5 +1,6 @@
 import logging as log
 import contextlib
+import copy
 import json
 import os
 import tempfile
@@ -315,6 +316,35 @@ _PREFERENCE_SECTIONS = {
 }
 
 
+def _same_kind(value, default):
+    """True if a stored value may replace ``default`` (numbers interchange, bools do not)."""
+    if default is None:
+        return True
+    if isinstance(default, bool) or isinstance(value, bool):
+        return isinstance(value, bool) and isinstance(default, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(value, (int, float))
+    return isinstance(value, type(default))
+
+
+def _merge_typed(stored, defaults):
+    """Deep-copied merge of ``stored`` over ``defaults``.
+
+    A stored value whose type does not match the default's falls back to the default, so a
+    malformed preference cannot reach the services; keys without a default are kept.
+    """
+    merged = copy.deepcopy(defaults)
+    for key, value in stored.items():
+        if key not in defaults:
+            merged[key] = copy.deepcopy(value)
+        elif isinstance(defaults[key], dict):
+            if isinstance(value, dict):
+                merged[key] = _merge_typed(value, defaults[key])
+        elif _same_kind(value, defaults[key]):
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
 def merge_config_preferences(existing, new_config):
     if new_config is None:
         return new_config
@@ -336,10 +366,16 @@ def merge_config_preferences(existing, new_config):
     # The other local sections too: a new login or manual setup replaces the account and
     # printers, not timelapse, Home Assistant, filament (incl. per-printer All-Metal Hotend)
     # or camera settings.
+    printer_sns = {p.sn for p in getattr(new_config, "printers", None) or []}
     for section, defaults in _PREFERENCE_SECTIONS.items():
         stored = getattr(existing, section, None) if existing is not None else None
         if isinstance(stored, dict):
-            setattr(new_config, section, merge_dict_defaults(stored, defaults()))
+            merged = _merge_typed(stored, defaults())
+            per_printer = merged.get("per_printer")
+            if isinstance(per_printer, dict):
+                # Settings of printers no longer in the config would only linger.
+                merged["per_printer"] = {sn: v for sn, v in per_printer.items() if sn in printer_sns}
+            setattr(new_config, section, merged)
 
     return new_config
 
