@@ -105,6 +105,7 @@ point at that repository. 1.11.2 is the first release of this fork
   accepted some short input (a truncated XZYH payload, missing padding) and failed on other
   short input with `IndexError`, `struct.error` or `OSError`; they now raise `ValueError`,
   which the receive loops log and skip. Valid packets encode and decode exactly as before.
+  Fixed-size string fields with non-ASCII text are now packed to their exact byte size.
 
 ## [1.11.2] - 2026-11-28
 

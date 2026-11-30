@@ -204,3 +204,21 @@ def test_exact_length_input_still_parses():
     assert Bytes.parse(b"abcd", 4) == (b"abcd", b"")
     assert String.parse(b"abc\x00rest", 4) == ("abc", b"rest")
     assert u16le.parse(b"\x01\x02") == (0x0201, b"")
+
+
+# --- String.pack ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value,size,expected", [
+    ("abc", 4, b"abc\x00"),
+    ("abcdef", 4, b"abc\x00"),
+    ("", 3, b"\x00\x00\x00"),
+    ("ééééé", 6, "éé".encode() + b"\x00\x00"),
+    ("aé", 3, b"a\x00\x00"),
+])
+def test_string_pack_fills_exactly_size_bytes(value, size, expected):
+    packed = String.pack(value, size)
+
+    assert packed == expected
+    assert len(packed) == size
+    assert String.parse(packed, size)[0] == expected[:-1].decode()

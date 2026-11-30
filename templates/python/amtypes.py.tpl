@@ -42,7 +42,9 @@ class String(Bytes):
         return body[:-1].decode(), p
 
     def pack(self, size):
-        return self[:size-1].ljust(size, '\x00').encode()
+        # truncate the encoded bytes, not the characters, and never split one
+        body = self.encode()[:size-1].decode(errors="ignore").encode()
+        return body.ljust(size, b"\x00")
 
 class Array:
     @classmethod
