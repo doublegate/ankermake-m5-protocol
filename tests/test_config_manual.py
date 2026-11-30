@@ -4,6 +4,7 @@ The idea and the first implementation come from bigminer's fork (commit 3546ef9)
 reimplementation with per-field validation and confirmation before replacing a config.
 """
 
+import logging
 import stat
 from types import SimpleNamespace
 
@@ -30,8 +31,9 @@ def _valid(**overrides):
 
 
 def test_builds_a_complete_config_without_network(monkeypatch):
-    monkeypatch.setattr("libflagship.httpapi.AnkerHTTPApi._request", lambda *a, **k: pytest.fail("network"),
-                        raising=False)
+    # requests.get/post (used by AnkerHTTPApi) end in Session.request; both targets must exist.
+    monkeypatch.setattr("requests.Session.request", lambda *a, **k: pytest.fail("network"))
+    monkeypatch.setattr("libflagship.httpapi.AnkerHTTPApi.guess_region", lambda *a, **k: pytest.fail("network"))
     cfg = _valid()
     assert bool(cfg)
     assert cfg.account.auth_token == ""
@@ -86,7 +88,8 @@ def test_each_field_is_validated_without_echoing_the_value(field, value):
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)  # setup_logging is stubbed: check the records themselves
     root = tmp_path / "cfg"
     root.mkdir()
     manager = AnkerConfigManager(SimpleNamespace(user_config_path=root), classes=(Config, Account, Printer))
@@ -94,7 +97,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("ankerctl.cli.config.configmgr", lambda: manager)
     monkeypatch.setattr("ankerctl.cli.logfmt.setup_logging", lambda level, log_dir=None: None)
     monkeypatch.setattr("ankerctl.Environment.upgrade_config_if_needed", lambda self: upgrades.append(1))
-    return SimpleNamespace(root=root, manager=manager, upgrades=upgrades)
+    return SimpleNamespace(root=root, manager=manager, upgrades=upgrades, caplog=caplog)
 
 
 def _run(args, **kwargs):
@@ -109,7 +112,9 @@ PROMPTS = f"{MQTT_KEY_HEX}\n{P2P_KEY}\n{USER_ID}\nme@example.com\n"
 def test_cli_manual_prompts_for_secrets_and_saves_private_config(env):
     result = _run(BASE, input=PROMPTS)
     assert result.exit_code == 0, result.output
-    assert MQTT_KEY_HEX not in result.output and P2P_KEY not in result.output and USER_ID not in result.output
+    for text in (result.output, env.caplog.text):
+        assert MQTT_KEY_HEX not in text and P2P_KEY not in text and USER_ID not in text
+    assert "Saved manual configuration" in env.caplog.text  # the log really was captured
     assert stat.S_IMODE(env.manager.config_path("default").stat().st_mode) == 0o600
     with env.manager.open() as cfg:
         assert cfg.printers[0].mqtt_key == bytes.fromhex(MQTT_KEY_HEX)

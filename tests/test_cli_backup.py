@@ -1,5 +1,6 @@
 """`ankerctl config export` / `config import --input` (T-03.2-01, T-03.2-02)."""
 
+import logging
 import stat
 from types import SimpleNamespace
 
@@ -15,7 +16,8 @@ from test_config_backup import MQTT_KEY, P2P_KEY, PASSPHRASE, _config
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)  # setup_logging is stubbed: check the records themselves
     root = tmp_path / "cfg"
     root.mkdir()
     manager = AnkerConfigManager(SimpleNamespace(user_config_path=root), classes=(Config, Account, Printer))
@@ -25,7 +27,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr("ankerctl.cli.logfmt.setup_logging", lambda level, log_dir=None: None)
     monkeypatch.setattr("ankerctl.Environment.upgrade_config_if_needed", lambda self: upgrades.append(1))
     monkeypatch.delenv(backup.PASSPHRASE_ENVVAR, raising=False)
-    return SimpleNamespace(root=root, manager=manager, upgrades=upgrades, tmp=tmp_path)
+    return SimpleNamespace(root=root, manager=manager, upgrades=upgrades, tmp=tmp_path, caplog=caplog)
 
 
 def _run(args, **kwargs):
@@ -43,7 +45,8 @@ def test_export_plain_writes_private_archive_without_cloud_refresh(env):
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert not backup.is_encrypted(out.read_bytes())
     assert env.upgrades == []
-    assert _no_secrets(result.output)
+    assert _no_secrets(result.output) and _no_secrets(env.caplog.text)
+    assert "Exported" in env.caplog.text or "Restored" in env.caplog.text
 
 
 def test_export_encrypted_prompts_twice_for_the_passphrase(env):
@@ -51,7 +54,7 @@ def test_export_encrypted_prompts_twice_for_the_passphrase(env):
     result = _run(["config", "export", "--output", str(out), "--encrypt"], input=f"{PASSPHRASE}\n{PASSPHRASE}\n")
     assert result.exit_code == 0, result.output
     assert backup.is_encrypted(out.read_bytes())
-    assert _no_secrets(result.output)
+    assert _no_secrets(result.output) and _no_secrets(env.caplog.text)
 
 
 def test_export_passphrase_from_environment(env, monkeypatch):
@@ -91,14 +94,15 @@ def test_import_input_restores_after_confirmation_and_keeps_old_config(env):
         assert cfg.printers[0].name == "M5"
     assert len(list((env.root / "backups").iterdir())) == 1
     assert env.upgrades == []
-    assert _no_secrets(result.output)
+    assert _no_secrets(result.output) and _no_secrets(env.caplog.text)
+    assert "Exported" in env.caplog.text or "Restored" in env.caplog.text
 
 
 def test_import_input_yes_and_encrypted(env):
     out = _export(env, "--encrypt", input=f"{PASSPHRASE}\n{PASSPHRASE}\n")
     result = _run(["config", "import", "--input", str(out), "--yes"], input=f"{PASSPHRASE}\n")
     assert result.exit_code == 0, result.output
-    assert _no_secrets(result.output)
+    assert _no_secrets(result.output) and _no_secrets(env.caplog.text)
 
 
 def test_import_input_wrong_passphrase_fails_cleanly(env):
