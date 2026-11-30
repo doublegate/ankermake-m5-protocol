@@ -132,6 +132,21 @@ class PrintHistory:
         conn.commit()
         return conn
 
+    def reinit_schema(self):
+        """Re-run schema creation and migrations on a fresh connection.
+
+        A backup restore can replace the database contents (possibly an older schema) under
+        the running service; the server reload calls this so no process restart is needed.
+        """
+        with self._lock:
+            old, self._conn = self._conn, None
+            if old is not None:
+                try:
+                    old.close()
+                except Exception:
+                    pass
+            self._init_db()
+
     def _init_db(self):
         try:
             self._conn = self._open_connection()

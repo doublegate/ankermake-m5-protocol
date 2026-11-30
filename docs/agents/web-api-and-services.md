@@ -34,6 +34,9 @@ came from endpoints silently falling back to the global active index instead of 
   `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
   the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
   One export or restore runs at a time (scrypt costs 32 MiB); a concurrent request gets 429.
+  The service reload re-runs schema creation and migrations of `PrintHistory` and
+  `FilamentStore` (`reinit_schema()`), so a restored older-schema database works without a
+  process restart.
 - **`POST /api/ankerctl/config/manual`** (Setup "Offline / manual") takes form fields
   `manual_sn`, `manual_mqtt_key`, `manual_p2p_duid`, `manual_p2p_key`, `manual_ip_addr`,
   `manual_user_id`, `manual_email`, `manual_region`, `manual_model`, `manual_name` and

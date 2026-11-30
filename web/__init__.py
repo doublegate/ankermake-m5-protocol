@@ -3599,6 +3599,18 @@ def _inject_reload_url():
     return {"reload_url": _reload_url}
 
 
+def _reinit_databases():
+    """Re-run schema init and migrations of the open databases (after a backup restore)."""
+    stores = [getattr(app, "filaments", None)]
+    stores += [getattr(svc, "_history", None) for svc in getattr(app.svc, "svcs", {}).values()]
+    for store in stores:
+        if store is not None and hasattr(store, "reinit_schema"):
+            try:
+                store.reinit_schema()
+            except Exception as err:
+                log.error("Re-initialising %s failed: %s", type(store).__name__, err)
+
+
 @app.get("/api/ankerctl/server/reload")
 def app_api_ankerctl_server_reload():
     """
@@ -3611,6 +3623,7 @@ def app_api_ankerctl_server_reload():
     supplied = request.args.get("token", "")
     if not (expected and supplied and secrets.compare_digest(supplied, expected)):
         return {"error": "Reload link expired or invalid; reload from the Setup page."}, 403
+    _reinit_databases()  # a backup restore may have replaced them (older schema, no seed rows)
     config = app.config["config"]
 
     with config.open() as cfg:
