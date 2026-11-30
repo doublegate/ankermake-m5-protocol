@@ -13,6 +13,51 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Security
+
+Fixes for 17 issues from an audit of this fork, reported privately to the upstream maintainer
+first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
+
+- **Script injection (critical).** All five HTML characters are escaped, inline handlers are
+  gone, filament fields are validated server-side, the CSP drops `'unsafe-inline'` scripts and
+  sets `object-src`, `base-uri`, `frame-ancestors` and `form-action`, and proxied preview images
+  are sniffed, size-capped and sandboxed.
+- **Cross-site writes and WebSocket hijacking from same-site hosts.** Writes and WebSocket
+  handshakes need a matching `Origin` (scheme included); WebSockets authenticate before the
+  upgrade.
+- **Outbound requests.** One validator for preview images, cameras, Home Assistant and Apprise:
+  public addresses only for untrusted URLs, redirects re-checked, no link-local or reserved
+  targets (any IPv4 notation), `-protocol_whitelist` for ffmpeg, no redirects for Home Assistant
+  and Apprise, local attachments only from the temporary directory.
+- **Timelapse output directory** confined to the captures directory.
+- **Unauthenticated reads.** With an API key set, `/api/` reads need it, except `/api/health` and
+  `/api/version`; a signed-out browser gets a page without data.
+- **Request bodies.** Login-file uploads are size-checked before parsing.
+- **Windows launcher.** Strict install-directory validation, UNC server names included.
+- **API key exposure.** Logs (tracebacks too) and the console view are redacted; camera URLs
+  shown to users use a placeholder; internal ffmpeg readers use a per-process header token; Home
+  Assistant's camera uses a new camera-only token (`ANKERCTL_CAMERA_TOKEN`), and older camera
+  entries are replaced once.
+- **Sessions and keys.** `ANKERCTL_TRUST_PROXY` (ProxyFix, one hop) with a `Secure` cookie by
+  default; boolean parsing for the cookie settings; API-URL keys authorize one request and mint
+  no session; 10 wrong keys a minute per client lock that client out (never a signed-in browser,
+  and not at all when clients cannot be told apart); a domain-separated key fingerprint; a
+  sign-in starts a fresh session.
+- **Requests.** The service reload needs a one-time token; authentication runs before
+  printer-state checks; the server-side "open in editor" action is local-only.
+- **Printer safety.** The mid-print motion guard parses G-code (zero padding, no separator, line
+  numbers, comments) and also blocks `M112` and `M502`.
+- **Notifications and Home Assistant.** Templates substitute plain `{name}` fields only;
+  settings responses mask the HA MQTT password, HA token and Apprise key; optional TLS for the
+  HA MQTT broker.
+- **Files and errors.** Secret files are 0600 from creation and config saves are atomic per
+  thread; the offline broker's keys are private; `docker-import.sh` verifies TLS and cleans up;
+  500 responses carry a reference id instead of exception text; the debug log viewer serves only
+  `.log` files; a CRITICAL log record no longer kills request threads; an invalid
+  `FLASK_PERMANENT_SESSION_LIFETIME` falls back to the default.
+- **Containers.** The Docker image sets `FLASK_HOST` as an environment default, so it can be
+  overridden; the Home Assistant add-on shows secrets as password fields.
+
 ### Added
 
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
