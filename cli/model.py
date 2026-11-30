@@ -396,3 +396,16 @@ class Config(Serialize):
 
     def __bool__(self):
         return bool(self.account)
+
+
+# Shown wherever a feature needs Anker's servers (T-03.3-03).
+CLOUD_REQUIRED = "requires the AnkerMake cloud"
+
+
+def has_cloud_account(cfg):
+    """True when the config came from a cloud login (it has an auth token).
+
+    A config from `config manual` has none; every LAN feature works without it.
+    """
+    account = getattr(cfg, "account", None) if cfg else None
+    return bool(account and getattr(account, "auth_token", ""))

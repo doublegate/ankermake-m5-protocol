@@ -79,6 +79,18 @@
                                         </div>
 
                                         <div class="card-body">
+                                            {% if cloud_account is sameas false %}
+                                            <div class="alert alert-secondary small mb-3" id="cloud-required-notice">
+                                                This setup has no AnkerMake cloud account (manual or offline
+                                                configuration). Printing, the camera, status and controls work on the
+                                                LAN without it. Fetching or refreshing the configuration here
+                                                requires the AnkerMake cloud.
+                                                {% if account_user_id_missing %}
+                                                Live video needs the account user ID, and Anker's MQTT broker needs
+                                                the user ID and email: add them under Offline / manual.
+                                                {% endif %}
+                                            </div>
+                                            {% endif %}
                                             <div class="row mb-3 g-3">
                                                 <div class="input-group">
                                                     <div class="input-group-text">Email</div>

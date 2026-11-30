@@ -3123,6 +3123,8 @@ def app_root():
         if cfg:
             anker_config = str(web.config.config_show(cfg))
             config_existing_email = cfg.account.email if cfg.account else ""
+            cloud_account = cli.model.has_cloud_account(cfg)
+            account_user_id_missing = not (cfg.account and cfg.account.user_id)
             printers = getattr(cfg, "printers", []) or []
             if printers and not (0 <= active_printer_index < len(printers)):
                 active_printer_index = 0
@@ -3146,6 +3148,8 @@ def app_root():
         else:
             anker_config = "No printers found, please load your login config..."
             config_existing_email = ""
+            cloud_account = None
+            account_user_id_missing = False
             printer = None
             upload_rate_mbps = None
             upload_rate_config = None
@@ -3175,6 +3179,8 @@ def app_root():
             login_file_path=web.platform.login_path(web.platform.current_platform()),
             anker_config=anker_config,
             config_existing_email=config_existing_email,
+            cloud_account=cloud_account,
+            account_user_id_missing=account_user_id_missing,
             country_codes=json.dumps(cli.countrycodes.country_codes),
             current_country=country,
             video_supported=printer_video_supported,

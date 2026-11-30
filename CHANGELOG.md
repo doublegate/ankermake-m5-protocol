@@ -81,6 +81,11 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   the cloud login and the slicer import (`POST /api/ankerctl/config/manual`, authenticated).
   Invalid fields are named without echoing the value; replacing a config needs a tick and
   keeps the old one in `backups/`.
+- **Working without a cloud account.** A configuration without a cloud login (`config manual`)
+  runs every LAN feature; the cloud-only ones say "requires the AnkerMake cloud" instead of
+  failing: the outdated-config refresh, and the cloud login and login-file import when the
+  cloud cannot be reached. The Setup tab and `config show` mark the missing account, and
+  MQTT and live video log which account value is missing.
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.

@@ -66,7 +66,15 @@ user data or settings:
 
 - **Cloud login / config fetch** (`config login`, `config import <login.json>`, the Setup tab's
   "Fetch Config From AnkerMake Server" and slicer import): these exist to talk to the cloud.
-- **Outdated-config refresh**: needs `auth_token` and the cloud.
+- **Outdated-config refresh**: needs `auth_token` and the cloud; a config without a cloud
+  account (`auth_token` empty, as `config manual` writes it) says "requires the AnkerMake
+  cloud" instead of calling it.
+
+When the cloud cannot be reached, the login and login-file import say so ("requires the
+AnkerMake cloud, which cannot be reached") and point at Offline / manual setup and backup
+restore. The Setup tab shows a notice for a config without a cloud account; `config show`
+prints "(none: no cloud account)". A missing `user_id`/`email` is reported as a warning when
+MQTT connects to Anker's broker, and a missing `user_id` when live video starts.
 - **The MQTT broker**: ankerctl and the printer both connect to Anker's broker. If it goes away,
   telemetry and MQTT control need a local broker that the printer is redirected to (phase 8 of
   the roadmap); `sn` and `mqtt_key` are what keep the payloads readable then.

@@ -32,6 +32,12 @@ def mqtt_open(config, printer_index, insecure, mqtt_ca_cert=None):
         printer = cfg.printers[printer_index]
         acct = cfg.account
         server = servertable[acct.region]
+        if not (acct.user_id and acct.email):
+            log.warning(
+                "The configuration has no account user ID and email (manual setup): Anker's MQTT "
+                "broker will refuse the connection, a local broker accepts it. Add them with "
+                "'config manual' if you still use Anker's broker."
+            )
         log.info(f"Connecting printer {printer.name} ({printer.p2p_duid}) through {server}")
         client = AnkerMQTTBaseClient.login(
             printer.sn,

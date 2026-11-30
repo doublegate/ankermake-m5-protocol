@@ -847,8 +847,8 @@ def config_show(env):
             return
 
         log.info("Account:")
-        print(f"    user_id:    {cfg.account.user_id[:10]}...<REDACTED>")
-        print(f"    auth_token: {cfg.account.auth_token[:10]}...<REDACTED>")
+        print(f"    user_id:    {(cfg.account.user_id[:10] + '...<REDACTED>') if cfg.account.user_id else '(not set)'}")
+        print(f"    auth_token: {'<REDACTED>' if cfg.account.auth_token else '(none: no cloud account)'}")
         print(f"    email:      {cfg.account.email}")
         print(f"    region:     {cfg.account.region.upper()}")
         print(f"    country:    {'<REDACTED>' if cfg.account.country else ''}")

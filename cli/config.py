@@ -164,6 +164,10 @@ def resolve_api_key(config):
     return config.get_api_key()
 
 
+class CloudRequiredError(Exception):
+    """A cloud-only operation was asked of a configuration without a cloud account."""
+
+
 def configmgr(profile="default"):
     return AnkerConfigManager(PlatformDirs("ankerctl"), classes=(Config, Account, Printer))
 
@@ -324,6 +328,12 @@ def attempt_config_upgrade(config, profile, insecure):
     path = config.config_path("default")
     with path.open() as f:
         data = json.load(f)
+    account = data.get("account") or {}
+    if not account.get("auth_token"):
+        raise CloudRequiredError(
+            "Refreshing this configuration requires the AnkerMake cloud, and it has no cloud "
+            "account (manual setup). Restore a backup or run 'config manual' again instead."
+        )
     cfg = load_config_from_api(
         data["account"]["auth_token"],
         data["account"]["region"],
