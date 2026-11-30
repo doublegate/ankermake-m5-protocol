@@ -22,8 +22,10 @@ Config storage, environment variables and Docker deployment detail moved verbati
   hold its table (`print_history`, `filaments`); the config must be a well-formed `Config`
   (account `None` or region us/eu, every printer a `Printer` with a 16/24/32-byte MQTT key).
   Databases are staged, the replaced state is saved, then switched; on failure the switched
-  databases are put back and the error names the `backups/` archive. A live database SQLite
-  cannot read is kept as raw bytes in that archive and replaced as a file.
+  databases are put back (each one attempted; the error lists any that could not be) and the
+  error names the `backups/` archive. A live database SQLite cannot read, a missing one, or a
+  symlink (never followed) is replaced as a file: written and fsynced beside it as 0600, renamed
+  over it, and only then are stale `-wal`/`-shm`/`-journal` files removed.
 - `config import --input FILE [--yes]` restores such an archive without any cloud call. It
   validates the manifest checksums, the config and each database (`PRAGMA quick_check`) before
   touching anything, asks before replacing an existing config, and saves the replaced state to

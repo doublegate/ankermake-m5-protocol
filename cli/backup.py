@@ -28,6 +28,7 @@ import io
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import struct
 import tempfile
@@ -129,6 +130,9 @@ def build_archive(config_root, require_config=True, best_effort=False):
             snapshot = Path(tmp) / name
             try:
                 _snapshot_database(path, snapshot)
+                # The snapshot includes uncheckpointed WAL pages, so check its own size too.
+                if total + snapshot.stat().st_size > MAX_UNPACKED_BYTES:
+                    raise _too_large(name)
                 data = snapshot.read_bytes()
             except sqlite3.Error as err:
                 if not best_effort:
@@ -147,9 +151,13 @@ def build_archive(config_root, require_config=True, best_effort=False):
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in members.items()},
     }
+    manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
+    # read_archive counts the manifest against the same limit.
+    if total + len(manifest_bytes) > MAX_UNPACKED_BYTES:
+        raise _too_large("The backup")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(MANIFEST_MEMBER, json.dumps(manifest, indent=2) + "\n")
+        zf.writestr(MANIFEST_MEMBER, manifest_bytes)
         for name, data in members.items():
             zf.writestr(name, data)
     return buf.getvalue()
@@ -264,19 +272,21 @@ def write_private_file(path, data):
     path = Path(path)
     if os.path.lexists(path):
         raise TargetExistsError(f"{path} already exists; choose another file name")
-    try:
-        # NamedTemporaryFile creates the file 0600 (mkstemp), so the keys are never world-readable.
-        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
-                                         delete=False) as tmp:
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-    except OSError as err:
-        raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+    tmp_name = None
     try:
         try:
+            # NamedTemporaryFile creates the file 0600 (mkstemp): the keys are never world-readable.
+            with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+                                             delete=False) as tmp:
+                tmp_name = tmp.name
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+        except OSError as err:
+            raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+        try:
             # link() fails if the name appeared meanwhile, unlike replace().
-            os.link(tmp.name, path)
+            os.link(tmp_name, path)
         except FileExistsError:
             raise TargetExistsError(f"{path} already exists; choose another file name") from None
         except OSError as err:
@@ -284,8 +294,10 @@ def write_private_file(path, data):
                 raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
             _write_exclusive(path, data)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp.name)
+        # Every path, success or failure: the temporary copy holds the keys.
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def export_backup(config_root, output_path, passphrase=None):
@@ -302,14 +314,15 @@ _ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, O
                RuntimeError, NotImplementedError, ValueError)
 
 
-def read_archive(blob, passphrase=None, require_config=True):
+def read_archive(blob, passphrase=None, require_config=True, capped=True):
     """Validate an archive and return its members as {name: bytes}.
 
     Accepts the plain ZIP or the encrypted envelope. Only the known member names are read,
     each against the manifest's SHA-256, so nothing is ever extracted to a path from the file.
-    Every malformed input raises BackupError.
+    Every malformed input raises BackupError. ``capped=False`` skips the upload size cap, for
+    the local pre-import archive (still bounded by MAX_UNPACKED_BYTES).
     """
-    if len(blob) > MAX_ARCHIVE_BYTES:
+    if capped and len(blob) > MAX_ARCHIVE_BYTES:
         raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
     if is_encrypted(blob):
         blob = decrypt(blob, passphrase)
@@ -447,17 +460,42 @@ def _remove_database_files(live):
 
 
 def _replace_file(source, live):
-    """Put ``source``'s bytes at ``live`` as a new file (for a live file SQLite cannot open)."""
-    _remove_database_files(live)
-    tmp = Path(f"{live}.restore-tmp")
-    tmp.write_bytes(Path(source).read_bytes())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, live)
+    """Put ``source``'s bytes at ``live`` as a new 0600 file, crash-safely.
+
+    The copy is written and fsynced in a temporary file beside ``live`` and renamed over it, so
+    the live file is never removed before its replacement is complete. A symlink at ``live`` is
+    replaced, never written through. Stale -wal/-shm/-journal files go only afterwards.
+    """
+    live = Path(live)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=live.parent, prefix=f".{live.name}.", suffix=".tmp",
+                                         delete=False) as tmp:
+            tmp_name = tmp.name
+            with open(source, "rb") as src:
+                shutil.copyfileobj(src, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp_name, live)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+    for suffix in ("-wal", "-shm", "-journal"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{live}{suffix}")
 
 
 def _replace_database(snapshot, live):
-    if Path(live).exists() and not _sqlite_ok(live):
-        # SQLite cannot write into a corrupt file; nothing can be using it meaningfully.
+    """Install a validated snapshot at ``live``.
+
+    Into an existing, readable database through the backup API, so connections the services
+    hold see the data. As a file (0600) when ``live`` is missing, a symlink (dangling or not:
+    never followed) or something SQLite cannot open.
+    """
+    live = Path(live)
+    if live.is_symlink() or not live.exists() or not _sqlite_ok(live):
         _replace_file(snapshot, live)
     else:
         _restore_database(snapshot, live)
@@ -486,19 +524,37 @@ def save_previous_state(config_root):
 
 
 def _rollback(root, switched, previous, tmp):
-    """Undo the databases already switched; raise if that is impossible."""
-    old = read_archive(previous.read_bytes(), require_config=False) if previous else {}
+    """Undo the databases already switched; return the names that could not be undone.
+
+    Every entry is attempted; one failure does not stop the others.
+    """
+    if not switched:
+        return []
+    try:
+        old = read_archive(previous.read_bytes(), require_config=False, capped=False) if previous else {}
+    except Exception as err:
+        log.error("Cannot read the pre-import backup for the rollback: %s", type(err).__name__)
+        return list(switched)
+    failed = []
     for name in switched:
         live = root / name
-        if name not in old:
-            _remove_database_files(live)  # it did not exist before this restore
-            continue
         source = Path(tmp) / f"rollback-{name}"
-        source.write_bytes(old[name])
-        if _sqlite_ok(source):
-            _replace_database(source, live)
-        else:
-            _replace_file(source, live)  # it was unreadable before too: put the same bytes back
+        try:
+            if name not in old:
+                _remove_database_files(live)  # it did not exist before this restore
+                continue
+            source.write_bytes(old[name])
+            if _sqlite_ok(source):
+                _replace_database(source, live)
+            else:
+                _replace_file(source, live)  # it was unreadable before too: put the same bytes back
+        except Exception as err:
+            log.error("Rolling back %s failed: %s", name, type(err).__name__)
+            failed.append(name)
+        finally:
+            with contextlib.suppress(OSError):
+                source.unlink()
+    return failed
 
 
 def restore(config, blob, passphrase=None, overwrite=False):
@@ -528,21 +584,23 @@ def restore(config, blob, passphrase=None, overwrite=False):
         replaces_something = exists or any((root / name).exists() for name in snapshots)
         previous = save_previous_state(root) if replaces_something else None
 
-        switched = []
+        switched = []  # only what was actually replaced
         try:
             for name, snapshot in snapshots.items():
-                switched.append(name)
                 _replace_database(snapshot, root / name)
+                switched.append(name)
             config.save("default", cfg)
-        except (sqlite3.Error, OSError, BackupError) as err:
+        except Exception as err:
             reason = f"{type(err).__name__}: {err}"
             kept = f" The previous state is saved in {previous}." if previous else ""
-            try:
-                _rollback(root, switched, previous, tmp)
-            except Exception as rollback_err:
-                log.error("Rolling back the failed restore failed: %s", type(rollback_err).__name__)
-                raise BackupError(f"Restore failed ({reason}) and could not be undone.{kept} "
-                                  "Restore that archive with 'config import --input'.") from None
+            for snapshot in snapshots.values():  # free the space before writing rollback copies
+                with contextlib.suppress(OSError):
+                    snapshot.unlink()
+            failed = _rollback(root, switched, previous, tmp)
+            if failed:
+                raise BackupError(f"Restore failed ({reason}) and could not be undone for "
+                                  f"{', '.join(failed)}.{kept} Restore that archive with "
+                                  "'config import --input'.") from None
             raise BackupError(f"Restore failed ({reason}); nothing was changed.{kept}") from None
 
     return {
