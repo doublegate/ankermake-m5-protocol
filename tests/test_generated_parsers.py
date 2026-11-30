@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from libflagship.amtypes import IPv4, Bytes, String, Zeroes, i32le, u8, u16le, u32be
-from libflagship.mqtt import MqttMsg, MqttPktType
+from libflagship.mqtt import MqttMsg, MqttMsgType, MqttPktType
 from libflagship.pppp import (
     Aabb,
     Duid,
@@ -222,3 +222,27 @@ def test_string_pack_fills_exactly_size_bytes(value, size, expected):
     assert packed == expected
     assert len(packed) == size
     assert String.parse(packed, size)[0] == expected[:-1].decode()
+
+
+# --- MQTT enums -------------------------------------------------------------------
+
+
+def test_mqtt_msg_type_packs_as_u16le():
+    cmd = MqttMsgType.ZZ_MQTT_CMD_GCODE_COMMAND
+
+    assert cmd.pack() == b"\x13\x04"
+    assert MqttMsgType.parse(b"\x13\x04rest") == (cmd, b"rest")
+
+
+def test_mqtt_packet_type_still_packs_as_one_byte():
+    assert MqttPktType.Single.pack() == b"\xc0"
+    assert MqttPktType.parse(b"\xc1x") == (MqttPktType.MultiBegin, b"x")
+
+
+@pytest.mark.parametrize("parse", [
+    lambda: MqttPktType.parse(b""),
+    lambda: MqttMsgType.parse(b"\x13"),
+])
+def test_mqtt_enum_short_input_raises_value_error(parse):
+    with pytest.raises(ValueError):
+        parse()
