@@ -2460,6 +2460,38 @@ $(function () {
         })();
     });
 
+    $("#config-manual-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-manual-form");
+            const btn = $("#manualSave");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form.get(0))),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok && data.redirect) {
+                    document.location = data.redirect;
+                    return;
+                }
+                if (resp.status === 409 && data.confirm_required) {
+                    flash_message(
+                        "A configuration already exists. Tick \"Replace the current configuration\" to save over it.",
+                        "warning",
+                    );
+                    return;
+                }
+                flash_message(`Manual configuration failed: ${httpErrorMessage(resp, data)}`, "danger");
+            } catch (err) {
+                flash_message(`Manual configuration failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
     $("#printer-lan-search-btn").on("click", async function () {
         const btn = $(this);
         const status = $("#printer-lan-search-result");

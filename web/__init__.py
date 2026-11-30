@@ -3548,6 +3548,35 @@ def app_api_ankerctl_config_import():
     return {"redirect": _reload_url()}
 
 
+@app.post("/api/ankerctl/config/manual")
+def app_api_ankerctl_config_manual():
+    """Save a configuration entered by hand ("Offline / manual"), with no cloud call.
+
+    Same validation as ``ankerctl config manual``. A field error answers 400 with the field's
+    name; the submitted value is never echoed. Replacing a config needs ``confirm_overwrite``
+    (409 ``confirm_required`` otherwise) and keeps the old state under ``backups/``.
+    """
+    form = request.form
+    try:
+        cfg = cli.config.build_manual_config(
+            **{field: form.get(f"manual_{field}", "") for field in (
+                "sn", "mqtt_key", "p2p_duid", "p2p_key", "ip_addr", "user_id", "email", "region", "name", "model")}
+        )
+    except cli.config.ManualConfigError as err:
+        return {"error": f"Invalid {err}", "field": err.field}, 400
+    confirmed = form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+    try:
+        cli.config.save_manual_config(app.config["config"], cfg, overwrite=confirmed)
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    log.info("Manual configuration saved (no cloud account)")
+    _mark_session_authenticated()
+    _queue_post_reload_flash("Manual configuration saved. Cloud-only features are unavailable.", "success")
+    return {"redirect": _reload_url()}
+
+
 def _reload_url():
     """URL of the service reload with a one-time token bound to this session (SEC-12).
 

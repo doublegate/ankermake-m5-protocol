@@ -187,6 +187,7 @@ The MQTT key, PPPP key, account user ID and email are then prompted for with hid
 user ID and email are optional: Anker's MQTT broker needs both, and live video needs the user
 ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is checked
 against its format, and an existing configuration is replaced only after confirmation.
+The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
 ---
 

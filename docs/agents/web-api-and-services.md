@@ -34,6 +34,11 @@ came from endpoints silently falling back to the global active index instead of 
   `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
   the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
   One export or restore runs at a time (scrypt costs 32 MiB); a concurrent request gets 429.
+- **`POST /api/ankerctl/config/manual`** (Setup "Offline / manual") takes form fields
+  `manual_sn`, `manual_mqtt_key`, `manual_p2p_duid`, `manual_p2p_key`, `manual_ip_addr`,
+  `manual_user_id`, `manual_email`, `manual_region`, `manual_model`, `manual_name` and
+  `confirm_overwrite`, validated by `cli.config.build_manual_config`. 400 carries `field`, never
+  the value; 409 `confirm_required` before replacing a config; success returns the reload URL.
   Neither echoes or logs key values or the passphrase. Format: `cli/backup.py`.
 
 ### Endpoint list
