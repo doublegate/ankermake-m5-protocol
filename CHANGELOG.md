@@ -114,6 +114,9 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   without "print" are unaffected. Failed service starts back off (1, 2, 4, 8, then 15 s)
   instead of retrying every second. Background callers wait as before
   ([Django1982#133](https://github.com/Django1982/ankermake-m5-protocol/issues/133)).
+- A cloud login or config import no longer resets the timelapse, Home Assistant, filament
+  service (including per-printer All-Metal Hotend) and camera settings; only the account and
+  printers are replaced. Before, only the upload rate and notifications were kept.
 - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
   value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
   when the configuration loaded (and, for the swap-wizard timing variables, when the web

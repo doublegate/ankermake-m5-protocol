@@ -26,7 +26,11 @@ from .model import (
     Account,
     Printer,
     Config,
+    default_camera_config,
+    default_filament_service_config,
+    default_home_assistant_config,
     default_notifications_config,
+    default_timelapse_config,
     merge_dict_defaults,
 )
 
@@ -303,6 +307,14 @@ def update_empty_printer_ips(config, printer_ips):
                 printer.ip_addr = printer_ips[printer.sn]
 
 
+_PREFERENCE_SECTIONS = {
+    "timelapse": default_timelapse_config,
+    "home_assistant": default_home_assistant_config,
+    "filament_service": default_filament_service_config,
+    "camera": default_camera_config,
+}
+
+
 def merge_config_preferences(existing, new_config):
     if new_config is None:
         return new_config
@@ -320,6 +332,14 @@ def merge_config_preferences(existing, new_config):
             getattr(new_config, "notifications", None),
             default_notifications_config(),
         )
+
+    # The other local sections too: a new login or manual setup replaces the account and
+    # printers, not timelapse, Home Assistant, filament (incl. per-printer All-Metal Hotend)
+    # or camera settings.
+    for section, defaults in _PREFERENCE_SECTIONS.items():
+        stored = getattr(existing, section, None) if existing is not None else None
+        if isinstance(stored, dict):
+            setattr(new_config, section, merge_dict_defaults(stored, defaults()))
 
     return new_config
 
@@ -450,6 +470,9 @@ def save_manual_config(config, cfg, overwrite=False):
         if not overwrite:
             raise ConfigExistsError("A configuration already exists; confirm to replace it")
         previous = backup.save_previous_state(config.config_root)
-    existing = config.load("default", None)
+    try:
+        existing = config.load("default", None)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        existing = None  # an outdated schema: nothing to carry over (it is in the safety copy)
     config.save("default", merge_config_preferences(existing, cfg))
     return previous
