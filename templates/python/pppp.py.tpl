@@ -82,8 +82,13 @@ class Message:
 
     @classmethod
     def parse(cls, m):
+        if len(m) < 4:
+            raise ValueError(f"PPPP message too short ({len(m)} bytes)")
         magic, type, size = struct.unpack(">BBH", m[:4])
-        assert magic == 0xF1
+        if magic != 0xF1:
+            raise ValueError(f"bad PPPP magic {magic:#04x}")
+        if len(m) < 4 + size:
+            raise ValueError(f"PPPP message truncated (header={size}, actual={len(m) - 4})")
         type = Type(type)
         p = m[4:4+size]
         if type in MessageTypeTable:

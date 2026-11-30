@@ -246,3 +246,18 @@ def test_mqtt_packet_type_still_packs_as_one_byte():
 def test_mqtt_enum_short_input_raises_value_error(parse):
     with pytest.raises(ValueError):
         parse()
+
+
+# --- PPPP Message framing -----------------------------------------------------
+
+
+@pytest.mark.parametrize("wire", [
+    b"",
+    b"\xf1\x30\x00",
+    bytes.fromhex("f2300000"),
+    bytes.fromhex("f1300005"),
+    bytes.fromhex("f1d00009d101002a6368756e"),
+], ids=["empty", "short-header", "bad-magic", "lan-search-declares-more", "drw-truncated"])
+def test_message_parse_rejects_bad_framing(wire):
+    with pytest.raises(ValueError):
+        Message.parse(wire)
