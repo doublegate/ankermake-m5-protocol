@@ -18,6 +18,12 @@ Config storage, environment variables and Docker deployment detail moved verbati
   SQLite online backup API. The passphrase comes from a hidden prompt or
   `ANKERCTL_BACKUP_PASSPHRASE`, never from the command line. Archive format: `cli/backup.py`.
   Which fields are cloud-issued: `docs/agents/cloud-issued-credentials.md`.
+- Restore is all or nothing: every database must be non-empty, pass `PRAGMA quick_check` and
+  hold its table (`print_history`, `filaments`); the config must be a well-formed `Config`
+  (account `None` or region us/eu, every printer a `Printer` with a 16/24/32-byte MQTT key).
+  Databases are staged, the replaced state is saved, then switched; on failure the switched
+  databases are put back and the error names the `backups/` archive. A live database SQLite
+  cannot read is kept as raw bytes in that archive and replaced as a file.
 - `config import --input FILE [--yes]` restores such an archive without any cloud call. It
   validates the manifest checksums, the config and each database (`PRAGMA quick_check`) before
   touching anything, asks before replacing an existing config, and saves the replaced state to

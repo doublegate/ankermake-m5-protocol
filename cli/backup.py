@@ -12,19 +12,27 @@ Format, version 1:
   The key is scrypt(passphrase, salt, N, r, p) and the cipher AES-256-GCM, with every header
   byte before the ciphertext as associated data, so a changed parameter fails authentication.
 
+A restore validates everything first (manifest checksums, a well-formed config, each database
+non-empty, intact and holding its table), stages the databases, saves the replaced state as a
+pre-import archive, and then switches. If switching fails, the databases already switched are
+put back from that archive and the error names it: a restore is all or nothing.
+
 The archive holds the printer's MQTT and PPPP keys. Files are written 0600 and no secret value
 is ever logged or put into an error message.
 """
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import logging
 import os
 import sqlite3
 import struct
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,10 +40,14 @@ from Cryptodome.Cipher import AES
 from Cryptodome.Protocol.KDF import scrypt
 from Cryptodome.Random import get_random_bytes
 
+log = logging.getLogger("cli.backup")
+
 FORMAT_NAME = "ankerctl-backup"
 FORMAT_VERSION = 1
 CONFIG_MEMBER = "default.json"
 DATABASE_MEMBERS = ("history.db", "filament.db")
+# The table each database must hold (web/service/history.py, web/service/filament.py).
+DATABASE_TABLES = {"history.db": "print_history", "filament.db": "filaments"}
 MANIFEST_MEMBER = "manifest.json"
 
 MAGIC = b"ANKCTLBK"
@@ -52,9 +64,23 @@ MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024  # all members together, after decompression
 MAX_KDF_MEMORY_BYTES = 64 * 1024 * 1024
 
+PREVIOUS_BACKUP_DIR = "backups"
+MQTT_KEY_LENGTHS = (16, 24, 32)  # AES-128/192/256
+
 
 class BackupError(Exception):
     """A backup could not be written or read. Messages never contain secret values."""
+
+
+class ConfirmationRequired(BackupError):
+    """Restoring would replace an existing configuration and the caller has not confirmed."""
+
+
+class TargetExistsError(BackupError):
+    """The output file already exists; it is never overwritten."""
+
+
+# --- export ----------------------------------------------------------------------------------
 
 
 def _snapshot_database(src_path, dst_path):
@@ -72,24 +98,48 @@ def _snapshot_database(src_path, dst_path):
         src.close()
 
 
-def build_archive(config_root):
-    """Return the plain (unencrypted) archive of ``config_root`` as bytes."""
+def _too_large(name):
+    return BackupError(f"{name} is too large to back up (limit {MAX_UNPACKED_BYTES // (1024 * 1024)} MB in total)")
+
+
+def build_archive(config_root, require_config=True, best_effort=False):
+    """Return the plain (unencrypted) archive of ``config_root`` as bytes.
+
+    ``best_effort`` is for the pre-import safety copy: a database SQLite cannot read (for
+    example after a power loss) is archived as its raw bytes with a warning instead of
+    aborting, so a broken install can still be restored over.
+    """
     config_root = Path(config_root)
     config_path = config_root / CONFIG_MEMBER
-    if not config_path.is_file():
+    members = {}
+    if config_path.is_file():
+        members[CONFIG_MEMBER] = config_path.read_bytes()
+    elif require_config:
         raise BackupError("No configuration to export: run 'config login', 'config import' or 'config manual' first")
 
-    members = {CONFIG_MEMBER: config_path.read_bytes()}
+    total = sum(len(data) for data in members.values())
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=config_root) as tmp:
         for name in DATABASE_MEMBERS:
-            if not (config_root / name).is_file():
+            path = config_root / name
+            if not path.is_file():
                 continue
+            # Refuse by size before reading anything into memory.
+            if total + path.stat().st_size > MAX_UNPACKED_BYTES:
+                raise _too_large(name)
             snapshot = Path(tmp) / name
             try:
-                _snapshot_database(config_root / name, snapshot)
+                _snapshot_database(path, snapshot)
+                data = snapshot.read_bytes()
             except sqlite3.Error as err:
-                raise BackupError(f"Could not read {name}: {err}") from err
-            members[name] = snapshot.read_bytes()
+                if not best_effort:
+                    raise BackupError(f"Could not read {name}: {err}") from err
+                log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy",
+                            name, err)
+                data = path.read_bytes()
+            total += len(data)
+            if total > MAX_UNPACKED_BYTES:
+                raise _too_large(name)
+            members[name] = data
 
     manifest = {
         "format": FORMAT_NAME,
@@ -110,14 +160,14 @@ def _check_passphrase(passphrase):
         raise BackupError(f"The passphrase must be at least {MIN_PASSPHRASE_LENGTH} characters")
 
 
-def _derive_key(passphrase, salt, log2_n, r, p):
-    return scrypt(passphrase.encode("utf-8"), salt, 32, N=1 << log2_n, r=r, p=p)
-
-
 def _kdf_parameters_ok(log2_n, r, p):
     """Accept scrypt N in [2^14, 2^16], r <= 8, p == 1 and at most 64 MiB of scrypt memory."""
     return (14 <= log2_n <= 16 and 1 <= r <= 8 and p == 1
             and 128 * r * (1 << log2_n) * p <= MAX_KDF_MEMORY_BYTES)
+
+
+def _derive_key(passphrase, salt, log2_n, r, p):
+    return scrypt(passphrase.encode("utf-8"), salt, 32, N=1 << log2_n, r=r, p=p)
 
 
 def encrypt(data, passphrase):
@@ -162,7 +212,12 @@ def decrypt(blob, passphrase):
 
 
 def _package(config_root, passphrase):
+    # Cheapest checks first: the passphrase before any snapshot, the plain size before scrypt.
+    if passphrase is not None:
+        _check_passphrase(passphrase)
     plain = build_archive(config_root)
+    if len(plain) > MAX_ARCHIVE_BYTES:
+        raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
     with zipfile.ZipFile(io.BytesIO(plain)) as zf:
         files = sorted(n for n in zf.namelist() if n != MANIFEST_MEMBER)
     data = encrypt(plain, passphrase) if passphrase is not None else plain
@@ -176,21 +231,58 @@ def export_bytes(config_root, passphrase=None):
     return _package(config_root, passphrase)[0]
 
 
-def write_private_file(path, data):
-    """Create ``path`` 0600 from the first byte, atomically; refuse to replace an existing file."""
-    path = Path(path)
-    if path.exists():
-        raise BackupError(f"{path} already exists; choose another file name")
-    # NamedTemporaryFile creates the file 0600 (mkstemp), so the keys are never world-readable.
-    with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as tmp:
-        tmp.write(data)
-        tmp.flush()
-        os.fsync(tmp.fileno())
+# Hard links are refused by FAT/exFAT and some network file systems.
+_NO_HARDLINK_ERRNOS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK, errno.ENOSYS}
+
+
+def _write_exclusive(path, data):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        # link() fails if the name appeared meanwhile, unlike replace().
-        os.link(tmp.name, path)
+        fd = os.open(path, flags, 0o600)
     except FileExistsError:
-        raise BackupError(f"{path} already exists; choose another file name") from None
+        raise TargetExistsError(f"{path} already exists; choose another file name") from None
+    except OSError as err:
+        raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError as err:
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+
+
+def write_private_file(path, data):
+    """Create ``path`` 0600 from the first byte; refuse to replace an existing file or symlink.
+
+    The data goes to a 0600 temporary file that is hard-linked into place, so the name never
+    shows a partial file. Where hard links are unsupported, the file is created with
+    O_EXCL | O_NOFOLLOW instead.
+    """
+    path = Path(path)
+    if os.path.lexists(path):
+        raise TargetExistsError(f"{path} already exists; choose another file name")
+    try:
+        # NamedTemporaryFile creates the file 0600 (mkstemp), so the keys are never world-readable.
+        with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+                                         delete=False) as tmp:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+    except OSError as err:
+        raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+    try:
+        try:
+            # link() fails if the name appeared meanwhile, unlike replace().
+            os.link(tmp.name, path)
+        except FileExistsError:
+            raise TargetExistsError(f"{path} already exists; choose another file name") from None
+        except OSError as err:
+            if err.errno not in _NO_HARDLINK_ERRNOS:
+                raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
+            _write_exclusive(path, data)
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp.name)
@@ -203,18 +295,19 @@ def export_backup(config_root, output_path, passphrase=None):
     return {"files": files, "encrypted": passphrase is not None, "bytes": len(data)}
 
 
-class ConfirmationRequired(BackupError):
-    """Restoring would replace an existing configuration and the caller has not confirmed."""
+# --- restore ---------------------------------------------------------------------------------
 
 
-PREVIOUS_BACKUP_DIR = "backups"
+_ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, OSError,
+               RuntimeError, NotImplementedError, ValueError)
 
 
-def read_archive(blob, passphrase=None):
+def read_archive(blob, passphrase=None, require_config=True):
     """Validate an archive and return its members as {name: bytes}.
 
     Accepts the plain ZIP or the encrypted envelope. Only the known member names are read,
     each against the manifest's SHA-256, so nothing is ever extracted to a path from the file.
+    Every malformed input raises BackupError.
     """
     if len(blob) > MAX_ARCHIVE_BYTES:
         raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
@@ -229,8 +322,8 @@ def read_archive(blob, passphrase=None):
             if (len(infos) > len(allowed) or len(set(names)) != len(names)
                     or not set(names) <= allowed or MANIFEST_MEMBER not in names):
                 raise BackupError("Not an ankerctl backup (unexpected contents)")
-            # Declared sizes first (cheap), then the bytes actually inflated, since a crafted
-            # header can understate them.
+            # Declared sizes first (cheap). zipfile also stops at the declared size and then
+            # fails the CRC, and the running budget bounds what is actually inflated.
             if sum(info.file_size for info in infos) > MAX_UNPACKED_BYTES:
                 raise BackupError("The backup is too large when unpacked")
             members = {}
@@ -242,19 +335,20 @@ def read_archive(blob, passphrase=None):
                     raise BackupError("The backup is too large when unpacked")
                 budget -= len(data)
                 members[info.filename] = data
-    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, OSError) as err:
-        raise BackupError(f"Not an ankerctl backup ({type(err).__name__})") from None
+    except _ZIP_ERRORS as err:
+        raise BackupError(f"Not an ankerctl backup or damaged ({type(err).__name__})") from None
 
     try:
         manifest = json.loads(members.pop(MANIFEST_MEMBER))
         files = manifest["files"]
+        version = manifest["version"]
         if manifest["format"] != FORMAT_NAME or not isinstance(files, dict):
             raise ValueError
     except (ValueError, KeyError, TypeError):
         raise BackupError("Not an ankerctl backup (invalid manifest)") from None
-    if manifest["version"] != FORMAT_VERSION:
-        raise BackupError(f"Unsupported backup format version {manifest['version']}")
-    if set(files) != set(members) or CONFIG_MEMBER not in members:
+    if version != FORMAT_VERSION:
+        raise BackupError("Unsupported backup format version")
+    if set(files) != set(members) or (require_config and CONFIG_MEMBER not in members):
         raise BackupError("The backup is incomplete")
     for name, data in members.items():
         if hashlib.sha256(data).hexdigest() != files[name]:
@@ -262,28 +356,75 @@ def read_archive(blob, passphrase=None):
     return members
 
 
+def _config_is_well_formed(cfg):
+    from cli.model import Account, Config, Printer
+
+    if not isinstance(cfg, Config):
+        return False
+    account = cfg.account
+    if account is not None:
+        if not isinstance(account, Account) or account.region not in ("us", "eu"):
+            return False
+        if not all(isinstance(getattr(account, f), str) for f in ("auth_token", "user_id", "email", "country")):
+            return False
+    if not isinstance(cfg.printers, list):
+        return False
+    for printer in cfg.printers:
+        if not isinstance(printer, Printer):
+            return False
+        if not isinstance(printer.mqtt_key, bytes) or len(printer.mqtt_key) not in MQTT_KEY_LENGTHS:
+            return False
+        if not (isinstance(printer.sn, str) and printer.sn):
+            return False
+        if not all(isinstance(getattr(printer, f), str)
+                   for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")):
+            return False
+        if not (isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)):
+            return False
+    for section in ("notifications", "timelapse", "home_assistant", "filament_service", "camera"):
+        if not isinstance(getattr(cfg, section), dict):
+            return False
+    for number in ("upload_rate_mbps", "active_printer_index"):
+        value = getattr(cfg, number)
+        if isinstance(value, bool) or not isinstance(value, int):
+            return False
+    return True
+
+
 def _parse_config(config, data):
-    from cli.model import Config
     try:
         cfg = json.loads(data, object_hook=config._load_json)
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError):
         cfg = None
-    if not isinstance(cfg, Config) or not isinstance(cfg.printers, list):
+    if not _config_is_well_formed(cfg):
         raise BackupError("The configuration in the backup is not valid")
     return cfg
 
 
-def _check_database(path, name):
+def _sqlite_ok(path, table=None):
+    """True if ``path`` is a non-empty, intact SQLite database (holding ``table``)."""
     try:
+        if Path(path).stat().st_size == 0:
+            return False
         conn = sqlite3.connect(path)
         try:
-            ok = conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                return False
+            if table is not None:
+                found = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+                return found is not None
+            return True
         finally:
             conn.close()
-    except sqlite3.Error:
-        ok = False
-    if not ok:
-        raise BackupError(f"{name} in the backup is not a valid SQLite database")
+    except (sqlite3.Error, OSError):
+        return False
+
+
+def _check_database(path, name):
+    if not _sqlite_ok(path, DATABASE_TABLES[name]):
+        raise BackupError(f"{name} in the backup is not a valid ankerctl database "
+                          f"(empty, damaged, or without the {DATABASE_TABLES[name]} table)")
 
 
 def _restore_database(snapshot, live):
@@ -299,31 +440,75 @@ def _restore_database(snapshot, live):
         src.close()
 
 
+def _remove_database_files(live):
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{live}{suffix}")
+
+
+def _replace_file(source, live):
+    """Put ``source``'s bytes at ``live`` as a new file (for a live file SQLite cannot open)."""
+    _remove_database_files(live)
+    tmp = Path(f"{live}.restore-tmp")
+    tmp.write_bytes(Path(source).read_bytes())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, live)
+
+
+def _replace_database(snapshot, live):
+    if Path(live).exists() and not _sqlite_ok(live):
+        # SQLite cannot write into a corrupt file; nothing can be using it meaningfully.
+        _replace_file(snapshot, live)
+    else:
+        _restore_database(snapshot, live)
+
+
 def save_previous_state(config_root):
     """Save the current config and databases as ``backups/pre-import-<time>.zip`` (0600).
 
     Called before anything replaces an existing configuration; returns the archive's path.
+    An unreadable database is kept as raw bytes (see build_archive), and a name taken by a
+    concurrent request gets a numeric suffix.
     """
+    data = build_archive(config_root, require_config=False, best_effort=True)
     backups = Path(config_root) / PREVIOUS_BACKUP_DIR
     backups.mkdir(mode=0o700, exist_ok=True)
     os.chmod(backups, 0o700)
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-    previous = backups / f"pre-import-{stamp}.zip"
-    n = 1
-    while previous.exists():
-        previous = backups / f"pre-import-{stamp}-{n}.zip"
-        n += 1
-    write_private_file(previous, build_archive(config_root))
-    return previous
+    for n in range(1000):
+        previous = backups / (f"pre-import-{stamp}.zip" if n == 0 else f"pre-import-{stamp}-{n}.zip")
+        try:
+            write_private_file(previous, data)
+            return previous
+        except TargetExistsError:
+            continue
+    raise BackupError("Could not choose a name for the pre-import backup")
+
+
+def _rollback(root, switched, previous, tmp):
+    """Undo the databases already switched; raise if that is impossible."""
+    old = read_archive(previous.read_bytes(), require_config=False) if previous else {}
+    for name in switched:
+        live = root / name
+        if name not in old:
+            _remove_database_files(live)  # it did not exist before this restore
+            continue
+        source = Path(tmp) / f"rollback-{name}"
+        source.write_bytes(old[name])
+        if _sqlite_ok(source):
+            _replace_database(source, live)
+        else:
+            _replace_file(source, live)  # it was unreadable before too: put the same bytes back
 
 
 def restore(config, blob, passphrase=None, overwrite=False):
     """Restore an archive into ``config`` (an AnkerConfigManager) with no cloud call.
 
-    Refuses to replace an existing configuration unless ``overwrite`` is true; the replaced
+    Refuses to replace an existing configuration unless ``overwrite`` is true. The replaced
     state (config and databases) is first saved as a plain 0600 archive under ``backups/``.
-    Databases missing from the archive are left as they are. Returns a summary without
-    secret values.
+    Databases missing from the archive are left as they are. All or nothing: if switching
+    fails, what was switched is put back and the error names the saved archive. Returns a
+    summary without secret values.
     """
     members = read_archive(blob, passphrase)
     cfg = _parse_config(config, members[CONFIG_MEMBER])
@@ -340,15 +525,26 @@ def restore(config, blob, passphrase=None, overwrite=False):
                 snapshots[name].write_bytes(members[name])
                 _check_database(snapshots[name], name)
 
-        previous = save_previous_state(root) if exists else None
+        replaces_something = exists or any((root / name).exists() for name in snapshots)
+        previous = save_previous_state(root) if replaces_something else None
 
-        for name, snapshot in snapshots.items():
+        switched = []
+        try:
+            for name, snapshot in snapshots.items():
+                switched.append(name)
+                _replace_database(snapshot, root / name)
+            config.save("default", cfg)
+        except (sqlite3.Error, OSError, BackupError) as err:
+            reason = f"{type(err).__name__}: {err}"
+            kept = f" The previous state is saved in {previous}." if previous else ""
             try:
-                _restore_database(snapshot, root / name)
-            except sqlite3.Error as err:
-                raise BackupError(f"Could not restore {name}: {err}") from err
+                _rollback(root, switched, previous, tmp)
+            except Exception as rollback_err:
+                log.error("Rolling back the failed restore failed: %s", type(rollback_err).__name__)
+                raise BackupError(f"Restore failed ({reason}) and could not be undone.{kept} "
+                                  "Restore that archive with 'config import --input'.") from None
+            raise BackupError(f"Restore failed ({reason}); nothing was changed.{kept}") from None
 
-    config.save("default", cfg)
     return {
         "files": sorted(members),
         "printers": len(cfg.printers),

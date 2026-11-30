@@ -36,11 +36,16 @@ def _manager(root):
     return AnkerConfigManager(SimpleNamespace(user_config_path=root), classes=(Config, Account, Printer))
 
 
-def _make_db(path, rows=3):
+# The table each database must hold, as in web/service/history.py and web/service/filament.py.
+TABLES = {"history.db": "print_history", "filament.db": "filaments"}
+
+
+def _make_db(path, rows=3, table=None):
+    table = table or TABLES.get(path.name, "t")
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, v TEXT)")
-    conn.executemany("INSERT INTO t (v) VALUES (?)", [(f"row{i}",) for i in range(rows)])
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, v TEXT)")
+    conn.executemany(f"INSERT INTO {table} (v) VALUES (?)", [(f"row{i}",) for i in range(rows)])
     conn.commit()
     return conn
 
@@ -80,7 +85,7 @@ def test_plain_archive_holds_config_databases_and_manifest(root):
     snap = root / "snap.db"
     snap.write_bytes(members["history.db"])
     conn = sqlite3.connect(snap)
-    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 5
+    assert conn.execute("SELECT count(*) FROM print_history").fetchone()[0] == 5
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"  # self-contained file
     conn.close()
 
@@ -129,42 +134,50 @@ def test_export_file_is_private_and_never_overwritten(root, tmp_path):
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
 
 
-def test_export_while_another_thread_writes_is_consistent(root):
-    """Each writer transaction inserts a row and bumps a counter; a snapshot must match both."""
+def test_export_while_another_thread_writes_is_consistent(root, tmp_path):
+    """Each writer transaction inserts a row and bumps a counter; every snapshot, and every
+    restore of it, must match both."""
     db = root / "history.db"
     conn = sqlite3.connect(db, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)")
+    conn.execute("CREATE TABLE print_history (id INTEGER PRIMARY KEY, v TEXT)")
     conn.execute("CREATE TABLE counter (n INTEGER)")
     conn.execute("INSERT INTO counter VALUES (0)")
     conn.commit()
     stop = threading.Event()
+    first_commit = threading.Event()
 
     def writer():
         i = 0
         while not stop.is_set():
             with conn:
-                conn.execute("INSERT INTO t (v) VALUES (?)", (f"x{i}" * 50,))
+                conn.execute("INSERT INTO print_history (v) VALUES (?)", (f"x{i}" * 50,))
                 conn.execute("UPDATE counter SET n = n + 1")
+            first_commit.set()
             i += 1
 
     thread = threading.Thread(target=writer)
     thread.start()
     try:
-        snapshots = [_members(backup.build_archive(root))["history.db"] for _ in range(5)]
+        assert first_commit.wait(5)
+        archives = [backup.build_archive(root) for _ in range(5)]
     finally:
         stop.set()
         thread.join()
         conn.close()
 
-    for i, blob in enumerate(snapshots):
-        path = root / f"restore{i}.db"
-        path.write_bytes(blob)
-        check = sqlite3.connect(path)
+    counts = []
+    for i, blob in enumerate(archives):
+        target = _manager(tmp_path / f"restore{i}")
+        backup.restore(target, blob)
+        check = sqlite3.connect(target.config_root / "history.db")
         assert check.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        rows = check.execute("SELECT count(*) FROM t").fetchone()[0]
+        rows = check.execute("SELECT count(*) FROM print_history").fetchone()[0]
+        assert rows > 0
         assert rows == check.execute("SELECT n FROM counter").fetchone()[0]
+        counts.append(rows)
         check.close()
+    assert counts == sorted(counts)  # later snapshots never go back in time
 
 
 # --- restore (T-03.2-02) -------------------------------------------------------------------
@@ -192,7 +205,7 @@ def test_restore_into_empty_install_needs_no_confirmation(archive, target):
         assert cfg.printers[0].mqtt_key == MQTT_KEY
         assert cfg.printers[0].p2p_key == P2P_KEY
     conn = sqlite3.connect(target.config_root / "history.db")
-    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    assert conn.execute("SELECT count(*) FROM print_history").fetchone()[0] == 4
     conn.close()
     assert stat.S_IMODE(target.config_path("default").stat().st_mode) == 0o600
 
@@ -229,7 +242,7 @@ def test_restore_reaches_a_database_a_service_holds_open(archive, target):
     live = _make_db(target.config_root / "history.db", rows=9)  # like PrintHistory's connection
     target.save("default", _config())
     backup.restore(target, archive, overwrite=True)
-    assert live.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    assert live.execute("SELECT count(*) FROM print_history").fetchone()[0] == 4
     assert live.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     live.close()
 
