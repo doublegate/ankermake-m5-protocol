@@ -14,9 +14,14 @@ def _assert_equal(value, expected):
     if value != expected:
         raise ValueError(f"expected {expected} but found {value}")
 
+def _need(p, size):
+    if len(p) < size:
+        raise ValueError(f"expected {size} bytes but found {len(p)}")
+
 class Zeroes:
     @classmethod
     def parse(cls, p, num):
+        _need(p, num)
         body = p[:num]
         _assert_equal(set(body) - {0}, set())
         return body, p[num:]
@@ -27,6 +32,7 @@ class Zeroes:
 class Bytes(bytes):
     @classmethod
     def parse(cls, p, size):
+        _need(p, size)
         return p[:size], p[size:]
 
     def pack(self, size):
@@ -40,7 +46,9 @@ class String(Bytes):
         return body[:-1].decode(), p
 
     def pack(self, size):
-        return self[:size-1].ljust(size, '\x00').encode()
+        # truncate the encoded bytes, not the characters, and never split one
+        body = self.encode()[:size-1].decode(errors="ignore").encode()
+        return body.ljust(size, b"\x00")
 
 class Array:
     @classmethod
@@ -57,6 +65,7 @@ class Array:
 class IPv4(str):
     @classmethod
     def parse(cls, p):
+        _need(p, 4)
         addr = p[:4][::-1]
         return cls(socket.inet_ntoa(addr)), p[4:]
 
@@ -92,6 +101,7 @@ class i8be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">b", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -102,6 +112,7 @@ class i8le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<b", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -114,6 +125,7 @@ class u8be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">B", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -124,6 +136,7 @@ class u8le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<B", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -136,6 +149,7 @@ class i16be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">h", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -146,6 +160,7 @@ class i16le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<h", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -158,6 +173,7 @@ class u16be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">H", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -168,6 +184,7 @@ class u16le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<H", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -180,6 +197,7 @@ class i32be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">i", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -190,6 +208,7 @@ class i32le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<i", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -202,6 +221,7 @@ class u32be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">I", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -212,6 +232,7 @@ class u32le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<I", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):

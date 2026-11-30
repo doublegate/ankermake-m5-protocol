@@ -671,7 +671,7 @@ class AnkerPPPPApi(AnkerPPPPBaseApi):
             if not hdr:
                 return None
 
-            xzyh = Xzyh.parse(hdr)[0]
+            xzyh = Xzyh.parse_header(hdr)[0]
 
             data = fd.read(xzyh.len + 16, timeout=timeout)
             if not data:

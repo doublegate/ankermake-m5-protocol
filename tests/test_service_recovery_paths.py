@@ -506,7 +506,7 @@ def test_pppp_service_drains_xzyh_and_tolerates_handler_errors(monkeypatch):
             )
         ]
     )
-    monkeypatch.setattr("web.service.pppp.Xzyh.parse", lambda hdr: [SimpleNamespace(len=4)])
+    monkeypatch.setattr("web.service.pppp.Xzyh.parse_header", lambda hdr: [SimpleNamespace(len=4)])
 
     svc._drain_xzyh(0)
 

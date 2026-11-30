@@ -18,11 +18,12 @@ class MqttPktType(enum.IntEnum):
     MultiFinish = 0xc3 # Append data, then handle complete message.
 
     @classmethod
-    def parse(cls, p):
-        return cls(struct.unpack("B", p[:1])[0]), p[1:]
+    def parse(cls, p, typ=u8):
+        d = typ.parse(p)
+        return cls(d[0]), d[1]
 
-    def pack(self):
-        return struct.pack("B", self)
+    def pack(self, typ=u8):
+        return typ.pack(self)
 
 class MqttMsgType(enum.IntEnum):
     ZZ_MQTT_CMD_EVENT_NOTIFY           = 0x03e8 # 
@@ -70,11 +71,12 @@ class MqttMsgType(enum.IntEnum):
     ZZ_MQTT_CMD_ALEXA_MSG              = 0x0bb8 # 
 
     @classmethod
-    def parse(cls, p):
-        return cls(struct.unpack("B", p[:1])[0]), p[1:]
+    def parse(cls, p, typ=u16le):
+        d = typ.parse(p)
+        return cls(d[0]), d[1]
 
-    def pack(self):
-        return struct.pack("B", self)
+    def pack(self, typ=u16le):
+        return typ.pack(self)
 
 @dataclass
 class _MqttMsg:
@@ -82,7 +84,7 @@ class _MqttMsg:
     size       : u16le # length of packet, including header and checksum (minimum 65).
     m3         : u8 # Magic constant: 5
     m4         : u8 # Magic constant: 1
-    m5         : u8 # Magic constant: 2
+    m5         : u8 # Magic constant: 2 (AnkerMake M5) or 1 (AnkerMake M5C)
     m6         : u8 # Magic constant: 5
     m7         : u8 # Magic constant: 'F'
     packet_type: MqttPktType # Packet type

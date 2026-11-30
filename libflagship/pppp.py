@@ -312,8 +312,13 @@ class Message:
 
     @classmethod
     def parse(cls, m):
+        if len(m) < 4:
+            raise ValueError(f"PPPP message too short ({len(m)} bytes)")
         magic, type, size = struct.unpack(">BBH", m[:4])
-        assert magic == 0xF1
+        if magic != 0xF1:
+            raise ValueError(f"bad PPPP magic {magic:#04x}")
+        if len(m) < 4 + size:
+            raise ValueError(f"PPPP message truncated (header={size}, actual={len(m) - 4})")
         type = Type(type)
         p = m[4:4+size]
         if type in MessageTypeTable:
@@ -342,7 +347,23 @@ class _Duid:
         return f"{self.prefix}-{self.serial:06}-{self.check}"
 
 class _Xzyh:
-    pass
+
+    HEADER_SIZE = 16
+
+    @classmethod
+    def parse_header(cls, p):
+        """Parse only the fixed 16-byte header; `data` is left empty.
+
+        Receive paths read the header first to learn `len`, then read the
+        payload separately. `parse()` needs the whole packet."""
+        if len(p) < cls.HEADER_SIZE:
+            raise ValueError(f"expected {cls.HEADER_SIZE} header bytes but found {len(p)}")
+        hdr = p[:cls.HEADER_SIZE]
+        # parse with a zero payload length, then restore the real one
+        size = u32le.parse(hdr[6:10])[0]
+        header = cls.parse(hdr[:6] + u32le(0).pack() + hdr[10:])[0]
+        header.len = size
+        return header, p[cls.HEADER_SIZE:]
 
 class _Aabb:
 
@@ -1191,3 +1212,4 @@ MessageTypeTable = {
     Type.CLOSE                : PktClose,
     Type.REPORT_SESSION_READY : PktSessionReady,
 }
+

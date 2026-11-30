@@ -417,7 +417,7 @@ class PPPPService(Service):
                         continue
                     return
 
-                xzyh = Xzyh.parse(hdr)[0]
+                xzyh = Xzyh.parse_header(hdr)[0]
                 pkt = fd.read(xzyh.len + 16, timeout=0.0)
                 if not pkt:
                     return
