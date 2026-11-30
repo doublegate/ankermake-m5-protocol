@@ -101,6 +101,10 @@ point at that repository. 1.11.2 is the first release of this fork
   or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
   same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
   device model as M5 or M5C instead of always M5.
+- **Truncated or malformed PPPP and MQTT packets are rejected cleanly.** The protocol parsers
+  accepted some short input (a truncated XZYH payload, missing padding) and failed on other
+  short input with `IndexError`, `struct.error` or `OSError`; they now raise `ValueError`,
+  which the receive loops log and skip. Valid packets encode and decode exactly as before.
 
 ## [1.11.2] - 2026-11-28
 

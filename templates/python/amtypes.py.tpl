@@ -10,9 +10,14 @@ def _assert_equal(value, expected):
     if value != expected:
         raise ValueError(f"expected {expected} but found {value}")
 
+def _need(p, size):
+    if len(p) < size:
+        raise ValueError(f"expected {size} bytes but found {len(p)}")
+
 class Zeroes:
     @classmethod
     def parse(cls, p, num):
+        _need(p, num)
         body = p[:num]
         _assert_equal(set(body) - {0}, set())
         return body, p[num:]
@@ -23,6 +28,7 @@ class Zeroes:
 class Bytes(bytes):
     @classmethod
     def parse(cls, p, size):
+        _need(p, size)
         return p[:size], p[size:]
 
     def pack(self, size):
@@ -53,6 +59,7 @@ class Array:
 class IPv4(str):
     @classmethod
     def parse(cls, p):
+        _need(p, 4)
         addr = p[:4][::-1]
         return cls(socket.inet_ntoa(addr)), p[4:]
 
@@ -96,6 +103,7 @@ class ${name}be(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack(">${desc}", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
@@ -106,6 +114,7 @@ class ${name}le(IntType):
 
     @classmethod
     def parse(cls, p):
+        _need(p, cls.size)
         return cls(struct.unpack("<${desc}", p[:cls.size])[0]), p[cls.size:]
 
     def pack(self):
