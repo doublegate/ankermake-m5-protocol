@@ -3518,17 +3518,6 @@ def _small_form_too_large():
     return None
 
 
-def _mint_session_for_browser():
-    """Sign the browser in after a setup action, but never for API-key clients (SEC-10).
-
-    A request that carried the key itself (X-Api-Key header or ?apikey=) authorises that
-    request only; only a browser session (or an install without any key) gets a session.
-    """
-    if request.headers.get("X-Api-Key") or request.args.get("apikey"):
-        return
-    _mark_session_authenticated()
-
-
 @app.post("/api/ankerctl/config/export")
 def app_api_ankerctl_config_export():
     """Download an encrypted backup of the config, print history and filament profiles.
