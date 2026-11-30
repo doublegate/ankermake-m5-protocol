@@ -64,7 +64,7 @@ def test_export_is_refused_while_no_api_key_is_configured(web):
 def test_export_requires_a_passphrase(web):
     resp = web.client.post(EXPORT, data={"passphrase": "short"}, headers=_auth())
     assert resp.status_code == 400
-    assert web.client.post(EXPORT, headers=_auth()).status_code == 400
+    assert web.client.post(EXPORT, data={"passphrase": ""}, headers=_auth()).status_code == 400
 
 
 def test_export_returns_an_encrypted_attachment(web, caplog):

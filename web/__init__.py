@@ -3494,10 +3494,15 @@ _SMALL_FORM_MAX_BYTES = 64 * 1024
 
 
 def _small_form_too_large():
-    """413 for a form body above 64 KiB, checked before Werkzeug parses (or spools) it."""
+    """413 for a form body above 64 KiB or without Content-Length, before Werkzeug reads it.
+
+    A chunked body has no Content-Length, so it is refused outright; the per-request limit is
+    also set so Werkzeug stops reading at 64 KiB whatever the header claims.
+    """
     length = request.content_length
-    if length is not None and length > _SMALL_FORM_MAX_BYTES:
-        return {"error": "Request body too large"}, 413
+    if length is None or length > _SMALL_FORM_MAX_BYTES:
+        return {"error": "Request body too large or without Content-Length"}, 413
+    request.max_content_length = _SMALL_FORM_MAX_BYTES
     return None
 
 
@@ -3556,6 +3561,7 @@ def app_api_ankerctl_config_import():
     limit = cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024
     if request.content_length is None or request.content_length > limit:
         return too_large
+    request.max_content_length = limit  # Werkzeug enforces it while reading the body
     if not _backup_crypto_lock.acquire(blocking=False):
         return _BACKUP_BUSY
     try:

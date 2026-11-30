@@ -35,7 +35,9 @@ came from endpoints silently falling back to the global active index instead of 
   the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
   One export, restore or manual save runs at a time (scrypt costs 32 MiB; saves would race on
   `default.json`); a concurrent request gets 429 before its body is parsed. Export and manual
-  bodies above 64 KiB get 413 before the form is read; an import above 64 MB gets 413.
+  bodies above 64 KiB or without `Content-Length` (chunked) get 413 before the form is read,
+  and the per-request `max_content_length` is set so Werkzeug stops reading at the limit; an
+  import above 64 MB or without `Content-Length` gets 413 the same way.
   Import and manual sign the browser in afterwards only when the request did not carry the
   key itself (`X-Api-Key` or `?apikey=`), matching SEC-10: key clients never get a session.
   The service reload re-runs schema creation and migrations of `PrintHistory` and
