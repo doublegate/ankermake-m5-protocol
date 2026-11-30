@@ -161,6 +161,16 @@ SQLite's online backup API, so it is safe while the web server runs). It is crea
 `ANKERCTL_BACKUP_PASSPHRASE`); without it the keys are stored in clear. Field-by-field
 background: `docs/agents/cloud-issued-credentials.md`.
 
+Restore it on a fresh install, or after a mistake, with no cloud call:
+
+```sh
+./ankerctl.py config import --input ankerctl-backup.ankerctl
+```
+
+It asks before replacing an existing configuration (`--yes` skips the question) and first
+saves the current config and databases as an archive in the config directory's `backups/`
+folder.
+
 ---
 
 ## Everyday use

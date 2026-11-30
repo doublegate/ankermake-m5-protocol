@@ -69,6 +69,7 @@ make install-tools
 ./ankerctl.py config remove-password              # Remove API key / disable auth
 ./ankerctl.py config decode [path/to/login.json]  # Decode login.json contents
 ./ankerctl.py config export -o FILE [--encrypt]   # Back up config + history.db + filament.db (0600)
+./ankerctl.py config import --input FILE [--yes]  # Restore an export (no cloud call; old state kept in backups/)
 
 # MQTT commands
 ./ankerctl.py mqtt monitor                    # Monitor real-time MQTT events

@@ -611,14 +611,27 @@ def config_decode(env, fd, show_secrets):
 
 @config.command("import")
 @click.argument("fd", required=False, type=click.File("rb"), metavar="path/to/login.json")
+@click.option("--input", "-i", "backup_file", type=click.File("rb"), default=None,
+              help="Restore a 'config export' archive instead (no cloud call)")
+@click.option("--yes", "-y", is_flag=True, help="With --input: replace an existing configuration without asking")
 @pass_env
-def config_import(env, fd):
+def config_import(env, fd, backup_file, yes):
     """
     Import printer and account information from login.json or slicer cache
 
     When run without filename, attempt to auto-detect the slicer login cache in
     the default install location.
+
+    With --input, restore a backup made by 'config export' instead: no cloud call is made.
+    An existing configuration is replaced only after confirmation, and is kept first as an
+    archive in the config directory's backups/ folder.
     """
+
+    if backup_file is not None:
+        if fd is not None:
+            raise click.UsageError("Give either a login file or --input, not both")
+        _config_restore(env, backup_file, yes)
+        return
 
     if fd is None:
         fd = _find_login_file()
@@ -666,6 +679,23 @@ def config_export(env, output, encrypt):
         raise click.ClickException(str(err))
     log.info(f"Exported {', '.join(summary['files'])} to {output} "
              f"({'encrypted' if summary['encrypted'] else 'NOT encrypted: it contains the printer keys'})")
+
+
+def _config_restore(env, backup_file, yes):
+    blob = backup_file.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+    passphrase = _backup_passphrase(confirm=False) if cli.backup.is_encrypted(blob) else None
+    exists = env.config.config_path("default").exists()
+    if exists and not yes:
+        click.confirm("Replace the current configuration? It is kept as an archive in backups/ first",
+                      abort=True)
+    try:
+        summary = cli.backup.restore(env.config, blob, passphrase=passphrase, overwrite=exists)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err))
+    if summary["previous_backup"]:
+        log.info(f"Previous configuration saved to {summary['previous_backup']}")
+    log.info(f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
+             "Restart the web server (or use Setup -> Reload Services) to use it.")
 
 
 @config.command("login")

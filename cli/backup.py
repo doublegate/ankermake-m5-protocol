@@ -192,3 +192,140 @@ def export_backup(config_root, output_path, passphrase=None):
     data, files = _package(config_root, passphrase)
     write_private_file(output_path, data)
     return {"files": files, "encrypted": passphrase is not None, "bytes": len(data)}
+
+
+class ConfirmationRequired(BackupError):
+    """Restoring would replace an existing configuration and the caller has not confirmed."""
+
+
+PREVIOUS_BACKUP_DIR = "backups"
+
+
+def read_archive(blob, passphrase=None):
+    """Validate an archive and return its members as {name: bytes}.
+
+    Accepts the plain ZIP or the encrypted envelope. Only the known member names are read,
+    each against the manifest's SHA-256, so nothing is ever extracted to a path from the file.
+    """
+    if len(blob) > MAX_ARCHIVE_BYTES:
+        raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
+    if is_encrypted(blob):
+        blob = decrypt(blob, passphrase)
+    allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS}
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            names = set(zf.namelist())
+            if not names <= allowed or MANIFEST_MEMBER not in names:
+                raise BackupError("Not an ankerctl backup (unexpected contents)")
+            members = {}
+            for name in names:
+                with zf.open(name) as fh:
+                    data = fh.read(MAX_ARCHIVE_BYTES + 1)
+                if len(data) > MAX_ARCHIVE_BYTES:
+                    raise BackupError(f"{name} in the backup is too large")
+                members[name] = data
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, OSError) as err:
+        raise BackupError(f"Not an ankerctl backup ({type(err).__name__})") from None
+
+    try:
+        manifest = json.loads(members.pop(MANIFEST_MEMBER))
+        files = manifest["files"]
+        if manifest["format"] != FORMAT_NAME or not isinstance(files, dict):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise BackupError("Not an ankerctl backup (invalid manifest)") from None
+    if manifest["version"] != FORMAT_VERSION:
+        raise BackupError(f"Unsupported backup format version {manifest['version']}")
+    if set(files) != set(members) or CONFIG_MEMBER not in members:
+        raise BackupError("The backup is incomplete")
+    for name, data in members.items():
+        if hashlib.sha256(data).hexdigest() != files[name]:
+            raise BackupError(f"{name} in the backup is damaged (checksum mismatch)")
+    return members
+
+
+def _parse_config(config, data):
+    from cli.model import Config
+    try:
+        cfg = json.loads(data, object_hook=config._load_json)
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, OSError):
+        cfg = None
+    if not isinstance(cfg, Config) or not isinstance(cfg.printers, list):
+        raise BackupError("The configuration in the backup is not valid")
+    return cfg
+
+
+def _check_database(path, name):
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            ok = conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        ok = False
+    if not ok:
+        raise BackupError(f"{name} in the backup is not a valid SQLite database")
+
+
+def _restore_database(snapshot, live):
+    """Copy ``snapshot`` into ``live`` with the backup API, so open connections see the result."""
+    src = sqlite3.connect(snapshot)
+    try:
+        dst = sqlite3.connect(live, timeout=10)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def restore(config, blob, passphrase=None, overwrite=False):
+    """Restore an archive into ``config`` (an AnkerConfigManager) with no cloud call.
+
+    Refuses to replace an existing configuration unless ``overwrite`` is true; the replaced
+    state (config and databases) is first saved as a plain 0600 archive under ``backups/``.
+    Databases missing from the archive are left as they are. Returns a summary without
+    secret values.
+    """
+    members = read_archive(blob, passphrase)
+    cfg = _parse_config(config, members[CONFIG_MEMBER])
+    root = Path(config.config_root)
+    exists = config.config_path("default").exists()
+    if exists and not overwrite:
+        raise ConfirmationRequired("A configuration already exists; confirm to replace it")
+
+    with tempfile.TemporaryDirectory(prefix=".restore-", dir=root) as tmp:
+        snapshots = {}
+        for name in DATABASE_MEMBERS:
+            if name in members:
+                snapshots[name] = Path(tmp) / name
+                snapshots[name].write_bytes(members[name])
+                _check_database(snapshots[name], name)
+
+        previous = None
+        if exists:
+            backups = root / PREVIOUS_BACKUP_DIR
+            backups.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(backups, 0o700)
+            stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+            previous = backups / f"pre-import-{stamp}.zip"
+            n = 1
+            while previous.exists():
+                previous = backups / f"pre-import-{stamp}-{n}.zip"
+                n += 1
+            write_private_file(previous, build_archive(root))
+
+        for name, snapshot in snapshots.items():
+            try:
+                _restore_database(snapshot, root / name)
+            except sqlite3.Error as err:
+                raise BackupError(f"Could not restore {name}: {err}") from err
+
+    config.save("default", cfg)
+    return {
+        "files": sorted(members),
+        "printers": len(cfg.printers),
+        "previous_backup": previous,
+    }

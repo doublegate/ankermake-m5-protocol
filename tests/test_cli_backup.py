@@ -67,3 +67,49 @@ def test_export_refuses_to_overwrite(env):
     result = _run(["config", "export", "--output", str(out)])
     assert result.exit_code != 0
     assert out.read_bytes() == b"keep me"
+
+
+def _export(env, *extra, **kwargs):
+    out = env.tmp / "b.ankerctl"
+    assert _run(["config", "export", "--output", str(out), *extra], **kwargs).exit_code == 0
+    return out
+
+
+def test_import_input_restores_after_confirmation_and_keeps_old_config(env):
+    out = _export(env)
+    with env.manager.modify() as cfg:
+        cfg.printers[0].name = "changed"
+
+    refused = _run(["config", "import", "--input", str(out)], input="n\n")
+    assert refused.exit_code != 0
+    with env.manager.open() as cfg:
+        assert cfg.printers[0].name == "changed"
+
+    result = _run(["config", "import", "--input", str(out)], input="y\n")
+    assert result.exit_code == 0, result.output
+    with env.manager.open() as cfg:
+        assert cfg.printers[0].name == "M5"
+    assert len(list((env.root / "backups").iterdir())) == 1
+    assert env.upgrades == []
+    assert _no_secrets(result.output)
+
+
+def test_import_input_yes_and_encrypted(env):
+    out = _export(env, "--encrypt", input=f"{PASSPHRASE}\n{PASSPHRASE}\n")
+    result = _run(["config", "import", "--input", str(out), "--yes"], input=f"{PASSPHRASE}\n")
+    assert result.exit_code == 0, result.output
+    assert _no_secrets(result.output)
+
+
+def test_import_input_wrong_passphrase_fails_cleanly(env):
+    out = _export(env, "--encrypt", input=f"{PASSPHRASE}\n{PASSPHRASE}\n")
+    result = _run(["config", "import", "--input", str(out), "--yes"], input="wrong passphrase here\n")
+    assert result.exit_code != 0
+    assert "Wrong passphrase" in result.output
+
+
+def test_import_input_and_login_file_are_exclusive(env, tmp_path):
+    login = tmp_path / "login.json"
+    login.write_text("{}")
+    result = _run(["config", "import", str(login), "--input", str(login)])
+    assert result.exit_code != 0

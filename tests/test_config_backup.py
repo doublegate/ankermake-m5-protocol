@@ -165,3 +165,110 @@ def test_export_while_another_thread_writes_is_consistent(root):
         rows = check.execute("SELECT count(*) FROM t").fetchone()[0]
         assert rows == check.execute("SELECT n FROM counter").fetchone()[0]
         check.close()
+
+
+# --- restore (T-03.2-02) -------------------------------------------------------------------
+
+
+@pytest.fixture
+def archive(root):
+    _make_db(root / "history.db", rows=4).close()
+    _make_db(root / "filament.db", rows=1).close()
+    return backup.build_archive(root)
+
+
+@pytest.fixture
+def target(tmp_path):
+    path = tmp_path / "target"
+    path.mkdir()
+    return _manager(path)
+
+
+def test_restore_into_empty_install_needs_no_confirmation(archive, target):
+    summary = backup.restore(target, archive)
+    assert summary["printers"] == 1
+    assert summary["previous_backup"] is None
+    with target.open() as cfg:
+        assert cfg.printers[0].mqtt_key == MQTT_KEY
+        assert cfg.printers[0].p2p_key == P2P_KEY
+    conn = sqlite3.connect(target.config_root / "history.db")
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    conn.close()
+    assert stat.S_IMODE(target.config_path("default").stat().st_mode) == 0o600
+
+
+def test_restore_refuses_to_overwrite_without_confirmation(archive, target):
+    other = _config()
+    other.printers[0].name = "keep me"
+    target.save("default", other)
+    with pytest.raises(backup.ConfirmationRequired):
+        backup.restore(target, archive)
+    with target.open() as cfg:
+        assert cfg.printers[0].name == "keep me"
+
+
+def test_confirmed_restore_keeps_the_old_state_as_a_private_backup(archive, target):
+    old = _config()
+    old.printers[0].name = "old printer"
+    target.save("default", old)
+    _make_db(target.config_root / "history.db", rows=9).close()
+
+    summary = backup.restore(target, archive, overwrite=True)
+
+    saved = summary["previous_backup"]
+    assert saved is not None and saved.parent == target.config_root / "backups"
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert stat.S_IMODE(saved.parent.stat().st_mode) == 0o700
+    previous = _members(saved.read_bytes())
+    assert json.loads(previous["default.json"])["printers"][0]["name"] == "old printer"
+    with target.open() as cfg:
+        assert cfg.printers[0].name == "M5"
+
+
+def test_restore_reaches_a_database_a_service_holds_open(archive, target):
+    live = _make_db(target.config_root / "history.db", rows=9)  # like PrintHistory's connection
+    target.save("default", _config())
+    backup.restore(target, archive, overwrite=True)
+    assert live.execute("SELECT count(*) FROM t").fetchone()[0] == 4
+    assert live.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    live.close()
+
+
+def test_restore_of_encrypted_archive_needs_the_passphrase(archive, target):
+    blob = backup.encrypt(archive, PASSPHRASE)
+    with pytest.raises(backup.BackupError):
+        backup.restore(target, blob)
+    with pytest.raises(backup.BackupError):
+        backup.restore(target, blob, passphrase="not the passphrase")
+    assert not target.config_path("default").exists()
+    assert backup.restore(target, blob, passphrase=PASSPHRASE)["printers"] == 1
+
+
+def _rezip(members):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("damage", ["checksum", "extra_member", "no_manifest", "bad_config", "bad_db", "not_zip"])
+def test_damaged_archives_are_refused_and_change_nothing(archive, target, damage):
+    members = _members(archive)
+    if damage == "checksum":
+        members["default.json"] = members["default.json"].replace(b"M5", b"M6")
+    elif damage == "extra_member":
+        members["../evil.json"] = b"{}"
+    elif damage == "no_manifest":
+        del members["manifest.json"]
+    elif damage in ("bad_config", "bad_db"):
+        name = "default.json" if damage == "bad_config" else "history.db"
+        members[name] = b'{"printers": 1}' if damage == "bad_config" else b"not sqlite" * 100
+        manifest = json.loads(members["manifest.json"])
+        manifest["files"][name] = __import__("hashlib").sha256(members[name]).hexdigest()
+        members["manifest.json"] = json.dumps(manifest).encode()
+    blob = b"garbage" if damage == "not_zip" else _rezip(members)
+    with pytest.raises(backup.BackupError) as err:
+        backup.restore(target, blob)
+    assert MQTT_KEY.hex() not in str(err.value) and P2P_KEY not in str(err.value)
+    assert list(target.config_root.iterdir()) == []

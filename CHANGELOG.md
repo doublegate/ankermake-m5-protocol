@@ -65,6 +65,9 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   archive, created with mode 0600. The databases are copied with SQLite's online backup API, so
   an export while printing is consistent. `--encrypt` uses AES-256-GCM with a scrypt-derived
   key; the passphrase is prompted for or read from `ANKERCTL_BACKUP_PASSPHRASE`.
+- **`ankerctl config import --input <file> [--yes]`** restores such an archive with no cloud
+  call. It refuses to replace an existing configuration without confirmation and keeps the
+  replaced config and databases as `backups/pre-import-<time>.zip` in the config directory.
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.

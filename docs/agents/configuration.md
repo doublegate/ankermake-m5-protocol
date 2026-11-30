@@ -18,6 +18,12 @@ Config storage, environment variables and Docker deployment detail moved verbati
   SQLite online backup API. The passphrase comes from a hidden prompt or
   `ANKERCTL_BACKUP_PASSPHRASE`, never from the command line. Archive format: `cli/backup.py`.
   Which fields are cloud-issued: `docs/agents/cloud-issued-credentials.md`.
+- `config import --input FILE [--yes]` restores such an archive without any cloud call. It
+  validates the manifest checksums, the config and each database (`PRAGMA quick_check`) before
+  touching anything, asks before replacing an existing config, and saves the replaced state to
+  `backups/pre-import-<time>.zip` (0600, directory 0700). Databases are written back through the
+  SQLite backup API, so a running web server's open connections see the restored data; a
+  database the archive does not contain is left as it is.
 
 ### Environment Variables
 
