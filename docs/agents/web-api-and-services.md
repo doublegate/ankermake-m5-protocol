@@ -33,7 +33,11 @@ came from endpoints silently falling back to the global active index instead of 
   `Cache-Control: no-store`. Import takes multipart `backup_file`, optional `passphrase` and
   `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
   the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
-  One export or restore runs at a time (scrypt costs 32 MiB); a concurrent request gets 429.
+  One export, restore or manual save runs at a time (scrypt costs 32 MiB; saves would race on
+  `default.json`); a concurrent request gets 429 before its body is parsed. Export and manual
+  bodies above 64 KiB get 413 before the form is read; an import above 64 MB gets 413.
+  Import and manual sign the browser in afterwards only when the request did not carry the
+  key itself (`X-Api-Key` or `?apikey=`), matching SEC-10: key clients never get a session.
   The service reload re-runs schema creation and migrations of `PrintHistory` and
   `FilamentStore` (`reinit_schema()`), so a restored older-schema database works without a
   process restart.

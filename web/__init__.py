@@ -3485,10 +3485,31 @@ def app_api_ankerctl_config_login():
         return jsonify({"error": "An unexpected error occurred while logging in. Check server logs for details."})
 
 
-# One backup key derivation (scrypt, 32 MiB) at a time: concurrent requests get 429 instead of
-# multiplying memory use on a small Pi.
+# One backup export, restore or manual save at a time: scrypt costs 32 MiB, an upload up to
+# 64 MB, and two concurrent saves would race on default.json. Busy requests get 429 before
+# their body is parsed.
 _backup_crypto_lock = threading.Lock()
-_BACKUP_BUSY = ({"error": "Another backup export or restore is running; try again shortly"}, 429)
+_BACKUP_BUSY = ({"error": "Another backup export, restore or manual setup is running; try again shortly"}, 429)
+_SMALL_FORM_MAX_BYTES = 64 * 1024
+
+
+def _small_form_too_large():
+    """413 for a form body above 64 KiB, checked before Werkzeug parses (or spools) it."""
+    length = request.content_length
+    if length is not None and length > _SMALL_FORM_MAX_BYTES:
+        return {"error": "Request body too large"}, 413
+    return None
+
+
+def _mint_session_for_browser():
+    """Sign the browser in after a setup action, but never for API-key clients (SEC-10).
+
+    A request that carried the key itself (X-Api-Key header or ?apikey=) authorises that
+    request only; only a browser session (or an install without any key) gets a session.
+    """
+    if request.headers.get("X-Api-Key") or request.args.get("apikey"):
+        return
+    _mark_session_authenticated()
 
 
 @app.post("/api/ankerctl/config/export")
@@ -3502,10 +3523,13 @@ def app_api_ankerctl_config_export():
     if not app.config.get("api_key"):
         return {"error": "Set an API key first (ankerctl config set-password): "
                          "the backup contains the printer keys"}, 403
-    passphrase = request.form.get("passphrase", "")
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
     if not _backup_crypto_lock.acquire(blocking=False):
         return _BACKUP_BUSY
     try:
+        passphrase = request.form.get("passphrase", "")
         data = cli.backup.export_bytes(app.config["config"].config_root, passphrase=passphrase)
     except cli.backup.BackupError as err:
         return {"error": str(err)}, 400
@@ -3527,19 +3551,22 @@ def app_api_ankerctl_config_import():
     set ``confirm_overwrite``; the replaced state is kept under ``backups/`` in the config
     directory. Success returns the one-time service reload URL.
     """
+    too_large = {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
     # Check the declared size before touching request.files (SEC-06).
     limit = cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024
     if request.content_length is None or request.content_length > limit:
-        return {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
-    upload = request.files.get("backup_file")
-    if upload is None:
-        return {"error": "No backup file selected"}, 400
-    blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
-    passphrase = request.form.get("passphrase") or None
-    confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+        return too_large
     if not _backup_crypto_lock.acquire(blocking=False):
         return _BACKUP_BUSY
     try:
+        upload = request.files.get("backup_file")
+        if upload is None:
+            return {"error": "No backup file selected"}, 400
+        blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+        if len(blob) > cli.backup.MAX_ARCHIVE_BYTES:
+            return too_large
+        passphrase = request.form.get("passphrase") or None
+        confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
         summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
     except cli.backup.ConfirmationRequired as err:
         return {"error": str(err), "confirm_required": True}, 409
@@ -3548,7 +3575,7 @@ def app_api_ankerctl_config_import():
     finally:
         _backup_crypto_lock.release()
     log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
-    _mark_session_authenticated()
+    _mint_session_for_browser()
     _queue_post_reload_flash(
         f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
     return {"redirect": _reload_url()}
@@ -3562,23 +3589,30 @@ def app_api_ankerctl_config_manual():
     name; the submitted value is never echoed. Replacing a config needs ``confirm_overwrite``
     (409 ``confirm_required`` otherwise) and keeps the old state under ``backups/``.
     """
-    form = request.form
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
     try:
-        cfg = cli.config.build_manual_config(
-            **{field: form.get(f"manual_{field}", "") for field in (
-                "sn", "mqtt_key", "p2p_duid", "p2p_key", "ip_addr", "user_id", "email", "region", "name", "model")}
-        )
-    except cli.config.ManualConfigError as err:
-        return {"error": f"Invalid {err}", "field": err.field}, 400
-    confirmed = form.get("confirm_overwrite") in ("1", "on", "true", "yes")
-    try:
+        form = request.form
+        try:
+            cfg = cli.config.build_manual_config(
+                **{field: form.get(f"manual_{field}", "") for field in (
+                    "sn", "mqtt_key", "p2p_duid", "p2p_key", "ip_addr", "user_id", "email", "region", "name", "model")}
+            )
+        except cli.config.ManualConfigError as err:
+            return {"error": f"Invalid {err}", "field": err.field}, 400
+        confirmed = form.get("confirm_overwrite") in ("1", "on", "true", "yes")
         cli.config.save_manual_config(app.config["config"], cfg, overwrite=confirmed)
     except cli.backup.ConfirmationRequired as err:
         return {"error": str(err), "confirm_required": True}, 409
     except cli.backup.BackupError as err:
         return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
     log.info("Manual configuration saved (no cloud account)")
-    _mark_session_authenticated()
+    _mint_session_for_browser()
     _queue_post_reload_flash("Manual configuration saved. Cloud-only features are unavailable.", "success")
     return {"redirect": _reload_url()}
 
