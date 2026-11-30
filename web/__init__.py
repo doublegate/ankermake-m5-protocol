@@ -3581,10 +3581,19 @@ def app_api_ankerctl_config_import():
     finally:
         _backup_crypto_lock.release()
     log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
+    # Open connections must see the restored schema now, not only after a reload (which a
+    # cookie-less API client never follows).
+    failures = _reinit_databases()
     _mint_session_for_browser()
-    _queue_post_reload_flash(
-        f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
-    return {"redirect": _reload_url()}
+    result = {"redirect": _reload_url()}
+    if failures:
+        result["warning"] = ("Restored, but re-opening a database failed (" + "; ".join(failures)
+                             + "). Restart ankerctl.")
+        _queue_post_reload_flash(result["warning"], "warning")
+    else:
+        _queue_post_reload_flash(
+            f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
+    return result
 
 
 @app.post("/api/ankerctl/config/manual")
@@ -3640,15 +3649,34 @@ def _inject_reload_url():
 
 
 def _reinit_databases():
-    """Re-run schema init and migrations of the open databases (after a backup restore)."""
-    stores = [getattr(app, "filaments", None)]
-    stores += [getattr(svc, "_history", None) for svc in getattr(app.svc, "svcs", {}).values()]
+    """Re-open the databases a backup restore may have replaced; return failure descriptions.
+
+    Runs schema creation and migrations once per database file; further stores on the same
+    file (several printers share history.db) only reconnect. The service list is snapshotted
+    under the service manager's lock. Failures are logged and returned, never swallowed.
+    """
+    from contextlib import nullcontext
+
+    lock = getattr(app.svc, "_lock", None)
+    with lock if lock is not None else nullcontext():
+        services = list(getattr(app.svc, "svcs", {}).values())
+    stores = [getattr(app, "filaments", None)] + [getattr(svc, "_history", None) for svc in services]
+    migrated = set()
+    failures = []
     for store in stores:
-        if store is not None and hasattr(store, "reinit_schema"):
-            try:
-                store.reinit_schema()
-            except Exception as err:
-                log.error("Re-initialising %s failed: %s", type(store).__name__, err)
+        if store is None or not hasattr(store, "reinit_schema"):
+            continue
+        path = os.fspath(getattr(store, "_db_path", None) or getattr(store, "db_path", "") or "")
+        key = os.path.realpath(path) if path and path != ":memory:" else id(store)
+        first = key not in migrated
+        migrated.add(key)
+        try:
+            store.reinit_schema(migrate=first)
+        except Exception as err:
+            name = os.path.basename(path) or type(store).__name__
+            log.error("Re-initialising %s (%s) failed: %s", type(store).__name__, name, err)
+            failures.append(f"{name}: {type(err).__name__}: {err}")
+    return failures
 
 
 @app.get("/api/ankerctl/server/reload")
@@ -3663,7 +3691,6 @@ def app_api_ankerctl_server_reload():
     supplied = request.args.get("token", "")
     if not (expected and supplied and secrets.compare_digest(supplied, expected)):
         return {"error": "Reload link expired or invalid; reload from the Setup page."}, 403
-    _reinit_databases()  # a backup restore may have replaced them (older schema, no seed rows)
     config = app.config["config"]
 
     with config.open() as cfg:
@@ -3697,11 +3724,22 @@ def app_api_ankerctl_server_reload():
         # added printers and stops those of printers no longer in the config.
         register_services(app)
 
+        # Re-open the databases while every worker is stopped: a backup restore may have
+        # replaced them (older schema, no seed rows).
+        reinit_failures = []
         try:
-            app.svc.restart_all(await_ready=False)
+            app.svc.restart_all(await_ready=False,
+                                before_start=lambda: reinit_failures.extend(_reinit_databases()))
         except Exception as err:
             log.exception(err)
             return web.util.flash_redirect(url_for('app_root'), f"Ankerctl could not be reloaded: {err}", "danger")
+        if reinit_failures:
+            return web.util.flash_redirect(
+                url_for('app_root'),
+                "Reloaded, but re-opening a database failed (" + "; ".join(reinit_failures)
+                + "). Restart ankerctl.",
+                "warning",
+            )
 
         if pending_flash and pending_flash.get("message"):
             return web.util.flash_redirect(

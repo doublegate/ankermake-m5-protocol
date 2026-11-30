@@ -40,9 +40,13 @@ came from endpoints silently falling back to the global active index instead of 
   import above 64 MB or without `Content-Length` gets 413 the same way.
   Import and manual sign the browser in afterwards only when the request did not carry the
   key itself (`X-Api-Key` or `?apikey=`), matching SEC-10: key clients never get a session.
-  The service reload re-runs schema creation and migrations of `PrintHistory` and
-  `FilamentStore` (`reinit_schema()`), so a restored older-schema database works without a
-  process restart.
+  After a restore, `_reinit_databases()` re-opens `PrintHistory` and `FilamentStore`
+  (`reinit_schema()`): right after the import succeeds, and again on the service reload while
+  all workers are stopped (`ServiceManager.restart_all(before_start=...)`). Schema creation and
+  migrations run once per database file; other stores on the same file only reconnect. The new
+  connection is set up before the old one is closed, so a failure leaves the old one working;
+  failures are logged and reported to the user (`warning` in the import response, a warning
+  flash on reload).
 - **`POST /api/ankerctl/config/manual`** (Setup "Offline / manual") takes form fields
   `manual_sn`, `manual_mqtt_key`, `manual_p2p_duid`, `manual_p2p_key`, `manual_ip_addr`,
   `manual_user_id`, `manual_email`, `manual_region`, `manual_model`, `manual_name` and
