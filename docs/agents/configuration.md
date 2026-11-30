@@ -24,6 +24,10 @@ Config storage, environment variables and Docker deployment detail moved verbati
   `backups/pre-import-<time>.zip` (0600, directory 0700). Databases are written back through the
   SQLite backup API, so a running web server's open connections see the restored data; a
   database the archive does not contain is left as it is.
+- Hostile archives: only the exporter's scrypt range is accepted (N 2^14..2^16, r <= 8, p = 1,
+  at most 64 MiB), checked before any key derivation; at most 64 MB packed and 64 MB unpacked
+  in total; only the four known member names, each once. The web endpoints run one export or
+  restore at a time and answer 429 while one is running.
 - `config manual` builds the config from values the user holds, with no cloud call
   (`cli.config.build_manual_config`). Formats: SN 8-32 letters/digits; MQTT key 32/48/64 hex
   digits (an AES key); DUID `PREFIX-123456-CHECK` (up to 7, exactly 6, up to 5); PPPP key 8-128

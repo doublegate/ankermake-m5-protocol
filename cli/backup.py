@@ -49,6 +49,8 @@ MIN_PASSPHRASE_LENGTH = 12
 PASSPHRASE_ENVVAR = "ANKERCTL_BACKUP_PASSPHRASE"
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024  # all members together, after decompression
+MAX_KDF_MEMORY_BYTES = 64 * 1024 * 1024
 
 
 class BackupError(Exception):
@@ -112,6 +114,12 @@ def _derive_key(passphrase, salt, log2_n, r, p):
     return scrypt(passphrase.encode("utf-8"), salt, 32, N=1 << log2_n, r=r, p=p)
 
 
+def _kdf_parameters_ok(log2_n, r, p):
+    """Accept scrypt N in [2^14, 2^16], r <= 8, p == 1 and at most 64 MiB of scrypt memory."""
+    return (14 <= log2_n <= 16 and 1 <= r <= 8 and p == 1
+            and 128 * r * (1 << log2_n) * p <= MAX_KDF_MEMORY_BYTES)
+
+
 def encrypt(data, passphrase):
     """Wrap ``data`` in the passphrase-encrypted envelope."""
     _check_passphrase(passphrase)
@@ -135,10 +143,11 @@ def decrypt(blob, passphrase):
     _magic, version, log2_n, r, p, salt, nonce = _HEADER.unpack_from(blob)
     if version != ENVELOPE_VERSION:
         raise BackupError(f"Unsupported backup encryption version {version}")
-    # The parameters come from the file: bound them so a crafted file cannot make the
-    # key derivation take gigabytes of memory.
-    if not (10 <= log2_n <= 20 and 1 <= r <= 16 and 1 <= p <= 4):
-        raise BackupError("Unsupported key-derivation parameters in backup")
+    # The parameters come from the file: only a narrow range around what the exporter writes
+    # is accepted, checked before any key derivation, so a crafted archive cannot demand
+    # gigabytes of memory or minutes of CPU on a Raspberry Pi.
+    if not _kdf_parameters_ok(log2_n, r, p):
+        raise BackupError("Unsupported archive parameters (key derivation)")
     if not isinstance(passphrase, str) or not passphrase:
         raise BackupError("This backup is encrypted: a passphrase is required")
     header = blob[:_HEADER.size]
@@ -214,16 +223,25 @@ def read_archive(blob, passphrase=None):
     allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS}
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            names = set(zf.namelist())
-            if not names <= allowed or MANIFEST_MEMBER not in names:
+            infos = zf.infolist()
+            names = [info.filename for info in infos]
+            # Exact names only: no directories, absolute paths, "..", duplicates or extras.
+            if (len(infos) > len(allowed) or len(set(names)) != len(names)
+                    or not set(names) <= allowed or MANIFEST_MEMBER not in names):
                 raise BackupError("Not an ankerctl backup (unexpected contents)")
+            # Declared sizes first (cheap), then the bytes actually inflated, since a crafted
+            # header can understate them.
+            if sum(info.file_size for info in infos) > MAX_UNPACKED_BYTES:
+                raise BackupError("The backup is too large when unpacked")
             members = {}
-            for name in names:
-                with zf.open(name) as fh:
-                    data = fh.read(MAX_ARCHIVE_BYTES + 1)
-                if len(data) > MAX_ARCHIVE_BYTES:
-                    raise BackupError(f"{name} in the backup is too large")
-                members[name] = data
+            budget = MAX_UNPACKED_BYTES
+            for info in infos:
+                with zf.open(info) as fh:
+                    data = fh.read(budget + 1)
+                if len(data) > budget:
+                    raise BackupError("The backup is too large when unpacked")
+                budget -= len(data)
+                members[info.filename] = data
     except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, OSError) as err:
         raise BackupError(f"Not an ankerctl backup ({type(err).__name__})") from None
 

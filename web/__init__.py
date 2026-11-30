@@ -3479,6 +3479,12 @@ def app_api_ankerctl_config_login():
         return jsonify({"error": "An unexpected error occurred while logging in. Check server logs for details."})
 
 
+# One backup key derivation (scrypt, 32 MiB) at a time: concurrent requests get 429 instead of
+# multiplying memory use on a small Pi.
+_backup_crypto_lock = threading.Lock()
+_BACKUP_BUSY = ({"error": "Another backup export or restore is running; try again shortly"}, 429)
+
+
 @app.post("/api/ankerctl/config/export")
 def app_api_ankerctl_config_export():
     """Download an encrypted backup of the config, print history and filament profiles.
@@ -3491,10 +3497,14 @@ def app_api_ankerctl_config_export():
         return {"error": "Set an API key first (ankerctl config set-password): "
                          "the backup contains the printer keys"}, 403
     passphrase = request.form.get("passphrase", "")
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
     try:
         data = cli.backup.export_bytes(app.config["config"].config_root, passphrase=passphrase)
     except cli.backup.BackupError as err:
         return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
     log.info("Configuration backup exported (%d bytes, encrypted)", len(data))
     stamp = time.strftime("%Y%m%d-%H%M%S")
     resp = Response(data, mimetype="application/octet-stream")
@@ -3521,12 +3531,16 @@ def app_api_ankerctl_config_import():
     blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
     passphrase = request.form.get("passphrase") or None
     confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
     try:
         summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
     except cli.backup.ConfirmationRequired as err:
         return {"error": str(err), "confirm_required": True}, 409
     except cli.backup.BackupError as err:
         return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
     log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
     _mark_session_authenticated()
     _queue_post_reload_flash(

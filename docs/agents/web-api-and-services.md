@@ -33,6 +33,7 @@ came from endpoints silently falling back to the global active index instead of 
   `Cache-Control: no-store`. Import takes multipart `backup_file`, optional `passphrase` and
   `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
   the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
+  One export or restore runs at a time (scrypt costs 32 MiB); a concurrent request gets 429.
   Neither echoes or logs key values or the passphrase. Format: `cli/backup.py`.
 
 ### Endpoint list

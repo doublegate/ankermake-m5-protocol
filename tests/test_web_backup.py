@@ -130,3 +130,17 @@ def test_setup_tab_has_backup_controls(web):
     html = web.client.get("/").get_data(as_text=True)
     assert 'id="config-export-form"' in html
     assert 'id="config-import-form"' in html
+
+
+def test_concurrent_import_gets_429(web):
+    import web as web_module
+    blob = _export(web).data
+    assert web_module._backup_crypto_lock.acquire(blocking=False)
+    try:
+        resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
+        busy_export = _export(web)
+    finally:
+        web_module._backup_crypto_lock.release()
+    assert resp.status_code == 429
+    assert busy_export.status_code == 429
+    assert _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1").status_code == 200

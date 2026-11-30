@@ -272,3 +272,60 @@ def test_damaged_archives_are_refused_and_change_nothing(archive, target, damage
         backup.restore(target, blob)
     assert MQTT_KEY.hex() not in str(err.value) and P2P_KEY not in str(err.value)
     assert list(target.config_root.iterdir()) == []
+
+
+# --- hostile archives (security review) --------------------------------------------------
+
+
+def _envelope(log2_n, r, p, body=b"\x00" * 64):
+    header = backup._HEADER.pack(backup.MAGIC, backup.ENVELOPE_VERSION, log2_n, r, p, b"s" * 16, b"n" * 12)
+    return header + body + b"t" * 16
+
+
+@pytest.mark.parametrize("log2_n, r, p", [
+    (17, 8, 1),   # N above 65536
+    (20, 8, 1),
+    (15, 9, 1),   # r above 8
+    (15, 16, 1),
+    (15, 8, 2),   # p must be 1
+    (15, 8, 4),
+    (9, 8, 1),    # far below what the exporter writes
+])
+def test_unsupported_kdf_parameters_are_refused_before_deriving(monkeypatch, log2_n, r, p):
+    monkeypatch.setattr(backup, "scrypt", lambda *a, **k: pytest.fail("key derivation must not run"))
+    with pytest.raises(backup.BackupError, match="nsupported archive parameters"):
+        backup.decrypt(_envelope(log2_n, r, p), PASSPHRASE)
+
+
+def test_exporter_parameters_are_inside_the_accepted_range():
+    assert backup._kdf_parameters_ok(backup.SCRYPT_LOG2_N, backup.SCRYPT_R, backup.SCRYPT_P)
+    assert 128 * backup.SCRYPT_R * (1 << backup.SCRYPT_LOG2_N) * backup.SCRYPT_P <= 64 * 1024 * 1024
+
+
+def test_decompression_bomb_is_refused_before_reading(monkeypatch, archive):
+    monkeypatch.setattr(backup, "MAX_UNPACKED_BYTES", 1024 * 1024)
+    members = _members(archive)
+    members["history.db"] = b"\x00" * (2 * 1024 * 1024)  # compresses to a few kB
+    manifest = json.loads(members["manifest.json"])
+    manifest["files"]["history.db"] = __import__("hashlib").sha256(members["history.db"]).hexdigest()
+    members["manifest.json"] = json.dumps(manifest).encode()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+    assert len(buf.getvalue()) < 1024 * 1024
+    with pytest.raises(backup.BackupError, match="too large"):
+        backup.read_archive(buf.getvalue())
+
+
+@pytest.mark.parametrize("name", ["../default.json", "/etc/default.json", "sub/default.json", "default.json"])
+def test_path_traversal_and_duplicate_members_are_refused(archive, name):
+    members = _members(archive)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for member, data in members.items():
+            zf.writestr(member, data)
+        with pytest.warns(UserWarning) if name == "default.json" else __import__("contextlib").nullcontext():
+            zf.writestr(name, b"{}")  # an extra entry, or a second "default.json"
+    with pytest.raises(backup.BackupError, match="unexpected contents"):
+        backup.read_archive(buf.getvalue())
