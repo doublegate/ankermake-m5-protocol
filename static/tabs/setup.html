@@ -183,6 +183,60 @@
                                         </div>
                                     </div>
                                 </div>
+                                <div class="card mb-3" id="config-backup-card">
+                                    <div class="card-header fs-4">
+                                        Backup and Restore
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="alert alert-warning small mb-3">
+                                            The backup holds the printer keys the AnkerMake cloud issued, plus the print
+                                            history and filament profiles. With it, this setup can be restored without the
+                                            cloud. It is always encrypted with the passphrase you choose here: keep both
+                                            somewhere other than this machine.
+                                        </div>
+                                        <form action="{{ url_for('app_api_ankerctl_config_export') }}" method="POST"
+                                            class="mb-3" id="config-export-form">
+                                            <div class="input-group">
+                                                <div class="input-group-text">Passphrase</div>
+                                                <input class="form-control" type="password" id="exportPassphrase"
+                                                    name="passphrase" minlength="12" required aria-required="true"
+                                                    autocomplete="new-password" placeholder="12 characters or more" />
+                                                <button class="btn btn-secondary submit" type="submit" id="exportConfig">
+                                                    {{ macro.bi_icon("download", "Export") }}
+                                                </button>
+                                            </div>
+                                        </form>
+
+                                        <hr>
+
+                                        <form action="{{ url_for('app_api_ankerctl_config_import') }}" method="POST"
+                                            enctype="multipart/form-data" id="config-import-form">
+                                            <div class="input-group mb-2">
+                                                <input class="form-control" type="file" id="backupFile"
+                                                    name="backup_file" required aria-required="true" />
+                                            </div>
+                                            <div class="input-group mb-2">
+                                                <div class="input-group-text">Passphrase</div>
+                                                <input class="form-control" type="password" id="importPassphrase"
+                                                    name="passphrase" autocomplete="off"
+                                                    placeholder="only for an encrypted backup" />
+                                            </div>
+                                            <div class="d-flex justify-content-between align-items-center gap-2">
+                                                <div class="form-check">
+                                                    <input class="form-check-input" type="checkbox" value="1"
+                                                        id="importConfirmOverwrite" name="confirm_overwrite" />
+                                                    <label class="form-check-label small" for="importConfirmOverwrite">
+                                                        Replace the current configuration (it is saved to
+                                                        <code>backups/</code> first)
+                                                    </label>
+                                                </div>
+                                                <button class="btn btn-secondary submit" type="submit" id="importBackup">
+                                                    {{ macro.bi_icon("upload", "Restore") }}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                </div>
                             </div>
                             <div class="col-xl-5">
                                 <div class="card">

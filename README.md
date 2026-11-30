@@ -171,6 +171,9 @@ It asks before replacing an existing configuration (`--yes` skips the question) 
 saves the current config and databases as an archive in the config directory's `backups/`
 folder.
 
+The same is in the web UI under **Setup -> Account -> Backup and Restore**. The web export is
+always encrypted and needs an API key to be set first (`config set-password`).
+
 ---
 
 ## Everyday use

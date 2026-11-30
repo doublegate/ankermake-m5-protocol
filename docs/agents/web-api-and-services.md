@@ -26,6 +26,15 @@ came from endpoints silently falling back to the global active index instead of 
 - **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
 - **All WebSocket routes** (`/ws/*`) enforce auth inline via `_validate_ws_auth()` when a key is configured — Flask's `before_request` does not gate WebSocket upgrade requests, so every `@sock.route` handler checks explicitly. This applies to all five WS routes, not just `/ws/ctrl`.
 
+- **Backup endpoints** (`POST /api/ankerctl/config/export`, `POST /api/ankerctl/config/import`)
+  follow the same rules (auth + same-origin check from the `before_request` hooks). Export is
+  additionally refused (403) while no API key is configured, always encrypts (form field
+  `passphrase`, 12+ characters) and returns the archive as an attachment with
+  `Cache-Control: no-store`. Import takes multipart `backup_file`, optional `passphrase` and
+  `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
+  the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
+  Neither echoes or logs key values or the passphrase. Format: `cli/backup.py`.
+
 ### Endpoint list
 
 The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:

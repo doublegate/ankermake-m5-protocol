@@ -274,6 +274,7 @@ import web.platform
 import web.timelapse_settings
 import web.util
 
+import cli.backup
 import cli.redact
 import cli.util
 import cli.config
@@ -3476,6 +3477,61 @@ def app_api_ankerctl_config_login():
     except Exception as err:
         log.exception(f"Config login failed: {err}")
         return jsonify({"error": "An unexpected error occurred while logging in. Check server logs for details."})
+
+
+@app.post("/api/ankerctl/config/export")
+def app_api_ankerctl_config_export():
+    """Download an encrypted backup of the config, print history and filament profiles.
+
+    The archive carries the printer keys the AnkerMake cloud issued, so the web export always
+    encrypts, and it is refused while no API key protects the web UI (anyone on the network
+    could otherwise download the keys). The passphrase is never logged or echoed.
+    """
+    if not app.config.get("api_key"):
+        return {"error": "Set an API key first (ankerctl config set-password): "
+                         "the backup contains the printer keys"}, 403
+    passphrase = request.form.get("passphrase", "")
+    try:
+        data = cli.backup.export_bytes(app.config["config"].config_root, passphrase=passphrase)
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    log.info("Configuration backup exported (%d bytes, encrypted)", len(data))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    resp = Response(data, mimetype="application/octet-stream")
+    resp.headers["Content-Disposition"] = f'attachment; filename="ankerctl-backup-{stamp}.ankerctl"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/ankerctl/config/import")
+def app_api_ankerctl_config_import():
+    """Restore a backup made by export (web or CLI), with no cloud call.
+
+    Answers 409 with ``confirm_required`` when a configuration exists and the form did not
+    set ``confirm_overwrite``; the replaced state is kept under ``backups/`` in the config
+    directory. Success returns the one-time service reload URL.
+    """
+    # Check the declared size before touching request.files (SEC-06).
+    limit = cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024
+    if request.content_length is None or request.content_length > limit:
+        return {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
+    upload = request.files.get("backup_file")
+    if upload is None:
+        return {"error": "No backup file selected"}, 400
+    blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+    passphrase = request.form.get("passphrase") or None
+    confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+    try:
+        summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
+    _mark_session_authenticated()
+    _queue_post_reload_flash(
+        f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
+    return {"redirect": _reload_url()}
 
 
 def _reload_url():

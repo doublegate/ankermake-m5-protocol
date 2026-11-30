@@ -68,6 +68,11 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
 - **`ankerctl config import --input <file> [--yes]`** restores such an archive with no cloud
   call. It refuses to replace an existing configuration without confirmation and keeps the
   replaced config and databases as `backups/pre-import-<time>.zip` in the config directory.
+- **Backup and Restore in Setup -> Account**, backed by `POST /api/ankerctl/config/export` and
+  `POST /api/ankerctl/config/import` (authenticated, same-origin only). The web export is always
+  encrypted and is refused until an API key is set, since the archive holds the printer keys.
+  Restoring over an existing configuration needs an explicit tick and keeps the old one in
+  `backups/`. Neither endpoint echoes key values or the passphrase.
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.

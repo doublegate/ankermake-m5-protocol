@@ -2391,6 +2391,75 @@ $(function () {
         })();
     });
 
+    // Backup export: the response is the encrypted archive, saved through a temporary link.
+    $("#config-export-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-export-form");
+            const btn = $("#exportConfig");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form.get(0))),
+                });
+                if (!resp.ok) {
+                    const data = await resp.json().catch(() => ({}));
+                    flash_message(`Export failed: ${httpErrorMessage(resp, data)}`, "danger");
+                    return;
+                }
+                const disposition = resp.headers.get("Content-Disposition") || "";
+                const match = /filename="([^"]+)"/.exec(disposition);
+                const url = URL.createObjectURL(await resp.blob());
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = match ? match[1] : "ankerctl-backup.ankerctl";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                $("#exportPassphrase").val("");
+                flash_message("Backup downloaded. Store it, and its passphrase, away from this machine.", "success");
+            } catch (err) {
+                flash_message(`Export failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
+    $("#config-import-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-import-form");
+            const btn = $("#importBackup");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new FormData(form.get(0)),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok && data.redirect) {
+                    document.location = data.redirect;
+                    return;
+                }
+                if (resp.status === 409 && data.confirm_required) {
+                    flash_message(
+                        "A configuration already exists. Tick \"Replace the current configuration\" to restore over it.",
+                        "warning",
+                    );
+                    return;
+                }
+                flash_message(`Restore failed: ${httpErrorMessage(resp, data)}`, "danger");
+            } catch (err) {
+                flash_message(`Restore failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
     $("#printer-lan-search-btn").on("click", async function () {
         const btn = $(this);
         const status = $("#printer-lan-search-result");
