@@ -174,6 +174,20 @@ folder.
 The same is in the web UI under **Setup -> Account -> Backup and Restore**. The web export is
 always encrypted and needs an API key to be set first (`config set-password`).
 
+### Set up without the cloud
+
+If you hold the printer's keys (from a backup, or an earlier `config show`/export) but the
+cloud login is not available, enter them directly. Nothing is sent anywhere:
+
+```sh
+./ankerctl.py config manual --sn <SERIAL> --p2p-duid <PREFIX-123456-CHECK> --ip <printer IP> --region eu
+```
+
+The MQTT key, PPPP key, account user ID and email are then prompted for with hidden input. The
+user ID and email are optional: Anker's MQTT broker needs both, and live video needs the user
+ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is checked
+against its format, and an existing configuration is replaced only after confirmation.
+
 ---
 
 ## Everyday use

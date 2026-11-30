@@ -281,6 +281,24 @@ def _restore_database(snapshot, live):
         src.close()
 
 
+def save_previous_state(config_root):
+    """Save the current config and databases as ``backups/pre-import-<time>.zip`` (0600).
+
+    Called before anything replaces an existing configuration; returns the archive's path.
+    """
+    backups = Path(config_root) / PREVIOUS_BACKUP_DIR
+    backups.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(backups, 0o700)
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    previous = backups / f"pre-import-{stamp}.zip"
+    n = 1
+    while previous.exists():
+        previous = backups / f"pre-import-{stamp}-{n}.zip"
+        n += 1
+    write_private_file(previous, build_archive(config_root))
+    return previous
+
+
 def restore(config, blob, passphrase=None, overwrite=False):
     """Restore an archive into ``config`` (an AnkerConfigManager) with no cloud call.
 
@@ -304,18 +322,7 @@ def restore(config, blob, passphrase=None, overwrite=False):
                 snapshots[name].write_bytes(members[name])
                 _check_database(snapshots[name], name)
 
-        previous = None
-        if exists:
-            backups = root / PREVIOUS_BACKUP_DIR
-            backups.mkdir(mode=0o700, exist_ok=True)
-            os.chmod(backups, 0o700)
-            stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
-            previous = backups / f"pre-import-{stamp}.zip"
-            n = 1
-            while previous.exists():
-                previous = backups / f"pre-import-{stamp}-{n}.zip"
-                n += 1
-            write_private_file(previous, build_archive(root))
+        previous = save_previous_state(root) if exists else None
 
         for name, snapshot in snapshots.items():
             try:

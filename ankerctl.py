@@ -576,7 +576,7 @@ def _find_login_file():
 @main.group("config", help="View and update configuration")
 @click.pass_context
 def config(ctx):
-    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login", "export"}:
+    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login", "export", "manual"}:
         return
 
     env = ctx.obj
@@ -696,6 +696,57 @@ def _config_restore(env, backup_file, yes):
         log.info(f"Previous configuration saved to {summary['previous_backup']}")
     log.info(f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
              "Restart the web server (or use Setup -> Reload Services) to use it.")
+
+
+@config.command("manual")
+@click.option("--sn", required=True, help="Printer serial number")
+@click.option("--p2p-duid", "p2p_duid", required=True, metavar="PREFIX-123456-CHECK", help="PPPP device ID")
+@click.option("--ip", "ip_addr", default="", metavar="ADDR",
+              help="Printer LAN IPv4 address (optional: 'pppp lan-search' finds it)")
+@click.option("--region", default="us", type=click.Choice(["us", "eu"], case_sensitive=False), show_default=True,
+              help="Selects Anker's MQTT broker host")
+@click.option("--model", default="M5", type=click.Choice(["M5", "M5C"], case_sensitive=False), show_default=True)
+@click.option("--name", default="", help="Display name (default: the model name)")
+@click.option("--mqtt-key", "mqtt_key", prompt="MQTT key (hex)", hide_input=True,
+              help="MQTT key as hex; prompted for (hidden) when omitted")
+@click.option("--p2p-key", "p2p_key", prompt="PPPP key", hide_input=True,
+              help="PPPP (DSK) key, needed for the camera; prompted for (hidden) when omitted")
+@click.option("--user-id", "user_id", prompt="Account user ID (optional)", default="", show_default=False,
+              hide_input=True, help="Needed for the camera and Anker's MQTT broker")
+@click.option("--email", prompt="Account email (optional)", default="", show_default=False,
+              help="MQTT password on Anker's broker")
+@click.option("--yes", "-y", is_flag=True, help="Replace an existing configuration without asking")
+@pass_env
+def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p_key, user_id, email, yes):
+    """
+    Create the configuration from values you hold, with no AnkerMake cloud call.
+
+    For a printer whose keys you have (from a backup or an earlier 'config show'/export) when
+    the cloud login is unavailable. The secrets are prompted for with hidden input; avoid
+    passing them as options, which leaves them in shell history. An existing configuration is
+    replaced only after confirmation and is first saved to backups/ in the config directory.
+    """
+    try:
+        cfg = cli.config.build_manual_config(
+            sn=sn, mqtt_key=mqtt_key, p2p_duid=p2p_duid, p2p_key=p2p_key, ip_addr=ip_addr,
+            user_id=user_id, email=email, region=region, name=name, model=model,
+        )
+    except cli.config.ManualConfigError as err:
+        raise click.ClickException(f"Invalid {err}")
+    exists = env.config.config_path("default").exists()
+    if exists and not yes:
+        click.confirm("Replace the current configuration? It is kept as an archive in backups/ first",
+                      abort=True)
+    try:
+        previous = cli.config.save_manual_config(env.config, cfg, overwrite=exists)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err))
+    if previous:
+        log.info(f"Previous configuration saved to {previous}")
+    if not user_id:
+        log.warning("No account user ID: live video will not start, and Anker's MQTT broker will "
+                    "refuse the connection (a local broker accepts it).")
+    log.info(f"Saved manual configuration for printer [{cfg.printers[0].sn}] (no cloud account)")
 
 
 @config.command("login")

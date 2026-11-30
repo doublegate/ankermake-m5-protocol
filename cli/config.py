@@ -21,6 +21,7 @@ from libflagship.util import unhex
 from libflagship import logincache
 
 from .model import (
+    printer_model_name,
     Serialize,
     Account,
     Printer,
@@ -334,3 +335,111 @@ def attempt_config_upgrade(config, profile, insecure):
     cfg = merge_config_preferences(existing, cfg)
     config.save("default", cfg)
     log.info("Finished import")
+
+
+# --- Manual configuration, no cloud call (T-03.3-01) ---------------------------------------
+#
+# After bigminer's `config manual` (fork commit 3546ef9), reimplemented with strict per-field
+# validation. Error messages name the field and the expected format, never the value given.
+
+MANUAL_SN_RE = re.compile(r"^[A-Z0-9]{8,32}$")
+# Duid: prefix of up to 7 characters, 6-digit serial, check code of up to 5 (libflagship.pppp).
+MANUAL_DUID_RE = re.compile(r"^[A-Z0-9]{1,7}-[0-9]{6}-[A-Z0-9]{1,5}$")
+MANUAL_MQTT_KEY_RE = re.compile(r"^(?:[0-9a-f]{32}|[0-9a-f]{48}|[0-9a-f]{64})$")  # AES-128/192/256
+MANUAL_P2P_KEY_RE = re.compile(r"^[A-Za-z0-9+/=_.-]{8,128}$")
+MANUAL_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+MANUAL_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}$")
+MANUAL_NAME_MAX = 64
+MANUAL_MODELS = {"M5": "V8111", "M5C": "V8110", "V8111": "V8111", "V8110": "V8110"}
+
+
+from cli.backup import ConfirmationRequired as ConfigExistsError  # noqa: E402
+
+
+class ManualConfigError(ValueError):
+    """An invalid manual-config field. ``field`` names it; the message never holds the value."""
+
+    def __init__(self, field, message):
+        super().__init__(f"{field}: {message}")
+        self.field = field
+
+
+def _manual_ip(value):
+    import ipaddress
+    if not value:
+        return ""
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ManualConfigError("ip_addr", "must be the printer's IPv4 address, for example 192.168.1.50") from None
+    if ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_reserved or ip.is_link_local:
+        raise ManualConfigError("ip_addr", "must be a usable unicast LAN address")
+    return str(ip)
+
+
+def build_manual_config(*, sn, mqtt_key, p2p_duid, p2p_key, ip_addr="", user_id="", email="",
+                        region="us", name="", model="V8111"):
+    """Build a Config from values the user already holds, with no AnkerMake API call.
+
+    ``auth_token`` stays empty: that marks the config as having no cloud account. ``user_id``
+    and ``email`` are optional; Anker's MQTT broker needs both (they are the MQTT username and
+    password) and live video needs ``user_id``. ``ip_addr`` is optional because LAN search
+    finds the printer by its DUID.
+    """
+    sn = (sn or "").strip().upper()
+    if not MANUAL_SN_RE.match(sn):
+        raise ManualConfigError("sn", "must be the printer serial number: 8 to 32 letters and digits")
+    key = (mqtt_key or "").strip().lower()
+    if not MANUAL_MQTT_KEY_RE.match(key):
+        raise ManualConfigError("mqtt_key", "must be the MQTT key as 32, 48 or 64 hexadecimal digits")
+    duid = (p2p_duid or "").strip().upper()
+    if not MANUAL_DUID_RE.match(duid):
+        raise ManualConfigError("p2p_duid", "must look like PREFIX-123456-CHECK (7-6-5 characters)")
+    p2p_key = (p2p_key or "").strip()
+    if not MANUAL_P2P_KEY_RE.match(p2p_key):
+        raise ManualConfigError("p2p_key", "must be the PPPP key: 8 to 128 characters without spaces")
+    ip_addr = _manual_ip((ip_addr or "").strip())
+    user_id = (user_id or "").strip()
+    if user_id and not MANUAL_USER_ID_RE.match(user_id):
+        raise ManualConfigError("user_id", "may only contain letters, digits, '-' and '_'")
+    email = (email or "").strip()
+    if email and not MANUAL_EMAIL_RE.match(email):
+        raise ManualConfigError("email", "must be an email address")
+    region = (region or "").strip().lower()
+    if region not in ("us", "eu"):
+        raise ManualConfigError("region", "must be 'us' or 'eu'")
+    model_code = MANUAL_MODELS.get((model or "").strip().upper())
+    if model_code is None:
+        raise ManualConfigError("model", "must be M5 or M5C")
+    name = (name or "").strip() or printer_model_name(model_code)
+    if len(name) > MANUAL_NAME_MAX or not name.isprintable():
+        raise ManualConfigError("name", f"must be printable and at most {MANUAL_NAME_MAX} characters")
+
+    now = datetime.now()
+    return Config(
+        account=Account(auth_token="", region=region, user_id=user_id, email=email, country=""),
+        printers=[Printer(
+            id="", sn=sn, name=name, model=model_code, create_time=now, update_time=now,
+            wifi_mac="", ip_addr=ip_addr, mqtt_key=unhex(key), api_hosts=[], p2p_hosts=[],
+            p2p_duid=duid, p2p_key=p2p_key, p2p_did=duid,
+        )],
+    )
+
+
+def save_manual_config(config, cfg, overwrite=False):
+    """Save a manual config; keep preferences and the replaced state (see cli.backup).
+
+    Raises ConfigExistsError when a configuration exists and ``overwrite`` is false. Returns the
+    path of the archive holding the replaced state, or None.
+    """
+    from cli import backup
+
+    existing_path = config.config_path("default")
+    previous = None
+    if existing_path.exists():
+        if not overwrite:
+            raise ConfigExistsError("A configuration already exists; confirm to replace it")
+        previous = backup.save_previous_state(config.config_root)
+    existing = config.load("default", None)
+    config.save("default", merge_config_preferences(existing, cfg))
+    return previous

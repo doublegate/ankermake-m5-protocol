@@ -70,6 +70,7 @@ make install-tools
 ./ankerctl.py config decode [path/to/login.json]  # Decode login.json contents
 ./ankerctl.py config export -o FILE [--encrypt]   # Back up config + history.db + filament.db (0600)
 ./ankerctl.py config import --input FILE [--yes]  # Restore an export (no cloud call; old state kept in backups/)
+./ankerctl.py config manual --sn SN --p2p-duid DUID [--ip IP] [--region us|eu] [--model M5|M5C]  # No-cloud config; keys prompted (hidden)
 
 # MQTT commands
 ./ankerctl.py mqtt monitor                    # Monitor real-time MQTT events

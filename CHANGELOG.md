@@ -73,6 +73,10 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   encrypted and is refused until an API key is set, since the archive holds the printer keys.
   Restoring over an existing configuration needs an explicit tick and keeps the old one in
   `backups/`. Neither endpoint echoes key values or the passphrase.
+- **`ankerctl config manual`** creates the configuration from the printer's serial number, MQTT
+  key, PPPP DUID and key, LAN IP and (optionally) account user ID and email, with no cloud
+  call. Every field is format-checked; secrets are prompted for with hidden input. After
+  bigminer's `config manual` (fork commit `3546ef9`), reimplemented.
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.

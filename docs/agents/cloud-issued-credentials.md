@@ -9,6 +9,7 @@ in this page, in an issue, or in a log.
 Short version: back up `default.json` (`ankerctl config export`). Five values cannot be recovered from the cloud once it
 is gone: **`mqtt_key`**, **`p2p_key`**, **`sn`**, **`p2p_duid`** and **`user_id`** (`sn` and
 `p2p_duid` can also be read from the printer itself).
+`ankerctl config manual` rebuilds a working config from them without any cloud call.
 
 ## How the cloud fills the config
 
