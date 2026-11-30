@@ -3493,16 +3493,28 @@ _BACKUP_BUSY = ({"error": "Another backup export, restore or manual setup is run
 _SMALL_FORM_MAX_BYTES = 64 * 1024
 
 
+def _clamp_request_limit(limit):
+    """Lower the per-request body limit to ``limit``; never raise it above MAX_CONTENT_LENGTH.
+
+    The operator's UPLOAD_MAX_MB (MAX_CONTENT_LENGTH) may already be lower. Returns the limit
+    now in force; Werkzeug enforces it while reading, also for chunked bodies.
+    """
+    current = request.max_content_length
+    effective = limit if current is None else min(current, limit)
+    request.max_content_length = effective
+    return effective
+
+
 def _small_form_too_large():
     """413 for a form body above 64 KiB or without Content-Length, before Werkzeug reads it.
 
     A chunked body has no Content-Length, so it is refused outright; the per-request limit is
     also set so Werkzeug stops reading at 64 KiB whatever the header claims.
     """
+    limit = _clamp_request_limit(_SMALL_FORM_MAX_BYTES)
     length = request.content_length
-    if length is None or length > _SMALL_FORM_MAX_BYTES:
+    if length is None or length > limit:
         return {"error": "Request body too large or without Content-Length"}, 413
-    request.max_content_length = _SMALL_FORM_MAX_BYTES
     return None
 
 
@@ -3558,10 +3570,9 @@ def app_api_ankerctl_config_import():
     """
     too_large = {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
     # Check the declared size before touching request.files (SEC-06).
-    limit = cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024
+    limit = _clamp_request_limit(cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024)
     if request.content_length is None or request.content_length > limit:
         return too_large
-    request.max_content_length = limit  # Werkzeug enforces it while reading the body
     if not _backup_crypto_lock.acquire(blocking=False):
         return _BACKUP_BUSY
     try:
