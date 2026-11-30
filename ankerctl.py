@@ -16,6 +16,7 @@ from os import path, environ
 from rich import print  # you need python3
 from tqdm import tqdm
 
+import cli.backup
 import cli.config
 import cli.model
 import cli.logfmt
@@ -575,7 +576,7 @@ def _find_login_file():
 @main.group("config", help="View and update configuration")
 @click.pass_context
 def config(ctx):
-    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login"}:
+    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login", "export"}:
         return
 
     env = ctx.obj
@@ -633,6 +634,38 @@ def config_import(env, fd):
     cli.config.import_config_from_server(env.config, cache, env.insecure)
 
     log.info("Finished import")
+
+
+def _backup_passphrase(confirm):
+    """Passphrase from ANKERCTL_BACKUP_PASSPHRASE, else a hidden prompt (never a CLI argument)."""
+    passphrase = environ.get(cli.backup.PASSPHRASE_ENVVAR)
+    if passphrase:
+        return passphrase
+    return click.prompt("Backup passphrase", hide_input=True, confirmation_prompt=confirm)
+
+
+@config.command("export")
+@click.option("--output", "-o", required=True, type=click.Path(dir_okay=False, writable=True),
+              help="Archive to create (refuses to overwrite an existing file)")
+@click.option("--encrypt", is_flag=True,
+              help=f"Encrypt with a passphrase (prompted, or from ${cli.backup.PASSPHRASE_ENVVAR})")
+@pass_env
+def config_export(env, output, encrypt):
+    """
+    Back up the configuration, print history and filament profiles to one archive.
+
+    The archive holds the printer keys the AnkerMake cloud issued; with it, 'config import
+    --input' restores a working setup without any cloud call. The databases are copied with
+    SQLite's online backup API, so exporting while the web server runs is safe. The file is
+    created with mode 0600. Without --encrypt the keys are stored in clear: keep the file safe.
+    """
+    passphrase = _backup_passphrase(confirm=True) if encrypt else None
+    try:
+        summary = cli.backup.export_backup(env.config.config_root, output, passphrase=passphrase)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err))
+    log.info(f"Exported {', '.join(summary['files'])} to {output} "
+             f"({'encrypted' if summary['encrypted'] else 'NOT encrypted: it contains the printer keys'})")
 
 
 @config.command("login")

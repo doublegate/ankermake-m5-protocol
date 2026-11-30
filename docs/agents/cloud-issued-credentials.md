@@ -6,7 +6,7 @@ field of `~/.config/ankerctl/default.json` (classes `Account` and `Printer` in `
 where it comes from, and which features need it. Field names and purpose only: no values belong
 in this page, in an issue, or in a log.
 
-Short version: back up `default.json`. Five values cannot be recovered from the cloud once it
+Short version: back up `default.json` (`ankerctl config export`). Five values cannot be recovered from the cloud once it
 is gone: **`mqtt_key`**, **`p2p_key`**, **`sn`**, **`p2p_duid`** and **`user_id`** (`sn` and
 `p2p_duid` can also be read from the printer itself).
 
@@ -57,8 +57,8 @@ user data or settings:
 - `default.json` preference sections: `upload_rate_mbps`, `notifications`, `timelapse`,
   `home_assistant`, `filament_service`, `camera`, `active_printer_index`.
 - `history.db` (print history) and `filament.db` (filament profiles): SQLite in WAL mode, so a
-  plain file copy of a live database can be inconsistent; a backup must use the SQLite online
-  backup API.
+  plain file copy of a live database can be inconsistent. `config export` takes them with the
+  SQLite online backup API.
 - `api_key.json` (web UI key) and the session/camera-token secret files: local and regenerable.
 
 ## What still needs the cloud

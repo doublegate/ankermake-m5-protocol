@@ -13,6 +13,11 @@ Config storage, environment variables and Docker deployment detail moved verbati
 
 - `login.json` and configuration files contain sensitive tokens
 - The `config show` command redacts sensitive values (user_id, auth_token)
+- `config export --output FILE [--encrypt]` writes one archive (`default.json`, `history.db`,
+  `filament.db`) with mode 0600; it refuses to overwrite a file. Databases are taken with the
+  SQLite online backup API. The passphrase comes from a hidden prompt or
+  `ANKERCTL_BACKUP_PASSPHRASE`, never from the command line. Archive format: `cli/backup.py`.
+  Which fields are cloud-issued: `docs/agents/cloud-issued-credentials.md`.
 
 ### Environment Variables
 

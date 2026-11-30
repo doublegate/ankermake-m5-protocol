@@ -146,6 +146,21 @@ Check what landed with `./ankerctl.py config show`.
 > MQTT broker and effectively works as a password — which is why `config show` redacts it
 > on screen. Never commit `login.json` or paste `config show` output into an issue.
 
+### Back up the keys the cloud issued
+
+Anker has stopped making 3D printers, and the cloud login is the only way ankerctl gets a
+printer's MQTT and PPPP keys. Keep a backup:
+
+```sh
+./ankerctl.py config export --output ankerctl-backup.ankerctl --encrypt
+```
+
+The archive holds `default.json`, the print history and the filament profiles (copied with
+SQLite's online backup API, so it is safe while the web server runs). It is created with mode
+0600 and never overwrites an existing file. `--encrypt` asks for a passphrase (or reads
+`ANKERCTL_BACKUP_PASSPHRASE`); without it the keys are stored in clear. Field-by-field
+background: `docs/agents/cloud-issued-credentials.md`.
+
 ---
 
 ## Everyday use

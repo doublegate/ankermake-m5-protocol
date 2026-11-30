@@ -60,6 +60,11 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
 
 ### Added
 
+- **`ankerctl config export --output <file> [--encrypt]`** backs up the configuration (with the
+  printer keys the AnkerMake cloud issued), the print history and the filament profiles to one
+  archive, created with mode 0600. The databases are copied with SQLite's online backup API, so
+  an export while printing is consistent. `--encrypt` uses AES-256-GCM with a scrypt-derived
+  key; the passphrase is prompted for or read from `ANKERCTL_BACKUP_PASSPHRASE`.
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.
