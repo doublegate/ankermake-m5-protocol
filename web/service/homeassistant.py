@@ -190,10 +190,11 @@ class HomeAssistantService:
                 return
 
             log.info(f"HA MQTT: connecting to {self._host}:{self._port}")
-            if hasattr(paho_mqtt, "CallbackAPIVersion"):
-                self._client = paho_mqtt.Client(paho_mqtt.CallbackAPIVersion.VERSION1, client_id=f"ankerctl-{self._printer_sn}", clean_session=True)
-            else:
-                self._client = paho_mqtt.Client(client_id=f"ankerctl-{self._printer_sn}", clean_session=True)
+            self._client = paho_mqtt.Client(
+                paho_mqtt.CallbackAPIVersion.VERSION2,
+                client_id=f"ankerctl-{self._printer_sn}",
+                clean_session=True,
+            )
 
             if self._user:
                 self._client.username_pw_set(self._user, self._password)
@@ -265,9 +266,10 @@ class HomeAssistantService:
     # Callbacks
     # ------------------------------------------------------------------
 
-    def _on_connect(self, client, userdata, flags, rc):
-        if rc != 0:
-            log.error(f"HA MQTT: connection refused (rc={rc})")
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
+        # paho callback API v2: reason_code is a ReasonCode (0 = success, str() names it).
+        if reason_code != 0:
+            log.error(f"HA MQTT: connection refused ({reason_code})")
             return
 
         log.info("HA MQTT: connected to broker")
@@ -325,10 +327,10 @@ class HomeAssistantService:
             self._camera_register_thread = register
         register.start()
 
-    def _on_disconnect(self, client, userdata, rc):
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
         self._connected = False
-        if rc != 0:
-            log.warning(f"HA MQTT: unexpected disconnect (rc={rc}), will auto-reconnect")
+        if reason_code != 0:
+            log.warning(f"HA MQTT: unexpected disconnect ({reason_code}), will auto-reconnect")
         else:
             log.info("HA MQTT: disconnected")
 

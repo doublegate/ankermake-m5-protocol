@@ -1,5 +1,4 @@
 import paho.mqtt.client as mqtt
-import paho.mqtt
 import logging as log
 import ssl
 import json
@@ -29,10 +28,11 @@ class AnkerMQTTBaseClient:
         self._guid = guid or str(uuid.uuid4())
         self._connected = False
 
-    # internal function
-    def _on_connect(self, client, userdata, flags, rc):
-        if rc != 0:
-            raise IOError(f"could not connect: rc={rc} ({paho.mqtt.client.error_string(rc)})")
+    # internal function (paho callback API v2)
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
+        # reason_code is a paho ReasonCode: 0 is success, str() names the failure.
+        if reason_code != 0:
+            raise IOError(f"could not connect: {reason_code} (reason code {getattr(reason_code, 'value', reason_code)})")
         mqtt = self._mqtt
         mqtt.subscribe(f"/phone/maker/{self.sn}/notice")
         mqtt.subscribe(f"/phone/maker/{self.sn}/command/reply")
@@ -40,16 +40,16 @@ class AnkerMQTTBaseClient:
         self._connected = True
         self.on_connect(client, userdata, flags)
 
-    # internal function
-    def _on_disconnect(self, client, userdata, rc):
+    # internal function (paho callback API v2)
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
         self._connected = False
 
     # public api: override in subclass (if needed)
     def on_connect(self, client, userdata, flags):
         log.info("Connected to mqtt")
 
-    # public api: override in subclass (if needed)
-    def on_publish(self, client, userdata, result):
+    # public api: override in subclass (if needed); paho callback API v2 arguments
+    def on_publish(self, client, userdata, mid, reason_code=None, properties=None):
         pass
 
     # internal function
@@ -82,7 +82,7 @@ class AnkerMQTTBaseClient:
 
     @classmethod
     def login(cls, printersn, username, password, key, ca_certs=None, verify=True, ca_cert=None):
-        client = mqtt.Client()
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         if ca_cert is None:
             ca_cert = ca_certs
 
