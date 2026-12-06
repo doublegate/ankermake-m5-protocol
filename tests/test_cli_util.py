@@ -178,7 +178,7 @@ def test_checkver_import_requests_minimum_python(monkeypatch):
 
     importlib.reload(cli.checkver)
 
-    assert calls == [(3, 10)]
+    assert calls == [(3, 13)]
 
 
 # FORK-14: M73 remaining-time fallback and ;LAYER_COUNT: injection
@@ -240,3 +240,22 @@ def test_read_upload_matches_patch_gcode_time_for_new_markers(data):
     from cli.util import read_upload
 
     assert bytes(read_upload(io.BytesIO(data), block_size=4)) == patch_gcode_time(data)
+
+
+@pytest.mark.parametrize(
+    ("running", "ok"),
+    [((3, 12), False), ((3, 13), True), ((3, 15), True), ((4, 0), True), ((2, 99), False)],
+)
+def test_require_python_version_compares_versions_as_tuples(monkeypatch, running, ok):
+    import cli.util
+
+    fake_sys = SimpleNamespace(
+        version_info=SimpleNamespace(major=running[0], minor=running[1]),
+        stderr=SimpleNamespace(write=lambda text: None),
+    )
+    monkeypatch.setattr(cli.util, "sys", fake_sys)
+    if ok:
+        cli.util.require_python_version(3, 13)
+    else:
+        with pytest.raises(SystemExit):
+            cli.util.require_python_version(3, 13)

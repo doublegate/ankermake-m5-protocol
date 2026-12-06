@@ -12,7 +12,8 @@ from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
 
 def require_python_version(major, minor):
     vi = sys.version_info
-    if vi.major < major or vi.minor < minor:
+    # Compare as a tuple: checking major and minor separately rejected e.g. 4.0 against 3.13.
+    if (vi.major, vi.minor) < (major, minor):
         sys.stderr.write(
             "ERROR: Python version too old (%d.%d required but %d.%d installed)\n" % (
                 major, minor,

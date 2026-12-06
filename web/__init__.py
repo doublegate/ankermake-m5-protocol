@@ -256,7 +256,6 @@ from secrets import token_urlsafe as token
 from flask import Flask, request, render_template, Response, session, url_for, jsonify, has_request_context
 from flask_sock import Sock
 from simple_websocket.errors import ConnectionClosed
-from user_agents import parse as user_agent_parse
 
 from libflagship import ROOT_DIR
 import libflagship.httpapi

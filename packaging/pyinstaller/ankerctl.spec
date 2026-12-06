@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, copy_metadata
-
 
 project_root = Path(SPECPATH).resolve().parents[1]
 
@@ -11,16 +9,11 @@ datas = [
     (str(project_root / "static"), "static"),
     (str(project_root / "ssl"), "ssl"),
 ]
-datas += collect_data_files("ua_parser_builtins")
-datas += copy_metadata("user-agents")
-datas += copy_metadata("ua-parser-builtins")
 
 hiddenimports = [
     "flask_sock",
     "simple_websocket",
     "simple_websocket.ws",
-    "ua_parser.user_agent_parser",
-    "ua_parser_builtins",
 ]
 
 a = Analysis(

@@ -1,7 +1,7 @@
 # Installation (git)
 
 > **Note**
-> Minimum version of Python is 3.10. If having trouble running ankerctl.py try running it via `python3.10 ankerctly.py` or your installed equivalent
+> Minimum version of Python is 3.13. If having trouble running ankerctl.py try running it via `python3.13 ankerctl.py` or your installed equivalent
 
 ## Windows
 
@@ -20,12 +20,12 @@
 
    Now, one of two things will happen:
 
-- The first possibility is that the Microsoft Store will open and prompt you to install Python 3.10 or newer. You can do that and that's a perfectly fine way to install Python 3 or you can go to the [Python website](https://www.python.org/downloads/) and install it from there. Either way works, do whichever you prefer. Then enter in the above command again after and you should see what's in the next bullet.
+- The first possibility is that the Microsoft Store will open and prompt you to install Python 3.13 or newer. You can do that and that's a perfectly fine way to install Python 3 or you can go to the [Python website](https://www.python.org/downloads/) and install it from there. Either way works, do whichever you prefer. Then enter in the above command again after and you should see what's in the next bullet.
 
 - The other possibility is that you get a message similar to this:
 
   ```
-  Python 3.10.10 (tags/v3.10.10:aad5f6a, Feb  7 2023, 17:20:36) [MSC v.1929 64 bit (AMD64)] on win32
+  Python 3.13.x (tags/v3.13.x, ...) [MSC ... 64 bit (AMD64)] on win32
   Type "help", "copyright", "credits" or "license" for more information.
   >>>
   ```
@@ -55,7 +55,7 @@
 
 3. Hold down the "Control" key and click the folder in the path bar, then choose "Open in Terminal". (If you don’t see the path bar at the bottom of the Finder window, choose View > Show Path Bar)
 
-4. Install Python3 from the [Python website.](https://www.python.org/downloads/macos/), homebrew, or Anaconda. It needs to be 3.10 or newer.
+4. Install Python3 from the [Python website.](https://www.python.org/downloads/macos/), homebrew, or Anaconda. It needs to be 3.13 or newer.
 
 5. Enter in the following command to install the required pip packages:
 
@@ -75,7 +75,7 @@
 
 2. Using `git`, clone this repository into a location of your choice and then navigate to that location in your terminal app of choice.
 
-3. Install Python3 from whatever package manager your distro uses via the terminal. The minimum version has to be 3.10 or newer. 
+3. Install Python3 from whatever package manager your distro uses via the terminal. The minimum version is 3.13 (Debian 13 trixie, Ubuntu 25.04 and Fedora 41 ship it; on older releases use [uv](https://docs.astral.sh/uv/) or pyenv to install it). 
 
 4. Enter in the following command to install the required pip packages:
 

@@ -56,7 +56,7 @@ pip install -r requirements-dev.txt
 make install-tools
 ```
 
-**Note:** Python 3.10+ is required.
+**Note:** Python 3.13+ is required (CI tests 3.13, 3.14 and 3.15).
 
 ### CLI Quick Reference
 
