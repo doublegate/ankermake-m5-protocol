@@ -5912,8 +5912,12 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
     """
     _get_console_log_buffer()
 
-    # Filament profile store — initialized once at startup
+    # Filament profile store — initialized once at startup (closing any earlier one, so a
+    # second webserver() call in the same process does not leak its connection).
     config_root = config.config_root
+    previous = getattr(app, "filaments", None)
+    if previous is not None and hasattr(previous, "close"):
+        previous.close()
     app.filaments = FilamentStore(db_path=str(config_root / "filament.db"))
 
     # Ensure a stable Flask secret key that survives container restarts.

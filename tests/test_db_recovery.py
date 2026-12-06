@@ -9,6 +9,7 @@ corruption is quarantined to ``<name>.corrupt-<timestamp>`` (with its WAL/SHM) b
 fresh database is created.
 """
 
+import contextlib
 import sqlite3
 import threading
 
@@ -80,7 +81,7 @@ def test_corrupt_database_is_quarantined_not_deleted(tmp_path, make, name):
     # -shm is SQLite's shared-memory index, rebuilt from the WAL; SQLite rewrites it while
     # opening the damaged file, so only its move (not its bytes) is meaningful.
     assert (tmp_path / f"{main[0]}-shm").exists()
-    with sqlite3.connect(path) as conn:  # the replacement is a valid database
+    with contextlib.closing(sqlite3.connect(path)) as conn:  # the replacement is a valid database
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 

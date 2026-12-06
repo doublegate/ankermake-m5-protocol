@@ -108,6 +108,7 @@ class PrintHistory:
         """
         db_path = os.fspath(self._db_path)
         if db_path == ":memory:" or not is_corruption(exc):
+            self._close_failed_connection()
             raise exc
         if self._conn is not None:
             try:
@@ -116,6 +117,7 @@ class PrintHistory:
                 pass
             self._conn = None
         quarantine_database(db_path, "History")
+        self._close_failed_connection()
 
     def _open_connection(self):
         """Open (or reopen) the persistent SQLite connection."""
@@ -125,12 +127,28 @@ class PrintHistory:
             check_same_thread=False,
             timeout=10,  # wait up to 10s for write lock (covers async prune contention)
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.commit()
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.commit()
+        except BaseException:
+            # A corrupt file fails here. Close this connection only after the files are
+            # quarantined: closing it first lets SQLite delete the -wal file the quarantine
+            # must keep (see _recreate_db_after_corruption).
+            self._failed_conn = conn
+            raise
         return conn
+
+    def _close_failed_connection(self):
+        conn = getattr(self, "_failed_conn", None)
+        self._failed_conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def _init_db(self):
         try:
@@ -670,8 +688,16 @@ class PrintHistory:
         ).fetchone()
 
     def init_schema(self):
-        """Backward-compatible alias used by older tests and callers."""
-        self._init_db()
+        """Backward-compatible alias used by older tests and callers.
+
+        Closes the current connection first: _init_db() opens a new one, and the old one
+        would otherwise stay open until garbage collection.
+        """
+        with self._lock:
+            old, self._conn = self._conn, None
+            if old is not None:
+                old.close()
+            self._init_db()
 
     def get_history(self, limit=50, offset=0, printer_index=None):
         """Return recent print history as list of dicts.
