@@ -36,6 +36,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **The Home Assistant add-on installs this fork's image.** `hassio-addon/config.yaml` pointed
+  at `ghcr.io/django1982/ankermake-m5-protocol-ha`, so the add-on ran upstream's build without
+  this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for
+  amd64, arm64 and armv7). The add-on Dockerfile's default base image likewise points here
+  (CI already passed the right one).
 - **Requests that need MQTT no longer hang when the MQTT service cannot start** (for example,
   the AnkerMake broker is unreachable). They answer 503 after 5 seconds instead of holding a
   server thread until the broker returns. An upload with "print" is refused with a message
