@@ -1,4 +1,4 @@
-ARG BUILD_FROM=ghcr.io/django1982/ankermake-m5-protocol:latest
+ARG BUILD_FROM=ghcr.io/doublegate/ankermake-m5-protocol:latest
 FROM ${BUILD_FROM}
 
 # HA Supervisor passes addon options via /data/options.json.
