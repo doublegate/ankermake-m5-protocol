@@ -30,6 +30,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15;
+  `ankerctl.py` refuses older interpreters with a clear message. Upgrade path: Debian 13
+  (trixie), Ubuntu 25.04 and Fedora 41 ship 3.13; elsewhere install it with uv or pyenv. The
+  Docker image now builds and runs on `python:3.13` over Debian 13 (was 3.11 over Debian 11
+  for the build stage), with ffmpeg 7.1.
+- Dependencies: pip 26.3, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.14.9 (needs
+  3.11+, the reason it was held back), setuptools 84.2.1, pytest 9.2.0. `user-agents` is
+  removed: nothing used it any more.
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
@@ -41,6 +49,8 @@ point at that repository. 1.11.2 is the first release of this fork
   this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for
   amd64, arm64 and armv7). The add-on Dockerfile's default base image likewise points here
   (CI already passed the right one).
+- **The Python version check compares whole versions.** It compared major and minor
+  separately, so a future 4.0 would have been rejected as older than 3.13.
 - **Requests that need MQTT no longer hang when the MQTT service cannot start** (for example,
   the AnkerMake broker is unreachable). They answer 503 after 5 seconds instead of holding a
   server thread until the broker returns. An upload with "print" is refused with a message

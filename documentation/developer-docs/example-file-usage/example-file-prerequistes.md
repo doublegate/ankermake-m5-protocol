@@ -27,12 +27,12 @@ We also include the [Transwarp Compiler](https://github.com/chrivers/transwarp) 
 
    Now, one of two things will happen:
 
-- The first possibility is that the Microsoft Store will open and prompt you to install Python 3.10. You can do that and that's a perfectly fine way to install Python 3 or you can go to the [Python website](https://www.python.org/downloads/) and install it from there. Either way works, do whichever you prefer. Then enter in the above command again after and you should see what's in the next bullet.
+- The first possibility is that the Microsoft Store will open and prompt you to install Python 3.13 or newer. You can do that and that's a perfectly fine way to install Python 3 or you can go to the [Python website](https://www.python.org/downloads/) and install it from there. Either way works, do whichever you prefer. Then enter in the above command again after and you should see what's in the next bullet.
 
 - The other possibility is that you get a message similar to this:
 
   ```
-  Python 3.10.10 (tags/v3.10.10:aad5f6a, Feb  7 2023, 17:20:36) [MSC v.1929 64 bit (AMD64)] on win32
+  Python 3.13.x (tags/v3.13.x, ...) [MSC ... 64 bit (AMD64)] on win32
   Type "help", "copyright", "credits" or "license" for more information.
   >>>
   ```

@@ -25,7 +25,7 @@
 M5 / M5C printers without Anker's closed-source software. It ships `libflagship`, the
 protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 
-**License:** GPL-3.0 · **Python:** >= 3.10 · **Entry point:** `ankerctl.py`
+**License:** GPL-3.0 · **Python:** >= 3.13 · **Entry point:** `ankerctl.py`
 
 > This file is the single source of agent guidance for this repository. `CLAUDE.md` and
 > `GEMINI.md` are symlinks to it. It combines the upstream `CLAUDE.md` and `GEMINI.md`
