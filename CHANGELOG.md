@@ -36,6 +36,13 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **Requests that need MQTT no longer hang when the MQTT service cannot start** (for example,
+  the AnkerMake broker is unreachable). They answer 503 after 5 seconds instead of holding a
+  server thread until the broker returns. An upload with "print" is refused with a message
+  telling the slicer to upload without printing and start the print on the printer; uploads
+  without "print" are unaffected. Failed service starts back off (1, 2, 4, 8, then 15 s)
+  instead of retrying every second. Background callers wait as before
+  ([Django1982#133](https://github.com/Django1982/ankermake-m5-protocol/issues/133)).
 - **A bad numeric environment variable no longer crashes ankerctl.** An empty or malformed
   value such as `TIMELAPSE_INTERVAL_SEC=` or `HA_MQTT_PORT=abc` used to raise `ValueError`
   when the configuration loaded (and, for the swap-wizard timing variables, when the web
