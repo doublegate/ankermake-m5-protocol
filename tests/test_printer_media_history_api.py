@@ -9,6 +9,34 @@ import pytest
 
 from cli.model import Account, Config, Printer
 from web import app
+
+
+@pytest.fixture(autouse=True)
+def _close_test_responses(monkeypatch):
+    """Close every test-client response at teardown.
+
+    File routes answer with send_file(), whose open file handle is released only when the
+    response is closed; without this each such request leaves a ResourceWarning behind.
+    """
+    opened = []
+    real_test_client = app.test_client
+
+    def test_client(*args, **kwargs):
+        client = real_test_client(*args, **kwargs)
+        real_open = client.open
+
+        def open_and_track(*a, **kw):
+            response = real_open(*a, **kw)
+            opened.append(response)
+            return response
+
+        client.open = open_and_track
+        return client
+
+    monkeypatch.setattr(app, "test_client", test_client)
+    yield
+    for response in opened:
+        response.close()
 from web.camera import CameraCaptureError
 from web.service.history import PrintHistory
 

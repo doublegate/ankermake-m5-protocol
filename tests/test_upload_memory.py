@@ -128,8 +128,20 @@ def test_read_upload_equals_read_then_patch(name):
     assert bytes(read_upload(io.BytesIO(data))) == oracle.patch_gcode_time(data)
 
 
+_SPOOLS = []
+
+
+@pytest.fixture(autouse=True)
+def _close_spools():
+    """Close every spool a test opened (no ResourceWarning for unclosed temporary files)."""
+    yield
+    while _SPOOLS:
+        _SPOOLS.pop().close()
+
+
 def _spooled(data):
     spool = tempfile.SpooledTemporaryFile(max_size=1024)  # on disk, like Werkzeug for big uploads
+    _SPOOLS.append(spool)
     spool.write(data)
     spool.seek(0)
     return spool
