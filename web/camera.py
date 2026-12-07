@@ -460,6 +460,134 @@ def stop_external_mjpeg_stream(proc):
                 pass
 
 
+# Shared MJPEG streams (T-05.4-02): one ffmpeg transcode per camera stream configuration, fanned
+# out to every viewer, instead of one H.264 -> MJPEG transcode per HTTP client (Home Assistant,
+# Frigate and a browser each used to start their own on a Pi 3B).
+_MJPEG_SHARE_GRACE_SEC = 5.0  # keep ffmpeg this long after the last viewer, for reconnects
+
+
+class _SharedMjpegStream:
+    """One ffmpeg process; every subscriber sees its newest frame (slow ones skip frames)."""
+
+    def __init__(self, registry, key, proc, *, frame_timeout):
+        self.key = key
+        self.proc = proc
+        self._registry = registry
+        self._frame_timeout = frame_timeout
+        self._cond = threading.Condition()
+        self._frame = None
+        self._seq = 0
+        self._done = False
+        self.subscribers = 0
+        threading.Thread(target=self._pump, daemon=True, name="shared-mjpeg").start()
+
+    @property
+    def done(self):
+        return self._done
+
+    def _pump(self):
+        try:
+            for frame in iter_mjpeg_frames(self.proc):
+                with self._cond:
+                    if self._done:
+                        break
+                    self._frame = frame
+                    self._seq += 1
+                    self._cond.notify_all()
+        finally:
+            self.close()
+
+    def close(self):
+        with self._cond:
+            if self._done:
+                return
+            self._done = True
+            self._cond.notify_all()
+        self._registry._forget(self)
+        stop_external_mjpeg_stream(self.proc)
+
+    def frames(self):
+        last = 0
+        while True:
+            with self._cond:
+                ready = self._cond.wait_for(
+                    lambda seen=last: self._seq != seen or self._done, timeout=self._frame_timeout
+                )
+                if not ready or self._seq == last:
+                    return  # no frame within the timeout, or the stream ended
+                frame, last = self._frame, self._seq
+            yield frame
+
+
+class MjpegSubscription:
+    """A viewer's handle: iterate frames(); release() (idempotent) when the response closes."""
+
+    def __init__(self, registry, stream):
+        self._registry = registry
+        self._stream = stream
+        self._released = False
+        self._lock = threading.Lock()
+
+    def frames(self):
+        try:
+            yield from self._stream.frames()
+        finally:
+            self.release()
+
+    def release(self):
+        with self._lock:
+            if self._released:
+                return
+            self._released = True
+        self._registry._release(self._stream)
+
+
+class MjpegShareRegistry:
+    def __init__(self, *, grace=_MJPEG_SHARE_GRACE_SEC, frame_timeout=_MJPEG_STALE_READ_TIMEOUT_SEC):
+        self._lock = threading.Lock()
+        self._streams = {}
+        self._grace = grace
+        self._frame_timeout = frame_timeout
+
+    def acquire(self, key, opener):
+        """Subscribe to the stream for `key`, starting it with opener() (which returns an ffmpeg
+        Popen and may raise CameraCaptureError) if none is running."""
+        with self._lock:
+            stream = self._streams.get(key)
+            if stream is None or stream.done:
+                stream = _SharedMjpegStream(self, key, opener(), frame_timeout=self._frame_timeout)
+                self._streams[key] = stream
+            stream.subscribers += 1
+        return MjpegSubscription(self, stream)
+
+    def _release(self, stream):
+        with self._lock:
+            stream.subscribers -= 1
+            idle = stream.subscribers <= 0
+        if idle:
+            timer = threading.Timer(self._grace, self._stop_if_idle, args=(stream,))
+            timer.daemon = True
+            timer.start()
+
+    def _stop_if_idle(self, stream):
+        with self._lock:
+            if stream.subscribers > 0:
+                return
+        stream.close()
+
+    def _forget(self, stream):
+        with self._lock:
+            if self._streams.get(stream.key) is stream:
+                del self._streams[stream.key]
+
+    def active_streams(self):
+        with self._lock:
+            return len(self._streams)
+
+
+shared_mjpeg_streams = MjpegShareRegistry()
+
+
 def capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, **kwargs):
     """Capture one JPEG from the selected camera into ``output_path``.
 

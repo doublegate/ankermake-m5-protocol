@@ -48,3 +48,12 @@ def _fresh_ffmpeg_lookup():
     web._ffmpeg_path_cache_clear()
     yield
     web._ffmpeg_path_cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_shared_mjpeg_streams(monkeypatch):
+    """Each test gets its own shared-stream registry with a short grace period, so a stream
+    one test leaves behind cannot be reused by the next."""
+    import web.camera
+
+    monkeypatch.setattr(web.camera, "shared_mjpeg_streams", web.camera.MjpegShareRegistry(grace=0.05))
