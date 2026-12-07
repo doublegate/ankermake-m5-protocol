@@ -44,6 +44,14 @@ point at that repository. 1.11.2 is the first release of this fork
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
+- CI (sprint 4.2): an **armv7** job installs `requirements.lock` with prebuilt wheels only
+  (piwheels, then PyPI) in `python:3.13-slim-trixie` under QEMU and runs the tests, on pushes,
+  pull requests and weekly, so a missing wheel for the Raspberry Pi shows up before deployment.
+  ruff is configured in `pyproject.toml` and enforced by a ratchet (`scripts/ruff_ratchet.py`,
+  `ruff-baseline.json`): no new findings and no newly unformatted files, while the existing ones
+  may only go down. Every GitHub Action is pinned to a commit SHA (version in a comment), and
+  Dependabot also watches the Docker base images. Dependabot cannot regenerate
+  `requirements.lock`: after its pip updates, run `make lock`.
 - `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
   Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
   it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
