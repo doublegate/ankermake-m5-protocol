@@ -58,7 +58,7 @@ point at that repository. 1.11.2 is the first release of this fork
   shipping neither pip nor setuptools; the entrypoint also gives the config volume to the
   `ankerctl` user (a bind mount owned by another UID could not be written); both compose files
   build `ankerctl:local` from the checkout (they named upstream's image) and run with
-  `no-new-privileges` and only `CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
+  `no-new-privileges` and only `DAC_READ_SEARCH`/`CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
   fails on any fixable HIGH or CRITICAL vulnerability.
 - `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
   Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when

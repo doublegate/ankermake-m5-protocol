@@ -44,7 +44,7 @@ services:
     container_name: ankerctl
     restart: unless-stopped
     # Hardening: no privilege gain after start; only the capabilities the entrypoint needs to
-    # fix volume ownership and drop to the ankerctl user.
+    # reach and fix volume ownership (DAC_READ_SEARCH, CHOWN) and drop to the ankerctl user.
     security_opt:
           - no-new-privileges:true
     cap_drop:
@@ -53,6 +53,7 @@ services:
           - CHOWN
           - SETUID
           - SETGID
+          - DAC_READ_SEARCH
     network_mode: host
     depends_on:
       mosquitto-anker:
