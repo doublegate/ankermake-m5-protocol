@@ -105,3 +105,16 @@ jobs:
 
       - name: Build Docker image
         run: docker build --tag ankerctl-ci .
+
+      # Fails on any HIGH or CRITICAL vulnerability that has a fix available: the image applies
+      # Debian security updates at build time and ships no install-time tools, so a finding here
+      # means a fix is waiting (rebuild, or bump the pin) rather than noise.
+      - name: Scan the image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ankerctl-ci
+          scanners: vuln
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table
