@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 
+from cli.env import env_int
+
 log = logging.getLogger("timelapse")
 
 import threading
@@ -26,6 +28,30 @@ _SNAPSHOT_ARCHIVE_SUBDIR = "snapshots"
 _MAX_ORPHAN_AGE_SEC = 24 * 3600  # 24 hours
 _RECOVERY_REQUEST_COOLDOWN_SEC = 8.0
 _RECOVERY_WAIT_SEC = 4.0
+
+# Timelapse assembly on a Raspberry Pi (T-05.4-03): x264's default preset with every core and a
+# 120 s timeout could fail a long print's video on a Pi 3B while starving ankerctl of CPU.
+_X264_PRESETS = frozenset(
+    {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}
+)
+_DEFAULT_FFMPEG_PRESET = "veryfast"
+_DEFAULT_FFMPEG_THREADS = 2
+_DEFAULT_ASSEMBLY_TIMEOUT_SEC = 600
+_MIN_ASSEMBLY_TIMEOUT_SEC = 60
+
+
+def _assembly_settings(env=None):
+    """(preset, threads, timeout) for timelapse assembly, from TIMELAPSE_FFMPEG_PRESET,
+    TIMELAPSE_FFMPEG_THREADS (0 lets x264 decide) and TIMELAPSE_ASSEMBLY_TIMEOUT_SEC."""
+    env = os.environ if env is None else env
+    preset = (env.get("TIMELAPSE_FFMPEG_PRESET") or "").strip().lower()
+    if preset not in _X264_PRESETS:
+        if preset:
+            log.warning(f"Timelapse: unknown TIMELAPSE_FFMPEG_PRESET {preset!r}; using {_DEFAULT_FFMPEG_PRESET}")
+        preset = _DEFAULT_FFMPEG_PRESET
+    threads = env_int("TIMELAPSE_FFMPEG_THREADS", _DEFAULT_FFMPEG_THREADS, min_value=0, env=env)
+    timeout = env_int("TIMELAPSE_ASSEMBLY_TIMEOUT_SEC", _DEFAULT_ASSEMBLY_TIMEOUT_SEC, min_value=1, env=env)
+    return preset, threads, max(_MIN_ASSEMBLY_TIMEOUT_SEC, timeout)
 
 
 def _resolve_ffmpeg_path():
@@ -1375,19 +1401,21 @@ class TimelapseService:
             log.warning("Timelapse: ffmpeg not available, skipping assembly")
             return None
 
+        preset, threads, timeout = _assembly_settings()
         try:
             result = subprocess.run(
                 [
                     ffmpeg_path, "-loglevel", "error", "-nostdin", "-y",
                     "-framerate", str(fps),
                     "-i", input_pattern,
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", preset, "-threads", str(threads),
+                    "-pix_fmt", "yuv420p",
                     "-movflags", "+faststart",
                     output_path,
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                timeout=120,
+                timeout=timeout,
             )
             if result.returncode == 0 and os.path.exists(output_path):
                 size_mb = os.path.getsize(output_path) / (1024 * 1024)

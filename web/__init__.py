@@ -4810,29 +4810,34 @@ def app_api_camera_stream():
                 f"?for_timelapse=1&printer_index={printer_index}"
             )
             extra_headers = f"X-Api-Key: {api_key}\r\n" if api_key else None
+            subscription = None
             try:
-                proc = web.camera.open_printer_mjpeg_stream(
-                    ffmpeg_path,
-                    video_url,
-                    fps=fps or 5,
-                    scale=(1280, 720),
-                    quality=quality,
-                    extra_headers=extra_headers,
+                # One transcode per printer and setting, shared by every viewer (T-05.4-02).
+                subscription = web.camera.shared_mjpeg_streams.acquire(
+                    (web.camera.CAMERA_SOURCE_PRINTER, printer_index, fps or 5, quality),
+                    lambda: web.camera.open_printer_mjpeg_stream(
+                        ffmpeg_path,
+                        video_url,
+                        fps=fps or 5,
+                        scale=(1280, 720),
+                        quality=quality,
+                        extra_headers=extra_headers,
+                    ),
                 )
-                try:
-                    for frame in web.camera.iter_mjpeg_frames(proc):
-                        yield (
-                            b"--frame\r\n"
-                            b"Content-Type: image/jpeg\r\n"
-                            b"Cache-Control: no-store\r\n"
-                            b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
-                            + frame + b"\r\n"
-                        )
-                finally:
-                    web.camera.stop_external_mjpeg_stream(proc)
+                for frame in subscription.frames():
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Cache-Control: no-store\r\n"
+                        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
             except web.camera.CameraCaptureError:
                 pass
             finally:
+                # A client disconnect closes this generator, not the inner frames() one.
+                if subscription is not None:
+                    subscription.release()
                 if prewarm_vq is not None:
                     prewarm_vq.viewer_disconnected()
 
@@ -4844,26 +4849,26 @@ def app_api_camera_stream():
         if not ffmpeg_path:
             return {"error": "ffmpeg not installed"}, 500
         try:
-            proc = web.camera.open_external_mjpeg_stream(
-                ffmpeg_path,
-                stream_url,
-                scale=(1280, 720),
+            # One transcode per camera URL, shared by every viewer (T-05.4-02).
+            subscription = web.camera.shared_mjpeg_streams.acquire(
+                (web.camera.CAMERA_SOURCE_EXTERNAL, stream_url),
+                lambda: web.camera.open_external_mjpeg_stream(
+                    ffmpeg_path,
+                    stream_url,
+                    scale=(1280, 720),
+                ),
             )
         except web.camera.CameraCaptureError as exc:
             return {"error": str(exc)}, 502
 
-        stop_once = threading.Lock()
-
-        def stop_stream():
-            # ffmpeg is already running here. If the body is never iterated
-            # (HEAD, early disconnect) generate()'s finally never runs, so the
-            # response's close hook reaps it too; whichever runs first wins.
-            if stop_once.acquire(blocking=False):
-                web.camera.stop_external_mjpeg_stream(proc)
+        # The subscription is held from here. If the body is never iterated (HEAD, early
+        # disconnect) generate()'s finally never runs, so the response's close hook releases it
+        # too; release() is idempotent.
+        stop_stream = subscription.release
 
         def generate():
             try:
-                for frame in web.camera.iter_mjpeg_frames(proc):
+                for frame in subscription.frames():
                     yield (
                         b"--frame\r\n"
                         b"Content-Type: image/jpeg\r\n"

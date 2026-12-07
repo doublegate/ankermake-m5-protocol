@@ -474,12 +474,18 @@ class PPPPService(Service):
             )
             return
 
+        poll_started = time.monotonic()
         try:
             msg = api.poll(timeout=timeout)
         except (ConnectionResetError, OSError):
             if not getattr(self, "wanted", True):
                 return
             raise ServiceRestartSignal(delay=self._note_connection_lost())
+        if msg is None and timeout and time.monotonic() - poll_started < 0.001:
+            # Nothing received, yet poll() did not wait: the socket is not blocking. This service
+            # has no iteration floor (video needs every packet), so without this an empty socket
+            # would spin a core at 100% (T-05.4-01). Packets arriving never take this path.
+            time.sleep(0.001)
 
         # Drain all remaining UDP packets without blocking. The 10ms service
         # floor caps us at 100 poll() calls/second, but H.264 video needs many
