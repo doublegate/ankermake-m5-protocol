@@ -163,3 +163,30 @@ def test_init_schema_keeps_the_working_connection_when_the_reopen_fails(tmp_path
 
     assert [e["filename"] for e in history.get_history()] == ["cube.gcode"]
     history.close()
+
+
+def test_init_schema_never_restores_a_connection_the_corruption_path_closed(tmp_path, monkeypatch):
+    """Corrupt on open, then the replacement fails too: the store must report itself closed.
+
+    The corruption path closes the live connection before it quarantines the files. Putting
+    that closed handle back would make later calls fail inside rollback() instead of with the
+    clear "connection is closed" error.
+    """
+    history = PrintHistory(db_path=tmp_path / "history.db")
+    calls = []
+
+    def corrupt_then_locked():
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.DatabaseError("file is not a database")
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(history, "_open_connection", corrupt_then_locked)
+    monkeypatch.setattr("web.service.history.quarantine_database", lambda *a, **k: None)
+    with pytest.raises(sqlite3.OperationalError):
+        history.init_schema()
+    monkeypatch.undo()
+
+    assert history._conn is None
+    with pytest.raises(RuntimeError, match="closed"):
+        history.get_history()

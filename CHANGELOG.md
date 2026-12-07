@@ -51,8 +51,10 @@ point at that repository. 1.11.2 is the first release of this fork
   failed connection to the garbage collector (now closed right after the files are
   quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
   live connection, and a second `webserver()` call replaced the filament store without
-  closing it. Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs
-  with no warnings at all.
+  closing it. If that reopen fails, the working connection stays in use, and a connection
+  the corruption path already closed is never put back (the store then reports itself
+  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
+  no warnings at all.
 - **The Home Assistant add-on installs this fork's image.** `hassio-addon/config.yaml` pointed
   at `ghcr.io/django1982/ankermake-m5-protocol-ha`, so the add-on ran upstream's build without
   this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for

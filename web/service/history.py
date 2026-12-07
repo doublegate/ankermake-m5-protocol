@@ -71,6 +71,16 @@ def _elapsed_seconds(started_at, now):
     return max(0, int((now - started).total_seconds()))
 
 
+def _is_open(conn):
+    """True for a usable connection; False for None or one that has been closed."""
+    if conn is None:
+        return False
+    try:
+        return conn.total_changes >= 0  # raises ProgrammingError once the connection is closed
+    except sqlite3.ProgrammingError:
+        return False
+
+
 class PrintHistory:
     """Thread-safe SQLite print history store."""
 
@@ -692,14 +702,17 @@ class PrintHistory:
 
         _init_db() opens a new connection. The old one is closed only once the new one is set
         up; if that fails (for example "database is locked"), the old one stays in use and the
-        half-opened new one is closed, so nothing is left to garbage collection.
+        half-opened new one is closed, so nothing is left to garbage collection. The one
+        exception: when the file turned out corrupt, the corruption path has already closed
+        the old connection to quarantine the files, and a closed handle is never put back.
         """
         with self._lock:
             old = self._conn
             try:
                 self._init_db()
             except BaseException:
-                new, self._conn = self._conn, old
+                new = self._conn
+                self._conn = old if _is_open(old) else None
                 if new is not None and new is not old:
                     new.close()
                 raise
