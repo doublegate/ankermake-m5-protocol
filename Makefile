@@ -32,7 +32,7 @@ lock:
 	$(UV) $(LOCK_ARGS) -o requirements.lock
 
 lock-check:
-	@$(PYTHON) scripts/lock_check.py
+	@UV="$(UV)" $(PYTHON) scripts/lock_check.py
 
 install-tools:
 	git submodule update --init

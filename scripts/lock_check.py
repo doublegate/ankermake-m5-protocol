@@ -6,11 +6,13 @@ preferences: the check fails when requirements.txt and the lock disagree (a pin 
 package was added or removed), not merely because a newer transitive release exists.
 
     python scripts/lock_check.py        # what `make lock-check` and CI run
+    UV=/path/to/uv python scripts/lock_check.py   # a specific uv (as `make lock UV=...` does)
 """
 
 from __future__ import annotations
 
 import difflib
+import os
 import shutil
 import subprocess
 import sys
@@ -27,9 +29,10 @@ ARGS = [
 
 
 def main() -> int:
-    uv = shutil.which("uv")
+    # The same uv `make lock` uses: $UV (the Makefile passes its UV through), else uv on PATH.
+    uv = shutil.which(os.environ.get("UV") or "uv")
     if uv is None:
-        sys.exit("uv is not installed (pip install uv)")
+        sys.exit("uv is not installed (pip install uv), or $UV does not name an executable")
     with tempfile.TemporaryDirectory() as tmp:
         candidate = Path(tmp) / "requirements.lock"
         shutil.copyfile(LOCK, candidate)
