@@ -29,6 +29,9 @@ from libflagship.ppppapi import AnkerPPPPAsyncApi, Channel, PPPPState
 
 DUID = Duid.from_string("EUPRAKM-100000-BENCH")
 PAYLOAD = os.urandom(1024)
+# Datagrams sent before the receiver reads them. 100 x ~1 KB stays well inside the default
+# receive buffer cap (net.core.rmem_max is about 208 KB on Raspberry Pi OS), so none are dropped.
+BATCH = 100
 
 
 def _pair():
@@ -88,12 +91,15 @@ def bench_recv(api, peer):
     n = 2000
     samples = []
     for _ in range(5):
-        for _ in range(n):
-            peer.sendto(raw, api.sock.getsockname())
-        t0 = time.perf_counter()
-        for _ in range(n):
-            api.recv(timeout=1.0)
-        samples.append((time.perf_counter() - t0) / n * 1e6)
+        elapsed = 0.0
+        for _ in range(n // BATCH):
+            for _ in range(BATCH):
+                peer.sendto(raw, api.sock.getsockname())
+            t0 = time.perf_counter()
+            for _ in range(BATCH):
+                api.recv(timeout=1.0)
+            elapsed += time.perf_counter() - t0
+        samples.append(elapsed / n * 1e6)
     return {"recv_drw_1k_us": round(statistics.median(samples), 3)}
 
 
@@ -109,15 +115,20 @@ def bench_stream(api, peer, packets=1500):
     samples = []
     for _ in range(5):
         api.chans[1] = Channel(1)
-        for raw in raws:
-            peer.sendto(raw, api.sock.getsockname())
-        c0 = time.process_time()
-        got = 0
-        while got < packets:
-            if api.poll(timeout=1.0) is not None:
+        cpu = 0.0
+        for start in range(0, packets, BATCH):
+            batch = raws[start : start + BATCH]
+            for raw in batch:
+                peer.sendto(raw, api.sock.getsockname())
+            c0 = time.process_time()
+            got = 0
+            while got < len(batch):
+                if api.poll(timeout=1.0) is None:
+                    raise RuntimeError(f"stream: {len(batch) - got} packet(s) lost on loopback")
                 got += 1
-        samples.append((time.process_time() - c0) / packets * 1e6)
-        _drain(peer)
+            cpu += time.process_time() - c0
+            _drain(peer)  # the ACKs
+        samples.append(cpu / packets * 1e6)
         api.chans[1].rx.clear()
     return {"stream_cpu_us_per_pkt": round(statistics.median(samples), 3)}
 
