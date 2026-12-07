@@ -33,6 +33,12 @@ point at that repository. 1.11.2 is the first release of this fork
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
+- `.gitignore` keeps ankerctl's runtime secrets and data out of commits should a config
+  directory land in the working tree: `default.json`, `api_key.json` and their `.tmp-*` /
+  `.corrupt-*` copies, key files, databases (including quarantined ones), `config export`
+  archives and the G-code archive, plus deployment state (env files, Wi-Fi profiles,
+  Tailscale and SSH identities, encrypted archives, bundles). Eight empty scratch images
+  under `.tmp/` are no longer tracked.
 
 ### Fixed
 
