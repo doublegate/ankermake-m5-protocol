@@ -15,6 +15,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
+- `SECURITY.md`: report vulnerabilities privately through GitHub private vulnerability reporting
+  (now enabled on this repository); supported versions and safe-operation notes.
+- README: a "This fork: status and roadmap" section (latest release, branches, the active
+  upstream, the paired OctoPrint-RPi deployment and the release roadmap).
 - **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
   filament-service environment variable win over the value already stored in
   `default.json`. Off by default; the default changes in v2.0.0.
