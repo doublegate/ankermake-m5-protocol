@@ -690,14 +690,21 @@ class PrintHistory:
     def init_schema(self):
         """Backward-compatible alias used by older tests and callers.
 
-        Closes the current connection first: _init_db() opens a new one, and the old one
-        would otherwise stay open until garbage collection.
+        _init_db() opens a new connection. The old one is closed only once the new one is set
+        up; if that fails (for example "database is locked"), the old one stays in use and the
+        half-opened new one is closed, so nothing is left to garbage collection.
         """
         with self._lock:
-            old, self._conn = self._conn, None
-            if old is not None:
+            old = self._conn
+            try:
+                self._init_db()
+            except BaseException:
+                new, self._conn = self._conn, old
+                if new is not None and new is not old:
+                    new.close()
+                raise
+            if old is not None and old is not self._conn:
                 old.close()
-            self._init_db()
 
     def get_history(self, limit=50, offset=0, printer_index=None):
         """Return recent print history as list of dicts.

@@ -146,3 +146,20 @@ def test_is_corruption_message_fallback(exc, expected):
 
     assert not hasattr(exc, "sqlite_errorcode") or exc.sqlite_errorcode is None
     assert is_corruption(exc) is expected
+
+
+def test_init_schema_keeps_the_working_connection_when_the_reopen_fails(tmp_path, monkeypatch):
+    """A transient error while reopening must not leave the store without a connection."""
+    history = PrintHistory(db_path=tmp_path / "history.db")
+    history.record_start("cube.gcode", task_id="t1")
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(history, "_open_connection", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        history.init_schema()
+    monkeypatch.undo()
+
+    assert [e["filename"] for e in history.get_history()] == ["cube.gcode"]
+    history.close()
