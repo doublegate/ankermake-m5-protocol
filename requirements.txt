@@ -5,8 +5,6 @@ rich==15.0.0
 requests==2.34.2
 click==8.5.1
 platformdirs==4.14.9
-tinyec==0.4.0
-crcmod==1.7
 setuptools==84.2.1
 tqdm==4.70.1
 flask==3.1.3

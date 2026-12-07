@@ -1,5 +1,4 @@
 import binascii
-import crcmod
 import struct
 
 
@@ -20,5 +19,5 @@ def b64d(s):
 
 
 def ppcs_crc16(data):
-    crc16 = crcmod.mkCrcFun(0x11021, rev=False, initCrc=0x0000, xorOut=0x0000)
-    return struct.pack("<H", crc16(data))
+    # CRC-16/XMODEM (poly 0x1021, init 0, unreflected, no final XOR), little-endian on the wire.
+    return struct.pack("<H", binascii.crc_hqx(data, 0))
