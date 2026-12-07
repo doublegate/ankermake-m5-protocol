@@ -1,8 +1,20 @@
 services:
     ankerctl:
-        image: django01982/ankerctl:local
+        image: ankerctl:local
+        build: .
         container_name: ankerctl
         restart: unless-stopped
+        # Hardening: no privilege gain after start; only the capabilities the entrypoint needs to
+        # reach and fix volume ownership (DAC_READ_SEARCH, CHOWN) and drop to the ankerctl user.
+        security_opt:
+            - no-new-privileges:true
+        cap_drop:
+            - ALL
+        cap_add:
+            - CHOWN
+            - SETUID
+            - SETGID
+            - DAC_READ_SEARCH
 
         # host-mode networking is required for pppp communication with the
         # printer, since it is an asymmetrical udp protocol.

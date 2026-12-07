@@ -52,6 +52,14 @@ point at that repository. 1.11.2 is the first release of this fork
   may only go down. Every GitHub Action is pinned to a commit SHA (version in a comment), and
   Dependabot also watches the Docker base images. Dependabot cannot regenerate
   `requirements.lock`: after its pip updates, run `make lock`.
+- Container (sprint 4.3): a `.dockerignore` allowlist keeps everything but the copied sources out
+  of the build context (a local `.env` with secrets included); base images are pinned by digest;
+  the build applies Debian security updates and installs `requirements.lock` into a virtualenv,
+  shipping neither pip nor setuptools; the entrypoint also gives the config volume to the
+  `ankerctl` user (a bind mount owned by another UID could not be written); both compose files
+  build `ankerctl:local` from the checkout (they named upstream's image) and run with
+  `no-new-privileges` and only `DAC_READ_SEARCH`/`CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
+  fails on any fixable HIGH or CRITICAL vulnerability.
 - `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
   Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
   it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
