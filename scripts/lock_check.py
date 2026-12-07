@@ -36,7 +36,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         candidate = Path(tmp) / "requirements.lock"
         shutil.copyfile(LOCK, candidate)
-        result = subprocess.run([uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False)
+        # uv from PATH with fixed arguments: no untrusted input.
+        result = subprocess.run([uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False)  # noqa: S603
         if result.returncode != 0:
             return result.returncode
         want, got = LOCK.read_text().splitlines(), candidate.read_text().splitlines()
