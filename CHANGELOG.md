@@ -34,6 +34,16 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **One camera transcode per stream, shared by every viewer** (T-05.4-02). `/api/camera/stream`
+  used to start its own ffmpeg H.264 -> MJPEG transcode for each client (Home Assistant, Frigate
+  and a browser cost three on a Pi). Viewers of the same camera and settings now share one, which
+  stops 5 s after the last viewer leaves; a slow viewer skips frames instead of falling behind.
+- **Timelapse videos on a Pi** (T-05.4-03): assembled with x264's `veryfast` preset on 2 threads
+  with a 600 s timeout (was `medium` on every core with 120 s, which a long print could exceed on
+  a Pi 3B). New `TIMELAPSE_FFMPEG_PRESET`, `TIMELAPSE_FFMPEG_THREADS` and
+  `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC` override them.
+- **No timer wake-ups for stopped services** (T-05.4-01): they sleep until started instead of
+  waking ten times a second each; the PPPP loop cannot spin a core if its socket stops blocking.
 - **Faster print history** (T-05.3-01, T-05.3-02). A history page checks each archive with one
   `lstat()` instead of four `realpath()` calls and two `exists()`, and reads one printer's rows in
   order from a new `(printer_index, id)` index (schema version 3) instead of sorting every matching
