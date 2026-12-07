@@ -85,6 +85,9 @@ TIMELAPSE_INTERVAL_SEC=30      # Seconds between snapshot captures
 TIMELAPSE_MAX_VIDEOS=10        # Max timelapse videos to keep (oldest pruned first)
 TIMELAPSE_SAVE_PERSISTENT=true # Save assembled videos persistently
 TIMELAPSE_CAPTURES_DIR=/captures  # Directory for timelapse video storage
+TIMELAPSE_FFMPEG_PRESET=veryfast  # x264 preset for assembling the video (ultrafast ... veryslow)
+TIMELAPSE_FFMPEG_THREADS=2     # Encoder threads; 0 lets x264 use every core
+TIMELAPSE_ASSEMBLY_TIMEOUT_SEC=600  # Give up assembling after this long (minimum 60)
 TIMELAPSE_LIGHT                # Light control mode: 'snapshot' | 'session' | unset
                                # 'snapshot': light on, wait 1.5s, shoot, wait 1s, light off
                                # 'session': light on at capture start, off at finish

@@ -310,7 +310,9 @@ class Service(Thread):
                     self.state = RunState.Starting
                     self._stopped_event.clear()  # service is no longer stopped once it starts trying
                 else:
-                    self.idle(timeout=0.1)
+                    # Nothing to do until start(), wake() or shutdown(), which all set the
+                    # event: no timer (T-05.4-01; was ten wake-ups a second per stopped service).
+                    self.idle(timeout=None)
             else:
                 raise ValueError("Unknown state value")
 
