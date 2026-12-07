@@ -1,4 +1,5 @@
 -r requirements.txt
 pytest==9.2.0
+ruff==0.17.6  # scripts/ruff_ratchet.py: its baseline is tied to this version
 pyinstaller<7
 -r requirements-codegen.txt

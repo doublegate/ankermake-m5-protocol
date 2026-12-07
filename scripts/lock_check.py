@@ -36,9 +36,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         candidate = Path(tmp) / "requirements.lock"
         shutil.copyfile(LOCK, candidate)
-        result = subprocess.run(
-            [uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False
-        )
+        # uv from PATH with fixed arguments: no untrusted input.
+        result = subprocess.run([uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False)  # noqa: S603
         if result.returncode != 0:
             return result.returncode
         want, got = LOCK.read_text().splitlines(), candidate.read_text().splitlines()
@@ -46,10 +45,7 @@ def main() -> int:
         print("requirements.lock is consistent with requirements.txt")
         return 0
     sys.stdout.writelines(
-        f"{line}\n"
-        for line in difflib.unified_diff(
-            want, got, "requirements.lock", "resolved", lineterm=""
-        )
+        f"{line}\n" for line in difflib.unified_diff(want, got, "requirements.lock", "resolved", lineterm="")
     )
     print("requirements.lock is out of date: run `make lock` and commit it")
     return 1

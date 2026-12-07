@@ -120,6 +120,12 @@ make install-tools
 - **Imports:** Standard library first, then third-party, then local modules
 - **Logging:** Use `cli.logfmt` for formatted output; use `log.info/warning/error/critical`
 - **CLI:** Use Click decorators; follow existing patterns in `ankerctl.py`
+- **Lint and format:** ruff, configured in `pyproject.toml` (line length 120, an explicit rule
+  set). New code must be clean and formatted; existing findings are recorded in
+  `ruff-baseline.json`. `python scripts/ruff_ratchet.py` (CI) fails when a file gains findings
+  or a formatted file stops being formatted, and also when something improved: then run
+  `python scripts/ruff_ratchet.py --update` and commit the smaller baseline. Use the ruff version
+  pinned in `requirements-dev.txt`; the baseline depends on it.
 
 ### JavaScript
 
