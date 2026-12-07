@@ -166,7 +166,7 @@ def test_homeassistant_start_and_stop(monkeypatch):
 
     class FakePahoModule:
         class CallbackAPIVersion:
-            VERSION1 = object()
+            VERSION2 = object()
 
         @staticmethod
         def Client(*args, **kwargs):
@@ -195,7 +195,7 @@ def test_homeassistant_start_survives_unreachable_broker(monkeypatch):
 
     class FakePahoModule:
         class CallbackAPIVersion:
-            VERSION1 = object()
+            VERSION2 = object()
 
         @staticmethod
         def Client(*args, **kwargs):
@@ -226,7 +226,7 @@ def test_homeassistant_start_handles_invalid_broker_config(monkeypatch):
 
     class FakePahoModule:
         class CallbackAPIVersion:
-            VERSION1 = object()
+            VERSION2 = object()
 
         @staticmethod
         def Client(*args, **kwargs):
@@ -272,7 +272,7 @@ def test_homeassistant_disconnect_and_publish_failures_are_non_fatal():
     svc._connected = True
 
     svc._publish("topic/test", "payload", retain=True)
-    svc._on_disconnect(None, None, 1)
+    svc._on_disconnect(None, None, None, 1)
 
     assert svc._connected is False
 
@@ -333,7 +333,7 @@ def test_start_and_stop_hold_lock(monkeypatch):
 
     class FakePahoModule:
         class CallbackAPIVersion:
-            VERSION1 = object()
+            VERSION2 = object()
 
         @staticmethod
         def Client(*args, **kwargs):

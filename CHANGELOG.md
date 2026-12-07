@@ -30,6 +30,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
+  clients (the version 1 API is deprecated); connection failures now name the MQTT reason
+  (for example "Not authorized") instead of a bare number.
 - **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15;
   `ankerctl.py` refuses older interpreters with a clear message. Upgrade path: Debian 13
   (trixie), Ubuntu 25.04 and Fedora 41 ship 3.13; elsewhere install it with uv or pyenv. The
@@ -44,6 +47,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **SQLite connections are always closed.** A store opened over a corrupt file left its
+  failed connection to the garbage collector (now closed right after the files are
+  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
+  live connection, and a second `webserver()` call replaced the filament store without
+  closing it. If that reopen fails, the working connection stays in use, and a connection
+  the corruption path already closed is never put back (the store then reports itself
+  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
+  no warnings at all.
 - **The Home Assistant add-on installs this fork's image.** `hassio-addon/config.yaml` pointed
   at `ghcr.io/django1982/ankermake-m5-protocol-ha`, so the add-on ran upstream's build without
   this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for

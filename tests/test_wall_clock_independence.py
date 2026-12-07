@@ -6,6 +6,7 @@ measured with time.monotonic(); these tests replace the modules' ``datetime``
 with one that refuses to be read, so any wall-clock arithmetic fails loudly.
 """
 
+import contextlib
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -94,9 +95,8 @@ def test_history_duration_is_never_negative_after_a_backward_clock_step(tmp_path
         conn.execute("UPDATE print_history SET started_at='2999-01-01T00:00:00'")
     history.record_finish("cube.gcode", task_id="t1")
 
-    row = sqlite3.connect(str(tmp_path / "history.db")).execute(
-        "SELECT duration_sec, status FROM print_history"
-    ).fetchone()
+    with contextlib.closing(sqlite3.connect(str(tmp_path / "history.db"))) as conn:
+        row = conn.execute("SELECT duration_sec, status FROM print_history").fetchone()
     assert row == (0, "finished")
 
 
@@ -109,8 +109,7 @@ def test_history_tolerates_offset_aware_started_at(tmp_path):
         conn.execute("UPDATE print_history SET started_at='2020-01-01T00:00:00Z'")
     history.record_fail("cube.gcode", reason="test", task_id="t1")
 
-    row = sqlite3.connect(str(tmp_path / "history.db")).execute(
-        "SELECT duration_sec, status FROM print_history"
-    ).fetchone()
+    with contextlib.closing(sqlite3.connect(str(tmp_path / "history.db"))) as conn:
+        row = conn.execute("SELECT duration_sec, status FROM print_history").fetchone()
     assert row[1] == "failed"
     assert row[0] > 0

@@ -308,12 +308,28 @@ class FilamentStore:
             check_same_thread=False,
             timeout=10,
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.commit()
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.commit()
+        except BaseException:
+            # A corrupt file fails here. Close this connection only after the files are
+            # quarantined: closing it first lets SQLite delete the -wal file the quarantine
+            # must keep (see _recreate_db_after_corruption).
+            self._failed_conn = conn
+            raise
         return conn
+
+    def _close_failed_connection(self):
+        conn = getattr(self, "_failed_conn", None)
+        self._failed_conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     @contextlib.contextmanager
     def _connect(self):
@@ -353,6 +369,7 @@ class FilamentStore:
         """
         db_path = os.fspath(self.db_path)
         if db_path == ":memory:" or not is_corruption(exc):
+            self._close_failed_connection()
             raise exc
         if self._conn is not None:
             try:
@@ -361,6 +378,7 @@ class FilamentStore:
                 pass
             self._conn = None
         quarantine_database(db_path, "Filament store")
+        self._close_failed_connection()
 
     def _init_db(self):
         with self._lock:

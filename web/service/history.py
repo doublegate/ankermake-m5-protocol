@@ -71,6 +71,16 @@ def _elapsed_seconds(started_at, now):
     return max(0, int((now - started).total_seconds()))
 
 
+def _is_open(conn):
+    """True for a usable connection; False for None or one that has been closed."""
+    if conn is None:
+        return False
+    try:
+        return conn.total_changes >= 0  # raises ProgrammingError once the connection is closed
+    except sqlite3.ProgrammingError:
+        return False
+
+
 class PrintHistory:
     """Thread-safe SQLite print history store."""
 
@@ -108,6 +118,7 @@ class PrintHistory:
         """
         db_path = os.fspath(self._db_path)
         if db_path == ":memory:" or not is_corruption(exc):
+            self._close_failed_connection()
             raise exc
         if self._conn is not None:
             try:
@@ -116,6 +127,7 @@ class PrintHistory:
                 pass
             self._conn = None
         quarantine_database(db_path, "History")
+        self._close_failed_connection()
 
     def _open_connection(self):
         """Open (or reopen) the persistent SQLite connection."""
@@ -125,12 +137,28 @@ class PrintHistory:
             check_same_thread=False,
             timeout=10,  # wait up to 10s for write lock (covers async prune contention)
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.commit()
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.commit()
+        except BaseException:
+            # A corrupt file fails here. Close this connection only after the files are
+            # quarantined: closing it first lets SQLite delete the -wal file the quarantine
+            # must keep (see _recreate_db_after_corruption).
+            self._failed_conn = conn
+            raise
         return conn
+
+    def _close_failed_connection(self):
+        conn = getattr(self, "_failed_conn", None)
+        self._failed_conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def _init_db(self):
         try:
@@ -670,8 +698,26 @@ class PrintHistory:
         ).fetchone()
 
     def init_schema(self):
-        """Backward-compatible alias used by older tests and callers."""
-        self._init_db()
+        """Backward-compatible alias used by older tests and callers.
+
+        _init_db() opens a new connection. The old one is closed only once the new one is set
+        up; if that fails (for example "database is locked"), the old one stays in use and the
+        half-opened new one is closed, so nothing is left to garbage collection. The one
+        exception: when the file turned out corrupt, the corruption path has already closed
+        the old connection to quarantine the files, and a closed handle is never put back.
+        """
+        with self._lock:
+            old = self._conn
+            try:
+                self._init_db()
+            except BaseException:
+                new = self._conn
+                self._conn = old if _is_open(old) else None
+                if new is not None and new is not old:
+                    new.close()
+                raise
+            if old is not None and old is not self._conn:
+                old.close()
 
     def get_history(self, limit=50, offset=0, printer_index=None):
         """Return recent print history as list of dicts.
