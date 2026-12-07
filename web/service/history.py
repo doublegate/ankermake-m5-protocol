@@ -4,6 +4,7 @@ import contextlib
 import errno
 import os
 import sqlite3
+import stat
 import threading
 import logging
 import re
@@ -29,7 +30,7 @@ _PLACEHOLDER_NAMES = frozenset({"unknown", "unknown.gcode", ""})
 
 # M-6: Schema version — bump when adding columns or indexes.
 # Migration path: version 0 → current via _migrate_schema().
-_CURRENT_SCHEMA_VERSION = 2
+_CURRENT_SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS print_history (
@@ -92,6 +93,7 @@ class PrintHistory:
         self._printer_index = self._normalize_printer_index(printer_index)
         # K-1: RLock supports nested calls; persistent connection avoids per-call open/close.
         self._lock = threading.RLock()
+        self._prune_running = threading.Lock()
         self._conn = None
         self._init_db()
 
@@ -243,6 +245,15 @@ class PrintHistory:
                     "ON print_history(task_id, printer_index)"
                 )
 
+            # Version 2 -> 3 (T-05.3-02): pages read in order from (printer_index, id) instead of
+            # sorting every matching row; idx_task_id goes, as idx_print_history_task_printer
+            # leads with task_id. One index in, one out: no extra writes per print on the SD card.
+            if version < 3:
+                conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_print_history_printer_id ON print_history(printer_index, id)"
+                )
+                conn.execute("DROP INDEX IF EXISTS idx_task_id")
+
             conn.execute(f"PRAGMA user_version = {_CURRENT_SCHEMA_VERSION}")
         except Exception as e:
             log.warning(f"History: schema migration failed: {e}")
@@ -273,7 +284,19 @@ class PrintHistory:
         )
 
     def _prune(self):
-        """Remove old entries beyond retention and max count. Thread-safe; safe to call from any thread."""
+        """Remove old entries beyond retention and max count. Thread-safe; safe to call from any thread.
+
+        Every print start runs this in a thread; if a prune is already running, this one is
+        skipped rather than queued behind it (T-05.3-02): the next start prunes again.
+        """
+        if not self._prune_running.acquire(blocking=False):
+            return
+        try:
+            self._prune_locked()
+        finally:
+            self._prune_running.release()
+
+    def _prune_locked(self):
         with self._lock:
             with self._connect() as conn:
                 if self._retention_days > 0:
@@ -283,11 +306,14 @@ class PrintHistory:
                     conn.execute("DELETE FROM print_history WHERE started_at < ? AND status != 'started'", (cutoff,))
 
                 if self._max_entries > 0:
+                    # Keep the newest max_entries rows: everything below the max_entries-th
+                    # newest id goes (one index seek; NOT IN over a subquery scanned the table).
+                    # Fewer rows than that: the subquery is NULL and nothing is deleted.
                     conn.execute("""
-                        DELETE FROM print_history WHERE status != 'started' AND id NOT IN (
-                            SELECT id FROM print_history ORDER BY id DESC LIMIT ?
+                        DELETE FROM print_history WHERE status != 'started' AND id < (
+                            SELECT id FROM print_history ORDER BY id DESC LIMIT 1 OFFSET ?
                         )
-                    """, (self._max_entries,))
+                    """, (self._max_entries - 1,))
                 self._delete_unreferenced_archives(conn)
 
     def _ensure_archive_dir(self):
@@ -358,6 +384,27 @@ class PrintHistory:
     def _thumbnail_abspath(self, thumbnail_relpath):
         return self._archive_abspath(thumbnail_relpath)
 
+    def _regular_file_in_archive(self, name):
+        """Whether `name` is a regular file directly in the archive folder (T-05.3-01).
+
+        One lstat() for a bare file name, instead of realpath() on the folder and the file (each
+        several syscalls) plus exists(): that was most of /api/history's time. lstat() does not
+        follow symlinks, so nothing outside the folder can count as an archive.
+        """
+        try:
+            return stat.S_ISREG(os.lstat(os.path.join(self._archive_dir, name)).st_mode)
+        except OSError:
+            return False
+
+    @staticmethod
+    def _plain_archive_name(relpath):
+        """True for a bare file name, as archive_upload() stores: no directory part, no dot names."""
+        if not isinstance(relpath, str) or relpath in ("", ".", ".."):
+            return False
+        if os.sep in relpath or (os.altsep and os.altsep in relpath):
+            return False
+        return os.path.basename(relpath) == relpath
+
     def _batch_archive_fallbacks(self, conn, entries):
         """K-5: Single query to find archive fallbacks for a batch of entries.
 
@@ -420,14 +467,18 @@ class PrintHistory:
                 entry["archive_relpath"] = fallback["archive_relpath"]
                 if entry.get("archive_size") is None:
                     entry["archive_size"] = fallback["archive_size"]
-        archive_path = self._archive_abspath(entry.get("archive_relpath"))
-        thumbnail_path = self._thumbnail_abspath(self._thumbnail_relpath(entry.get("archive_relpath")))
-        entry["archive_available"] = bool(archive_path and os.path.exists(archive_path))
+        relpath = entry.get("archive_relpath")
+        if self._archive_dir and self._plain_archive_name(relpath):
+            archive_on_disk = self._regular_file_in_archive(relpath)
+            thumbnail_on_disk = self._regular_file_in_archive(self._thumbnail_relpath(relpath))
+        else:
+            archive_path = self._archive_abspath(relpath)
+            thumbnail_path = self._thumbnail_abspath(self._thumbnail_relpath(relpath))
+            archive_on_disk = bool(archive_path and os.path.isfile(archive_path))
+            thumbnail_on_disk = bool(thumbnail_path and os.path.isfile(thumbnail_path))
+        entry["archive_available"] = archive_on_disk
         entry["can_reprint"] = entry["archive_available"]
-        entry["thumbnail_available"] = bool(
-            (thumbnail_path and os.path.exists(thumbnail_path))
-            or entry.get("preview_url")
-        )
+        entry["thumbnail_available"] = bool(thumbnail_on_disk or entry.get("preview_url"))
         return entry
 
     def _delete_unreferenced_archives(self, conn):
@@ -725,23 +776,52 @@ class PrintHistory:
         Pass printer_index to restrict to one printer while still including
         legacy rows that predate the printer_index column. None returns all.
         """
-        params = []
-        where = ""
-        order_by = " ORDER BY id DESC"
-        if printer_index is not None:
-            where = " WHERE printer_index=? OR printer_index IS NULL"
-            params.append(int(printer_index))
-            order_by = " ORDER BY CASE WHEN printer_index IS NULL THEN 1 ELSE 0 END, id DESC"
-        params.extend([limit, offset])
         with self._lock:
             with self._connect() as conn:
-                rows = conn.execute(
-                    f"SELECT {_HISTORY_SELECT} FROM print_history{where}{order_by} LIMIT ? OFFSET ?",
-                    params,
-                ).fetchall()
+                if printer_index is None:
+                    rows = conn.execute(
+                        f"SELECT {_HISTORY_SELECT} FROM print_history ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
+                        (limit, offset),
+                    ).fetchall()
+                else:
+                    rows = self._scoped_page(conn, int(printer_index), limit, offset)
                 # K-5: one batch query for archive fallbacks instead of N+1 per row
                 fallbacks = self._batch_archive_fallbacks(conn, rows)
                 return [self._decorate_entry(r, conn=conn, _archive_fallbacks=fallbacks) for r in rows]
+
+    # _HISTORY_SELECT is a fixed column list; every value is a bound parameter.
+    _SCOPED_PAGE = (
+        f"SELECT {_HISTORY_SELECT} FROM print_history "  # noqa: S608
+        "WHERE printer_index=? ORDER BY id DESC LIMIT ? OFFSET ?"
+    )
+    _LEGACY_PAGE = (
+        f"SELECT {_HISTORY_SELECT} FROM print_history "  # noqa: S608
+        "WHERE printer_index IS NULL ORDER BY id DESC LIMIT ? OFFSET ?"
+    )
+    _SCOPED_COUNT = "SELECT COUNT(*) FROM print_history WHERE printer_index=?"
+    _LEGACY_COUNT = "SELECT COUNT(*) FROM print_history WHERE printer_index IS NULL"
+
+    def _scoped_page_queries(self, printer_index, limit=50, offset=0):
+        """The statements a scoped page runs, for tests to check their query plans."""
+        return [
+            (self._SCOPED_PAGE, (printer_index, limit, offset)),
+            (self._LEGACY_PAGE, (limit, 0)),
+            (self._SCOPED_COUNT, (printer_index,)),
+        ]
+
+    def _scoped_page(self, conn, printer_index, limit, offset):
+        """One printer's rows newest first, then the legacy rows without a printer (T-05.3-02).
+
+        Same rows and order as one query with `ORDER BY CASE WHEN printer_index IS NULL ...`,
+        but each part reads idx_print_history_printer_id in order instead of sorting every
+        matching row for every page.
+        """
+        rows = conn.execute(self._SCOPED_PAGE, (printer_index, limit, offset)).fetchall()
+        if len(rows) < limit:
+            scoped_total = conn.execute(self._SCOPED_COUNT, (printer_index,)).fetchone()[0]
+            legacy_offset = max(0, offset - scoped_total)
+            rows += conn.execute(self._LEGACY_PAGE, (limit - len(rows), legacy_offset)).fetchall()
+        return rows
 
     def get_entry(self, entry_id):
         with self._lock:
@@ -802,15 +882,14 @@ class PrintHistory:
         Pass printer_index to filter by printer while still counting legacy
         rows that have no printer_index.
         """
-        where, params = "", ()
-        if printer_index is not None:
-            where = " WHERE printer_index=? OR printer_index IS NULL"
-            params = (int(printer_index),)
         with self._lock:
             with self._connect() as conn:
-                return conn.execute(
-                    f"SELECT COUNT(*) FROM print_history{where}", params
-                ).fetchone()[0]
+                if printer_index is None:
+                    return conn.execute("SELECT COUNT(*) FROM print_history").fetchone()[0]
+                # Two index counts instead of an OR across the index.
+                scoped = conn.execute(self._SCOPED_COUNT, (int(printer_index),)).fetchone()[0]
+                legacy = conn.execute(self._LEGACY_COUNT).fetchone()[0]
+                return scoped + legacy
 
     def delete_entries(self, entry_ids):
         ids = []
