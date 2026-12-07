@@ -29,6 +29,7 @@ Services:
 """
 import hashlib
 import hmac
+import itertools
 import json
 import logging
 import math
@@ -69,6 +70,36 @@ def _configure_access_log_noise():
         werkzeug_log.addFilter(_AccessLogNoiseFilter())
 
 
+def _tail_after(entries, *, limit, after_id):
+    """Select from a deque of entries with consecutive "id"s, oldest first: the last `limit`
+    entries, or those after `after_id`. Returns (selected copies, first_id, last_id, truncated).
+
+    The ids are consecutive, so "after after_id" is always a tail of known length: an idle poll
+    (nothing new) touches no entry, and a busy one copies only what it returns (T-05.2-02).
+    Call with the buffer's lock held.
+    """
+    first_id = entries[0]["id"] if entries else 0
+    last_id = entries[-1]["id"] if entries else 0
+    truncated = False
+    if after_id is None:
+        count = min(limit, len(entries))
+    else:
+        try:
+            after_id = int(after_id)
+        except (TypeError, ValueError):
+            after_id = 0
+        if entries and after_id < first_id - 1:
+            truncated = True
+        newer = max(0, last_id - max(after_id, first_id - 1)) if entries else 0
+        count = min(newer, len(entries))
+        if count > limit:
+            truncated = True
+            count = limit
+    selected = [dict(entry) for entry in itertools.islice(reversed(entries), count)]
+    selected.reverse()
+    return selected, first_id, last_id, truncated
+
+
 class _ConsoleLogBuffer:
     def __init__(self, max_lines=2000):
         self._entries = deque(maxlen=max_lines)
@@ -92,30 +123,10 @@ class _ConsoleLogBuffer:
     def snapshot(self, *, limit=200, after_id=None):
         limit = max(1, min(int(limit), self.max_lines or 1))
         with self._lock:
-            entries = list(self._entries)
-
-        first_id = entries[0]["id"] if entries else 0
-        last_id = entries[-1]["id"] if entries else 0
-        truncated = False
-
-        if after_id is None:
-            selected = entries[-limit:]
-        else:
-            try:
-                after_id = int(after_id)
-            except (TypeError, ValueError):
-                after_id = 0
-
-            if entries and after_id < first_id - 1:
-                truncated = True
-
-            selected = [entry for entry in entries if entry["id"] > after_id]
-            if len(selected) > limit:
-                truncated = True
-                selected = selected[-limit:]
+            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
 
         return {
-            "entries": [dict(entry) for entry in selected],
+            "entries": selected,
             "first_id": first_id,
             "last_id": last_id,
             "next_after": last_id,
@@ -220,30 +231,10 @@ class _PrinterAlertBuffer:
     def snapshot(self, *, limit=50, after_id=None):
         limit = max(1, min(int(limit), self.max_entries or 1))
         with self._lock:
-            entries = list(self._entries)
-
-        first_id = entries[0]["id"] if entries else 0
-        last_id = entries[-1]["id"] if entries else 0
-        truncated = False
-
-        if after_id is None:
-            selected = entries[-limit:]
-        else:
-            try:
-                after_id = int(after_id)
-            except (TypeError, ValueError):
-                after_id = 0
-
-            if entries and after_id < first_id - 1:
-                truncated = True
-
-            selected = [entry for entry in entries if entry["id"] > after_id]
-            if len(selected) > limit:
-                truncated = True
-                selected = selected[-limit:]
+            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
 
         return {
-            "entries": [dict(entry) for entry in selected],
+            "entries": selected,
             "first_id": first_id,
             "last_id": last_id,
             "next_after": last_id,
@@ -318,7 +309,31 @@ def _env_int(name, default, min_value=1, env=None):
     return env_int(name, default, min_value=min_value, env=env)
 
 
+_FFMPEG_MISS_RETRY_SEC = 60.0
+_ffmpeg_lookup = {"path": None, "checked_at": None}
+
+
+def _ffmpeg_path_cache_clear():
+    _ffmpeg_lookup.update(path=None, checked_at=None)
+
+
 def _ffmpeg_path():
+    """ffmpeg's path, looked up once (T-05.2-02): shutil.which() scans every PATH directory and
+    ran on each page load, camera request and timelapse frame. A found binary is re-checked
+    with one stat; a miss is looked up again after a minute, so installing ffmpeg needs no
+    restart."""
+    cached = _ffmpeg_lookup["path"]
+    if cached and os.path.isfile(cached):
+        return cached
+    checked_at = _ffmpeg_lookup["checked_at"]
+    if cached is None and checked_at is not None and time.monotonic() - checked_at < _FFMPEG_MISS_RETRY_SEC:
+        return None
+    found = _ffmpeg_path_uncached()
+    _ffmpeg_lookup.update(path=found, checked_at=time.monotonic())
+    return found
+
+
+def _ffmpeg_path_uncached():
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -338,6 +353,10 @@ def _ffmpeg_path():
                     return candidate
 
     return None
+
+
+# Static: serialised once instead of on every page load (T-05.2-02).
+_COUNTRY_CODES_JSON = json.dumps(cli.countrycodes.country_codes)
 
 
 def _ffmpeg_available():
@@ -3015,7 +3034,7 @@ def app_root():
             login_file_path=web.platform.login_path(web.platform.current_platform()),
             anker_config=anker_config,
             config_existing_email=config_existing_email,
-            country_codes=json.dumps(cli.countrycodes.country_codes),
+            country_codes=_COUNTRY_CODES_JSON,
             current_country=country,
             video_supported=printer_video_supported,
             printer_video_supported=printer_video_supported,
