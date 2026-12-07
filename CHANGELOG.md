@@ -61,6 +61,12 @@ point at that repository. 1.11.2 is the first release of this fork
   wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
   and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded
   from the old implementations keep both byte-identical (`tests/test_crypto_vectors.py`).
+- Front-end libraries: Bootstrap 5.3.0-alpha3 → 5.3.9 (stable), Bootstrap Icons 1.10.5 →
+  1.13.2, Chart.js 4.4.4 → 4.6.3, cash-dom 8.1.4 → 8.1.5, JMuxer 2.0.5 → 2.1.4 (the cash and
+  JMuxer versions were identified by checksum). `static/vendor/MANIFEST.json` records each
+  package's npm tarball, registry integrity value, licence and the sha256 of every committed
+  file; `tests/test_vendor_manifest.py` enforces it. The layout is unchanged; body text in the
+  dark theme is brighter (Bootstrap's final 5.3 colours, contrast about 12.7:1 instead of 8:1).
 - Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
   0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
   which transwarp needs but does not declare). `make install-tools` installs it. Do not

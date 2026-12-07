@@ -1,0 +1,55 @@
+{
+ "_comment": "Third-party front-end files. Each comes from the npm tarball named here, whose sha512 integrity was checked against the registry; sha256 is of the file as committed. tests/test_vendor_manifest.py verifies them.",
+ "packages": {
+  "bootstrap": {
+   "files": {
+    "bootstrap-5.3.9-dist/LICENSE": "bc0cd18d94c028f1c0b62ec9fdaddcb9921c1e07c29cf52dc7df8cca9daf2488",
+    "bootstrap-5.3.9-dist/css/bootstrap.min.css": "9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d",
+    "bootstrap-5.3.9-dist/js/bootstrap.bundle.min.js": "4ad2ad30a7df1fa0a615c4cfeb1aeffbe92019a8dff0262c99464acbd56dca5c"
+   },
+   "integrity": "sha512-20cU0rcfw8WdxtVbmfU+xT2EjvVTw9Ror/h1Qvd7DXCujRg8OO9mdBCsmTHdJFf3BuadmBNJtgIuUXsBqSkk/w==",
+   "license": "MIT",
+   "tarball": "https://registry.npmjs.org/bootstrap/-/bootstrap-5.3.9.tgz",
+   "version": "5.3.9"
+  },
+  "bootstrap-icons": {
+   "files": {
+    "bootstrap-icons-1.13.2/LICENSE": "0fb3e11bd57e896c5a512afd64864d28a37de45d19835016c87ca1ad19ead969",
+    "bootstrap-icons-1.13.2/font/bootstrap-icons.min.css": "79c99c1a1e0e937f808a58165728b7ed00800f02ef5efcfcd10dfe71464e675d",
+    "bootstrap-icons-1.13.2/font/fonts/bootstrap-icons.woff": "24929e8a44da027588f833d4e82240ee734bd65bf962b08b0545af58a9ce80fa",
+    "bootstrap-icons-1.13.2/font/fonts/bootstrap-icons.woff2": "2b7689746f87e0beeae25338bc021dd2515c2f6f003f3d3d064d878d380b2150"
+   },
+   "integrity": "sha512-fAU1Ly3dH7hwRg+CB8EZ0Vl0fF80zgXHeUVJyfUOKzoURr+TbwISbCW5tKUoQLERaWYG2emTCybcPbD96hdD1A==",
+   "license": "MIT",
+   "tarball": "https://registry.npmjs.org/bootstrap-icons/-/bootstrap-icons-1.13.2.tgz",
+   "version": "1.13.2"
+  },
+  "cash-dom": {
+   "files": {
+    "cash.min.js": "9a044188efdb625c5e04d1220698c099927ff16bfb434c37cd7f04dd5ee1ae1f"
+   },
+   "integrity": "sha512-/BS05CfzyHR5xT2ksKj1sDLPaOv5rSmIwoGxNgdKwUtnIuiJ5neMxVEmZxvfyJiSjGbOMD0Lwe+9v+fszDqHew==",
+   "license": "MIT",
+   "tarball": "https://registry.npmjs.org/cash-dom/-/cash-dom-8.1.5.tgz",
+   "version": "8.1.5"
+  },
+  "chart.js": {
+   "files": {
+    "chart.umd.min.js": "aa7281a46b2bee72d57d87f710ff7d4e085b6c44681b0eb79556dd2513c96ea8"
+   },
+   "integrity": "sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==",
+   "license": "MIT",
+   "tarball": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.3.tgz",
+   "version": "4.6.3"
+  },
+  "jmuxer": {
+   "files": {
+    "jmuxer.min.js": "1875ee9588b0a51b5ed3fbc679c50cc57324b9d202c8601473ac48e2526d6fca"
+   },
+   "integrity": "sha512-4BfC1K8rVU1m2MgNhks4GvhAk4HYSdmc/XJB4m58tcSRgPNydwgYnPNlWiEpYjzJVGuiUQKvNbovCUejcC/8Jw==",
+   "license": "MIT (package/LICENSE; package.json declares none)",
+   "tarball": "https://registry.npmjs.org/jmuxer/-/jmuxer-2.1.4.tgz",
+   "version": "2.1.4"
+  }
+ }
+}
