@@ -203,3 +203,19 @@ def test_two_stream_viewers_share_one_ffmpeg_through_the_route(monkeypatch):
     finally:
         _restore_app_state(old_values, old_svc)
     assert opened[0].terminated.wait(2)
+
+
+class _SlowToStop(FakeFfmpeg):
+    def terminate(self):
+        time.sleep(0.2)
+        self.terminated.set()
+
+
+def test_ffmpeg_is_reaped_before_viewers_see_the_end(registry):
+    """A viewer whose stream ended must find ffmpeg already stopped (the route's caller checks
+    for it as soon as the response is read)."""
+    proc = _SlowToStop(frames=1, interval=0.5)
+    sub = registry.acquire("k", lambda: proc)
+    frames = list(sub.frames())
+    assert frames
+    assert proc.terminated.is_set()

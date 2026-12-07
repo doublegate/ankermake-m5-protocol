@@ -478,6 +478,7 @@ class _SharedMjpegStream:
         self._frame = None
         self._seq = 0
         self._done = False
+        self._closing = False
         self.subscribers = 0
         threading.Thread(target=self._pump, daemon=True, name="shared-mjpeg").start()
 
@@ -499,12 +500,16 @@ class _SharedMjpegStream:
 
     def close(self):
         with self._cond:
-            if self._done:
+            if self._closing:
                 return
-            self._done = True
-            self._cond.notify_all()
+            self._closing = True
+        # Reap ffmpeg before any viewer can see the end: a response that finished because the
+        # stream ended must not leave the process running behind it.
         self._registry._forget(self)
         stop_external_mjpeg_stream(self.proc)
+        with self._cond:
+            self._done = True
+            self._cond.notify_all()
 
     def frames(self):
         last = 0

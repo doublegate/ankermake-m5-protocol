@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 import subprocess
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -1571,6 +1572,11 @@ def test_external_camera_stream_stops_ffmpeg_when_body_is_never_read(monkeypatch
         _restore_app_state(old_values, old_svc)
 
     assert status == 200
+    # Shared streams (T-05.4-02) stop ffmpeg a grace period after the last viewer leaves, on a
+    # timer thread: wait for it rather than expecting it inside response.close().
+    deadline = time.monotonic() + 2
+    while not stop_calls and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert stop_calls and all(call is proc for call in stop_calls)
 
 
