@@ -24,12 +24,39 @@ pip install -r requirements.txt
 > Issues that reproduce upstream are better filed with
 > [Django1982](https://github.com/Django1982/ankermake-m5-protocol/issues) directly.
 
-Requires **Python 3.10+**. Docker installs are **Linux-only**. `ffmpeg` is needed for timelapse.
+Requires **Python 3.10+** (3.13+ from v1.14.0). Docker installs are **Linux-only**. `ffmpeg` is
+needed for timelapse.
+
+---
+
+## This fork: status and roadmap
+
+| | |
+|---|---|
+| **Latest release** | [v1.11.2](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.11.2): upload memory, database safety, PPPP sockets; verified on an M5 |
+| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
+| **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
+| **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
+
+Each release is paired with an OctoPrint-RPi deployment and follows that roadmap:
+
+| Release | Theme |
+|---|---|
+| v1.12.0 | Security and correctness, with coordinated disclosure to upstream |
+| v1.13.0 | Cloud safety net: export, restore and manual configuration |
+| v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
+| v1.15.0 to v1.21.0 | Performance, code quality, operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
+| v2.0.0 | Breaking changes, with a migration guide |
+| v2.x to v3.0.0 | An API-first backend, Home Assistant (HACS), camera work, and a new web portal (provisional) |
+
+What this fork changes relative to upstream is listed in the [CHANGELOG](CHANGELOG.md).
+Fixes that apply upstream are offered there too, as pull requests to Django1982.
 
 ---
 
 ## Contents
 
+- [This fork: status and roadmap](#this-fork-status-and-roadmap)
 - [What you can do with it](#what-you-can-do-with-it)
 - [Install](#install)
 - [Connect your account](#connect-your-account)
@@ -358,7 +385,7 @@ Ankermgmt/ankermake-m5-protocol          original — Christian Iversen (@chrive
 | [Ankermgmt](https://github.com/Ankermgmt/ankermake-m5-protocol) | Christian Iversen ([@chrivers](https://github.com/chrivers)) and contributors | **The original.** Reverse-engineered the PPPP, MQTT and HTTP protocols and wrote `ankerctl` and `libflagship` — the foundation everything here rests on. |
 | [Django1982](https://github.com/Django1982/ankermake-m5-protocol) | Daniel Heinen ([@Django1982](https://github.com/Django1982)) and contributors | **The baseline this fork tracks.** Timelapse, snapshot gallery, print history, external cameras, guided filament swap, Apprise and Home Assistant integration, API-key auth, the Home Assistant add-on, the test suite, and the CI that runs it. Nearly every feature documented above. |
 | [anselor](https://github.com/anselor/ankermake-m5-protocol) | Eric Lin ([@anselor](https://github.com/anselor)) and contributors | The "exiles" continuation, and this fork's original parent — carrying M5C support, web login, printer IP updating and Docker packaging through a quiet period upstream. |
-| [doublegate](https://github.com/doublegate/ankermake-m5-protocol) | [@doublegate](https://github.com/doublegate) | **This fork.** Continued maintenance. |
+| [doublegate](https://github.com/doublegate/ankermake-m5-protocol) | [@doublegate](https://github.com/doublegate) | **This fork.** Maintenance and the release train in [This fork: status and roadmap](#this-fork-status-and-roadmap): fixes contributed back upstream, Python 3.13 modernization, and the Raspberry Pi deployment in [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi). |
 
 Individual contributors across the inherited history include Christian Iversen, Daniel
 Heinen, Billy Bryant, Thomas Reitmayr, Eric Lin, secprepper, Spencer Owen, LazeMSS,
