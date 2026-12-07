@@ -1,7 +1,7 @@
 import Cryptodome.Util.Padding
 import Cryptodome.Cipher.AES
-import tinyec.registry
-import tinyec.ec
+from Cryptodome.Protocol.DH import key_agreement
+from Cryptodome.PublicKey import ECC
 
 from libflagship.util import b64e
 
@@ -53,38 +53,36 @@ def xor_bytes(data):
 
 # Elliptic-Curve Diffie-Hellman (ECDH) for password exchange in login api
 
-anker_ec_v1_curve = tinyec.registry.get_curve("secp256r1")
+anker_ec_v1_curve = "P-256"  # secp256r1
 
-anker_ec_v1_public_key = tinyec.ec.Keypair(anker_ec_v1_curve, pub=tinyec.ec.Point(
-    anker_ec_v1_curve,
-    0xC5C00C4F8D1197CC7C3167C52BF7ACB054D722F0EF08DCD7E0883236E0D72A38,
-    0x68D9750CB47FA4619248F3D83F0F662671DADC6E2D31C2F41DB0161651C7C076
-))
+anker_ec_v1_public_key = ECC.construct(
+    curve=anker_ec_v1_curve,
+    point_x=0xC5C00C4F8D1197CC7C3167C52BF7ACB054D722F0EF08DCD7E0883236E0D72A38,
+    point_y=0x68D9750CB47FA4619248F3D83F0F662671DADC6E2D31C2F41DB0161651C7C076,
+)
 
 
 def ec_pubkey_export(key):
     # Export uncompressed EC public key (04 + 32-byte X + 32-byte Y)
-    return f"04{key.x:064x}{key.y:064x}"
+    point = key.pointQ
+    return f"04{int(point.x):064x}{int(point.y):064x}"
 
 
-def ecdh_encrypt_login_password(password, partner=anker_ec_v1_public_key):
-    # make fresh EC key
-    eckey = tinyec.ec.make_keypair(anker_ec_v1_curve)
+def ecdh_encrypt_login_password(password, partner=anker_ec_v1_public_key, private_key=None):
+    # Fresh EC key per call; private_key (an integer scalar) exists for the test vectors only.
+    if private_key is None:
+        eckey = ECC.generate(curve=anker_ec_v1_curve)
+    else:
+        eckey = ECC.construct(curve=anker_ec_v1_curve, d=private_key)
 
-    # Create ECDH instance for new key
-    ecdh = tinyec.ec.ECDH(eckey)
-
-    # Perform ECDH with partner key
-    secret = ecdh.get_secret(partner)
-
-    # Extract result as hex, use as AES key
-    key = bytes.fromhex(hex(secret.x)[2:].zfill(64))
+    # ECDH with the partner key; the shared X coordinate (32 bytes, big-endian) is the AES key.
+    key = key_agreement(static_priv=eckey, static_pub=partner, kdf=lambda z: z)
 
     # AES IV is just the first half of the key
     iv = key[:16]
 
     # Encrypt password with AES, return base64 encoding
-    return ec_pubkey_export(eckey.pub), b64e(aes_cbc_encrypt(password, key, iv))
+    return ec_pubkey_export(eckey), b64e(aes_cbc_encrypt(password, key, iv))
 
 
 # pppp init string decoder

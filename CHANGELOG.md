@@ -44,6 +44,10 @@ point at that repository. 1.11.2 is the first release of this fork
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
+- Dependencies: `tinyec` and `crcmod` are gone (both unmaintained, and neither has prebuilt
+  wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
+  and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded
+  from the old implementations keep both byte-identical (`tests/test_crypto_vectors.py`).
 - Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
   0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
   which transwarp needs but does not declare). `make install-tools` installs it. Do not
