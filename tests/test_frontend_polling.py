@@ -56,6 +56,28 @@ def test_a_shown_tab_refreshes_at_once():
     assert "pollHomeConsoleUpdates()" in listener
 
 
-def test_the_temperature_chart_skips_redraws_without_new_samples():
+def test_the_temperature_chart_redraws_for_every_new_sample_and_window_change():
+    """The buffer stays at its maximum length once full (one sample in, one out), so the
+    redraw must key on the newest sample itself, and on the selected window."""
+    fn = re.search(r"function tempChartNeedsRedraw\(rendered, latest, windowSec, now\) \{.*?\n    \}", JS, re.S).group(
+        0
+    )
+    out = _run_node(
+        fn
+        + """
+const a = {t: 1}, b = {t: 2};
+const r = {latest: a, windowSec: 300, at: 1000};
+process.stdout.write(JSON.stringify([
+  tempChartNeedsRedraw(r, a, 300, 2000),   // nothing new: skip
+  tempChartNeedsRedraw(r, b, 300, 2000),   // new sample, same buffer length: redraw
+  tempChartNeedsRedraw(r, a, 600, 2000),   // window changed: redraw
+  tempChartNeedsRedraw(r, a, 300, 31000),  // 30 s on: redraw so old points leave
+]));"""
+    )
+    assert out == "[false,true,true,true]"
+
+
+def test_the_temperature_chart_uses_the_redraw_check():
     refresh = re.search(r'\["tempChartRefresh"\] = setInterval\(.*?\}\), 2000\);', JS, re.S).group(0)
-    assert "tempData.length === tempChartRenderedLength" in refresh
+    assert "tempChartNeedsRedraw(" in refresh
+    assert "tempChartRenderedLength" not in refresh  # the length-based gate missed samples once full

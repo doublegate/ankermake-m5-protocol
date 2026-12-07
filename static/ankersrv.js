@@ -240,6 +240,15 @@ $(function () {
         };
     }
 
+    /**
+     * Whether the temperature chart needs rebuilding: a new newest sample (compared by identity:
+     * once the buffer is full its length stays the same), another time window, or 30 s passed
+     * so old points still leave the window (T-05.2-04).
+     */
+    function tempChartNeedsRedraw(rendered, latest, windowSec, now) {
+        return latest !== rendered.latest || windowSec !== rendered.windowSec || now - rendered.at >= 30000;
+    }
+
     function escapeHtml(str) {
         const node = document.createTextNode(String(str));
         const div = document.createElement("div");
@@ -4346,15 +4355,15 @@ $(function () {
         if (window._intervalRegistry["tempChartRefresh"]) {
             clearInterval(window._intervalRegistry["tempChartRefresh"]);
         }
-        let tempChartRenderedLength = -1;
-        let tempChartRenderedAt = 0;
+        const tempChartRendered = { latest: null, windowSec: null, at: 0 };
         window._intervalRegistry["tempChartRefresh"] = setInterval(whenVisible(function () {
             if (!tempChart || tempData.length === 0) return;
-            // Rebuild only for a new sample, or every 30 s so old points still leave the window.
             const now = Date.now();
-            if (tempData.length === tempChartRenderedLength && now - tempChartRenderedAt < 30000) return;
-            tempChartRenderedLength = tempData.length;
-            tempChartRenderedAt = now;
+            const latest = tempData[tempData.length - 1];
+            if (!tempChartNeedsRedraw(tempChartRendered, latest, tempWindowSec, now)) return;
+            tempChartRendered.latest = latest;
+            tempChartRendered.windowSec = tempWindowSec;
+            tempChartRendered.at = now;
             const cutoff = Date.now() - tempWindowSec * 1000;
             const visible = tempData.filter((d) => d.t.getTime() >= cutoff);
             tempChart.data.labels = visible.map((d) => d.t.toLocaleTimeString());
