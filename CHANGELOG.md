@@ -34,6 +34,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **Lighter web requests** (T-05.2-01..04). The configuration is parsed once per change of
+  `default.json` and copied out per caller, so steady-state requests no longer read it (were 1-2
+  reads each); config-reading routes are 1.3-1.55x faster (`benchmarks/bench_web_requests.py`).
+  Console-log and alert polls take only the new entries: an idle poll of a full 2,000-line log
+  50 -> 1 µs. ffmpeg is looked up once instead of on every page load and camera request (a missing
+  ffmpeg is looked up again after a minute). CLI commands no longer import Flask (about 44 ms).
+  In the browser, background tabs stop polling the Pi (about one request a second each) and
+  refresh as soon as they are shown again; the temperature chart redraws only for new samples.
 - **PPPP packet handling costs half the CPU** (T-05.1-01, T-05.1-02). Sending no longer
   re-parses every outgoing packet, and packets are formatted for the log only when DEBUG is
   on. Idle channels skip their lock and clock on every poll. Channel queues use a deque and a
@@ -98,6 +106,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
+  not be reached, the upload route kept the error, and through it the whole uploaded file, until
+  the next garbage-collection pass (measured on a Pi: ~45 MB after a 45 MiB upload). The error is
+  now answered outside the exception handler; a 20 MB test upload leaves 0.4 MB behind instead of
+  21 MB.
 - **No retransmission burst after a stall.** When packets were overdue by several intervals,
   one poll resent each of them repeatedly (about 20 times after a 10 s stall), because a resent
   packet was rescheduled from its old deadline. Each due packet now goes out once per poll and

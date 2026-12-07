@@ -3421,19 +3421,24 @@ def app_api_files_local():
     with app.config["config"].open() as cfg:
         rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
 
+    transfer_failed = False
     with app.svc.borrow("filetransfer") as ft:
         try:
             ft.send_file(fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=not no_act, printer_index=printer_index)
         except ConnectionError as E:
             log.error(f"Connection error: {E}")
-            # This message will be shown in i.e. PrusaSlicer, so attempt to
-            # provide a readable explanation.
-            cli.util.http_abort(
-                503,
-                "Cannot connect to printer!\n" \
-                "\n" \
-                "Please verify that printer is online, and on the same network as ankerctl."
-            )
+            transfer_failed = True
+    if transfer_failed:
+        # Answered outside the except block (T-05.2-05): raising there kept the exception in
+        # this frame, and its traceback held the upload buffer until the next GC pass.
+        # This message will be shown in i.e. PrusaSlicer, so attempt to
+        # provide a readable explanation.
+        cli.util.http_abort(
+            503,
+            "Cannot connect to printer!\n" \
+            "\n" \
+            "Please verify that printer is online, and on the same network as ankerctl."
+        )
 
     return {
         "status": "ok",
