@@ -58,7 +58,7 @@ def test_ecdh_is_symmetric_with_an_independent_key_pair():
     from Cryptodome.PublicKey import ECC
 
     a, b = ECC.generate(curve="P-256"), ECC.generate(curve="P-256")
-    raw = lambda z: z  # noqa: E731 - the shared X coordinate, as the login protocol uses it
+    raw = lambda z: z
     assert key_agreement(static_priv=a, static_pub=b.public_key(), kdf=raw) == key_agreement(
         static_priv=b, static_pub=a.public_key(), kdf=raw
     )
