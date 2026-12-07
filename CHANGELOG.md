@@ -44,6 +44,11 @@ point at that repository. 1.11.2 is the first release of this fork
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
+- `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
+  Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
+  it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
+  verifies). CI and the release workflow now take pytest's pin from `requirements-dev.txt`
+  (they had a stale 8.4.2) and no longer upgrade pip unpinned.
 - Dependencies: `tinyec` and `crcmod` are gone (both unmaintained, and neither has prebuilt
   wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
   and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded

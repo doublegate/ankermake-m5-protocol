@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
-.PHONY: update diff test check install-tools bundle-linux clean
+.PHONY: update diff test check install-tools bundle-linux clean lock lock-check
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
@@ -21,6 +21,18 @@ check:
 bundle-linux:
 	@$(PYINSTALLER) --noconfirm --clean packaging/pyinstaller/ankerctl.spec
 	@tar -C dist -czf dist/ankerctl-linux-amd64.tar.gz ankerctl
+
+# requirements.lock pins every runtime package (transitive ones too) for CI, Docker, release
+# bundles and the Pi. Regenerate it after editing requirements.txt; CI fails when it is stale.
+UV ?= uv
+LOCK_ARGS = pip compile requirements.txt --universal --python-version 3.13 --annotation-style line \
+	--custom-compile-command "make lock" --quiet
+
+lock:
+	$(UV) $(LOCK_ARGS) -o requirements.lock
+
+lock-check:
+	@$(UV) $(LOCK_ARGS) | diff -u requirements.lock - && echo "requirements.lock is current"
 
 install-tools:
 	git submodule update --init

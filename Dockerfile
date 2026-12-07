@@ -4,8 +4,8 @@ FROM python:3.13-trixie AS build-env
 COPY .docker-os-detect /tmp/docker-os-detect
 RUN sh /tmp/docker-os-detect
 
-# Copy the requirements file
-COPY requirements.txt .
+# Copy the lock file: every runtime package at the version CI tested
+COPY requirements.lock .
 
 # Disable warning about running as "root"
 ENV PIP_ROOT_USER_ACTION=ignore
@@ -14,8 +14,7 @@ ENV PIP_ROOT_USER_ACTION=ignore
 ENV PIP_NO_CACHE_DIR=1
 
 # Install the dependencies
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
+RUN pip install -r requirements.lock
 
 # Second stage: runtime environment
 FROM python:3.13-slim-trixie
