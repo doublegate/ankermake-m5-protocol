@@ -43,10 +43,45 @@ venv/
 env/
 ENV/
 
-# Scratch dir the camera/timelapse paths write into. Eight stray .jpg files are
-# already tracked under .tmp/ from upstream; this rule stops more accumulating.
+# Scratch dir the camera/timelapse paths write into (eight stray, empty .jpg files
+# committed under .tmp/ upstream were removed from tracking).
 .tmp/
 
 # Offline MQTT broker — generated certs (run offline/setup-certs.sh to regenerate)
 offline/mosquitto/certs/*.pem
 offline/mosquitto/certs/*.srl
+
+# ankerctl's runtime data and secrets, should a config directory or a copy of one end up
+# in the working tree: printer keys and cloud token (default.json), the web API key
+# (api_key.json), tokens, databases, `config export` archives and the G-code archive.
+# The config manager's in-progress (.tmp-<pid>) and quarantined (.corrupt-<time>) copies
+# hold the same secrets.
+default.json
+default.json.*
+api_key.json
+api_key.json.*
+camera_token.key
+flask_secret.key
+*.key
+*.db
+*.db-wal
+*.db-shm
+*.db.corrupt-*
+gcode_archive/
+ankerctl-backup*.zip
+backup-*.zip
+# Host state and secrets (deployment): env file, Wi-Fi profiles, Tailscale and SSH
+# identities, encrypted state archives, git bundles, passphrase files.
+ankerctl.env
+ankerctl.env.bak*
+*.nmconnection
+tailscaled.state
+ssh_host_*_key
+ssh_host_*_key.pub
+id_rsa
+id_ecdsa
+id_ed25519
+*.gpg
+pi-state-*
+*.bundle
+*passphrase*

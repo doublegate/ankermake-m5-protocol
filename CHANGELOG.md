@@ -48,6 +48,12 @@ point at that repository. 1.11.2 is the first release of this fork
   0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
   which transwarp needs but does not declare). `make install-tools` installs it. Do not
   install `transwarp` from PyPI: that name belongs to an unrelated project.
+- `.gitignore` keeps ankerctl's runtime secrets and data out of commits should a config
+  directory land in the working tree: `default.json`, `api_key.json` and their `.tmp-*` /
+  `.corrupt-*` copies, key files, databases (including quarantined ones), `config export`
+  archives and the G-code archive, plus deployment state (env files, Wi-Fi profiles,
+  Tailscale and SSH identities, encrypted archives, bundles). Eight empty scratch images
+  under `.tmp/` are no longer tracked.
 
 ### Fixed
 
