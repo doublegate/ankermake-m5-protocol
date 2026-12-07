@@ -4,8 +4,10 @@ import struct
 import string
 import hashlib
 import logging as log
+import heapq
 import time
 
+from collections import deque
 from enum import Enum
 from threading import Thread, Event, Lock, Condition
 from socket import AF_INET
@@ -224,13 +226,19 @@ class Wire:
             return False
 
 
+def _debug_enabled():
+    # Packet logging runs once per UDP packet (about 1,500/s during 720p video); building the
+    # message string only when DEBUG is on keeps that cost out of production.
+    return log.getLogger().isEnabledFor(log.DEBUG)
+
+
 class Channel:
 
     def __init__(self, index, max_in_flight=64, max_age_warn=128):
         self.index = index
         self.rxqueue = {}
-        self.txqueue = []
-        self.backlog = []
+        self.txqueue = []  # heap of (deadline, index, data): in flight, awaiting ACK
+        self.backlog = deque()  # (deadline, index, data) not yet in flight, in send order
         self.rx_ctr = CyclicU16(0)
         self.tx_ctr = CyclicU16(0)
         self.tx_ack = CyclicU16(0)
@@ -251,7 +259,10 @@ class Channel:
         # _tx_lock: reset_tx() clears this state from other threads
         with self._tx_lock:
             # remove all ACKed packets from transmission queue
-            self.txqueue = [tx for tx in self.txqueue if tx[1] not in acks]
+            if self.txqueue:
+                acked = acks if isinstance(acks, (set, frozenset)) else set(acks)
+                self.txqueue = [tx for tx in self.txqueue if tx[1] not in acked]
+                heapq.heapify(self.txqueue)
 
             # record any ACKs that are not yet confirmed
             for ack in acks:
@@ -259,9 +270,15 @@ class Channel:
                     self.acks.add(ack)
 
             # update tx_ack step by step
+            advanced = False
             while self.tx_ack in self.acks:
                 self.acks.remove(self.tx_ack)
                 self.tx_ack += 1
+                advanced = True
+
+        if advanced:
+            # a blocking write() waits for exactly this
+            self.event.set()
 
     def rx_drw(self, index, data):
         # drop any packets we have already recieved
@@ -324,32 +341,29 @@ class Channel:
         return True
 
     def poll(self):
-        # signal event to make blocking reads check status again
-        self.event.set()
+        # Writers are woken by rx_ack() and reset_tx(), the only places tx_ack moves.
+        # Nothing queued (7 of 8 channels, nearly always): skip the lock and the clock. The
+        # service polls every channel once per received packet, so this is the hot case.
+        if not self.txqueue and not self.backlog:
+            return []
 
         with self._tx_lock:
             txq = self.txqueue
-
-            if self.backlog and len(txq) < self.max_in_flight:
-                while self.backlog and len(txq) < self.max_in_flight:
-                    txq.append(self.backlog.pop(0))
-
-                # sort list to make sure oldest deadline is first
-                txq.sort()
+            backlog = self.backlog
+            while backlog and len(txq) < self.max_in_flight:
+                heapq.heappush(txq, backlog.popleft())
 
             res = []
+            due = []
             now = time.monotonic()
-
-            retransmitted = False
             while txq and txq[0][0] < now:
-                deadline, index, pkt = txq.pop(0)
-                res.append(PktDrw(chan=self.index, index=index, data=pkt))
-                txq.append((deadline + self.timeout, index, pkt))
-                retransmitted = True
+                due.append(heapq.heappop(txq))
 
-            if retransmitted:
-                # restore deadline ordering after appending rescheduled packets
-                txq.sort()
+            # Each due packet goes out once per poll and is due again one interval from now;
+            # rescheduling from its old deadline resent it in a burst after a stall.
+            for _deadline, index, pkt in due:
+                res.append(PktDrw(chan=self.index, index=index, data=pkt))
+                heapq.heappush(txq, (now + self.timeout, index, pkt))
 
         # the returned chunks will be (re)transmitted
         return res
@@ -387,7 +401,7 @@ class Channel:
         if block and timeout is not None:
             deadline = time.monotonic() + timeout
 
-        while block:
+        while block and not self.tx_ack >= tx_ctr_done:
             # if doing a blocking write, loop on self.event until we have
             # received acknowledgment of our data
             if deadline is not None:
@@ -614,7 +628,8 @@ class AnkerPPPPBaseApi(Thread):
         if self.dumper:
             self.dumper.rx(data, self.addr)
         msg = Message.parse(data)[0]
-        log.debug(f"RX <--  {str(msg)[:128]}")
+        if _debug_enabled():
+            log.debug("RX <--  %.128s", msg)
         return msg
 
     def send(self, pkt, addr=None):
@@ -624,8 +639,8 @@ class AnkerPPPPBaseApi(Thread):
         resp = pkt.pack()
         if self.dumper:
             self.dumper.tx(resp, self.addr)
-        msg = Message.parse(resp)[0]
-        log.debug(f"TX  --> {str(msg)[:128]}")
+        if _debug_enabled():
+            log.debug("TX  --> %.128s", pkt)
         self.sock.sendto(resp, addr or self.addr)
 
     def send_xzyh(self, data, cmd, chan=0, unk0=0, unk1=0, sign_code=0, unk3=0, dev_type=0, block=True, timeout=None):

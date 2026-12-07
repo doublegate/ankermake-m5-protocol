@@ -34,6 +34,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **PPPP packet handling costs half the CPU** (T-05.1-01, T-05.1-02). Sending no longer
+  re-parses every outgoing packet, and packets are formatted for the log only when DEBUG is
+  on. Idle channels skip their lock and clock on every poll. Channel queues use a deque and a
+  heap instead of `list.pop(0)` and re-sorting. Measured with `benchmarks/bench_pppp_hotpath.py`
+  on a workstation: a simulated 720p stream 35.9 -> 17.7 µs of CPU per packet, `send` 12.9 ->
+  5.1 µs, `recv` 8.7 -> 4.8 µs, idle poll 8.1 -> 2.8 µs, draining a 50 MiB backlog 489 -> 201 ms.
 - paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
   clients (the version 1 API is deprecated); connection failures now name the MQTT reason
   (for example "Not authorized") instead of a bare number.
@@ -92,6 +98,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **No retransmission burst after a stall.** When packets were overdue by several intervals,
+  one poll resent each of them repeatedly (about 20 times after a 10 s stall), because a resent
+  packet was rescheduled from its old deadline. Each due packet now goes out once per poll and
+  is due again one interval later.
 - **SQLite connections are always closed.** A store opened over a corrupt file left its
   failed connection to the garbage collector (now closed right after the files are
   quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
