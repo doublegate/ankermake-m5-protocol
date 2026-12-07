@@ -1,5 +1,6 @@
 import logging as log
 import contextlib
+import copy
 import json
 import os
 import re
@@ -37,12 +38,15 @@ class BaseConfigManager:
             self._classes = {t.__name__: t for t in classes}
         else:
             self._classes = []
+        # name -> (file identity, parsed value). Requests open the config several times each;
+        # parsing it once per change of the file, and copying it out, is ~4x cheaper (T-05.2-01).
+        self._cache = {}
         dirs.user_config_path.mkdir(exist_ok=True, parents=True)
         os.chmod(dirs.user_config_path, 0o700)
 
     @contextlib.contextmanager
-    def _borrow(self, value, write, default=None):
-        pr = self.load(value, default)
+    def _borrow(self, value, write, default=None, default_factory=None):
+        pr = self.load(value, default, default_factory=default_factory)
         yield pr
         if write:
             self.save(value, pr)
@@ -73,22 +77,38 @@ class BaseConfigManager:
         data["__type__"] = type(val).__name__
         return data
 
-    def load(self, name, default):
+    def load(self, name, default=None, *, default_factory=None):
+        """The parsed file, or the default when it is missing or corrupt.
+
+        Parsed values are cached per file identity (inode, size, mtime), so a write by this
+        process, another process or an editor is seen on the next load. Every call returns its
+        own deep copy: callers may change what they get without touching the cache.
+        """
         path = self.config_path(name)
-        if not path.exists():
-            return default
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            self._cache.pop(name, None)
+            return default_factory() if default_factory is not None else default
+        identity = (st.st_ino, st.st_size, st.st_mtime_ns)
+        cached = self._cache.get(name)
+        if cached is not None and cached[0] == identity:
+            return copy.deepcopy(cached[1])
 
         try:
             with path.open() as f:
-                return json.load(f, object_hook=self._load_json)
+                value = json.load(f, object_hook=self._load_json)
+            self._cache[name] = (identity, value)
+            return copy.deepcopy(value)
         except (json.JSONDecodeError, UnicodeDecodeError) as err:
+            self._cache.pop(name, None)
             corrupt_path = path.with_name(f"{path.name}.corrupt-{int(datetime.now().timestamp())}")
             log.critical(f"Config file {path} is corrupt ({err}); moving aside to {corrupt_path} and using defaults")
             try:
                 path.rename(corrupt_path)
             except OSError as rename_err:
                 log.critical(f"Failed to move aside corrupt config file {path}: {rename_err}")
-            return default
+            return default_factory() if default_factory is not None else default
 
     def save(self, name, value):
         path = self.config_path(name)
@@ -96,6 +116,7 @@ class BaseConfigManager:
         tmp_path.write_text(json.dumps(value, default=self._save_json, indent=2) + "\n")
         tmp_path.chmod(0o600)
         os.replace(tmp_path, path)
+        self._cache.pop(name, None)
 
 
 class AnkerConfigManager(BaseConfigManager):
@@ -104,7 +125,7 @@ class AnkerConfigManager(BaseConfigManager):
         return self._borrow("default", write=True)
 
     def open(self):
-        return self._borrow("default", write=False, default=Config(account=None, printers=[]))
+        return self._borrow("default", write=False, default_factory=lambda: Config(account=None, printers=[]))
 
     def get_api_key(self):
         """Load the API key from config. Returns None if not set."""
@@ -122,6 +143,7 @@ class AnkerConfigManager(BaseConfigManager):
         path = self.config_path("api_key")
         if path.exists():
             path.unlink()
+        self._cache.pop("api_key", None)
 
 
 API_KEY_MIN_LENGTH = 16

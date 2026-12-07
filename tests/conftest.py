@@ -37,3 +37,14 @@ def _close_stores_created_by_the_test(monkeypatch):
             store.close()
         except Exception:  # a test may have closed or broken it on purpose
             pass
+
+
+@pytest.fixture(autouse=True)
+def _fresh_ffmpeg_lookup():
+    """web._ffmpeg_path() caches its lookup; a test that stubs shutil.which must not see the
+    result of an earlier test."""
+    import web
+
+    web._ffmpeg_path_cache_clear()
+    yield
+    web._ffmpeg_path_cache_clear()
