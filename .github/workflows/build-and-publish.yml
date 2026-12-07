@@ -31,8 +31,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest==8.4.2
+          python -m pip install -r requirements.lock "$(grep '^pytest==' requirements-dev.txt)"
 
       - name: Run checks
         run: make PYTHON=python check
@@ -237,13 +236,12 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            requirements.lock
             requirements-dev.txt
 
       - name: Install bundling dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt "pyinstaller<7"
+          python -m pip install -r requirements.lock "pyinstaller<7"
 
       - name: Build native bundle
         run: python -m PyInstaller --noconfirm --clean packaging/pyinstaller/ankerctl.spec

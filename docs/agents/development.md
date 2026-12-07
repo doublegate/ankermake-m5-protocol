@@ -47,7 +47,7 @@ docker compose up
 
 ```bash
 # Install Python dependencies
-pip install -r requirements.txt
+pip install -r requirements.lock   # exact versions CI tests; requirements.txt holds the direct pins
 
 # For development (includes additional tools)
 pip install -r requirements-dev.txt

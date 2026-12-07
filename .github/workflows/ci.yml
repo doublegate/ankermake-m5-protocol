@@ -47,17 +47,34 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            requirements.lock
             requirements-dev.txt
             pyproject.toml
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest==8.4.2
+          python -m pip install -r requirements.lock "$(grep '^pytest==' requirements-dev.txt)"
 
       - name: Run checks
         run: make PYTHON=python check
+
+  lock:
+    name: Lock file is current
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Check requirements.lock against requirements.txt
+        run: |
+          python -m pip install uv==0.13.10
+          make lock-check
 
   docker-build:
     name: Docker Build
