@@ -52,15 +52,21 @@ offline/mosquitto/certs/*.pem
 offline/mosquitto/certs/*.srl
 
 # ankerctl's runtime data and secrets, should a config directory or a copy of one end up
-# in the working tree: printer keys and cloud token (default.json), tokens, databases,
-# `config export` archives and the G-code archive.
+# in the working tree: printer keys and cloud token (default.json), the web API key
+# (api_key.json), tokens, databases, `config export` archives and the G-code archive.
+# The config manager's in-progress (.tmp-<pid>) and quarantined (.corrupt-<time>) copies
+# hold the same secrets.
 default.json
+default.json.*
+api_key.json
+api_key.json.*
 camera_token.key
 flask_secret.key
 *.key
 *.db
 *.db-wal
 *.db-shm
+*.db.corrupt-*
 gcode_archive/
 ankerctl-backup*.zip
 backup-*.zip
