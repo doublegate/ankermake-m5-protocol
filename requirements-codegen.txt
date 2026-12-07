@@ -1,0 +1,8 @@
+# Code generator for libflagship/{amtypes,mqtt,pppp}.py and static/libflagship.js
+# (make update / make diff). transwarp is pinned to tag 0.12.0, the same commit as the
+# transwarp/ submodule. Never install "transwarp" from PyPI: that name belongs to an
+# unrelated 2015 web framework. transwarp does not declare its dependencies, so Mako and
+# lxml are listed here.
+transwarp @ git+https://github.com/chrivers/transwarp.git@2393480cd91e4c324c924267bb86fe95b4686beb
+Mako==1.4.3
+lxml==6.2.1
