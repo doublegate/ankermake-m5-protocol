@@ -24,7 +24,7 @@ bundle-linux:
 
 install-tools:
 	git submodule update --init
-	pip install ./transwarp
+	$(PYTHON) -m pip install -r requirements-codegen.txt
 
 clean:
 	@find -name '*~' -o -name '__pycache__' -print0 | xargs -0 rm -rfv

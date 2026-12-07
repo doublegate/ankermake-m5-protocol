@@ -41,6 +41,10 @@ point at that repository. 1.11.2 is the first release of this fork
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
+- Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
+  0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
+  which transwarp needs but does not declare). `make install-tools` installs it. Do not
+  install `transwarp` from PyPI: that name belongs to an unrelated project.
 
 ### Fixed
 
