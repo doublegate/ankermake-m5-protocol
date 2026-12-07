@@ -480,6 +480,7 @@ class _SharedMjpegStream:
         self._done = False
         self._closing = False
         self.subscribers = 0
+        self.generation = 0  # bumped on every subscribe and last-viewer release (registry lock)
         threading.Thread(target=self._pump, daemon=True, name="shared-mjpeg").start()
 
     @property
@@ -563,21 +564,29 @@ class MjpegShareRegistry:
                 stream = _SharedMjpegStream(self, key, opener(), frame_timeout=self._frame_timeout)
                 self._streams[key] = stream
             stream.subscribers += 1
+            stream.generation += 1  # any pending grace timer is now stale
         return MjpegSubscription(self, stream)
 
     def _release(self, stream):
         with self._lock:
             stream.subscribers -= 1
-            idle = stream.subscribers <= 0
-        if idle:
-            timer = threading.Timer(self._grace, self._stop_if_idle, args=(stream,))
-            timer.daemon = True
-            timer.start()
-
-    def _stop_if_idle(self, stream):
-        with self._lock:
             if stream.subscribers > 0:
                 return
+            stream.generation += 1
+            generation = stream.generation
+        timer = threading.Timer(self._grace, self._stop_if_idle, args=(stream, generation))
+        timer.daemon = True
+        timer.start()
+
+    def _stop_if_idle(self, stream, generation):
+        # Decide and retire in one step: once the stream leaves the registry, a viewer arriving
+        # now starts a fresh ffmpeg instead of attaching to this one while it is stopped. A timer
+        # from an earlier departure finds a newer generation and leaves the stream alone.
+        with self._lock:
+            if stream.subscribers > 0 or stream.generation != generation:
+                return
+            if self._streams.get(stream.key) is stream:
+                del self._streams[stream.key]
         stream.close()
 
     def _forget(self, stream):

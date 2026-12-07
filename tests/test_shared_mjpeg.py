@@ -219,3 +219,42 @@ def test_ffmpeg_is_reaped_before_viewers_see_the_end(registry):
     frames = list(sub.frames())
     assert frames
     assert proc.terminated.is_set()
+
+
+def test_an_older_grace_timer_does_not_cut_a_later_grace_period_short():
+    """Leave, come back, leave again: only the latest departure's timer may stop ffmpeg."""
+    registry = MjpegShareRegistry(grace=0.3, frame_timeout=1.0)
+    proc = FakeFfmpeg()
+    registry.acquire("k", lambda: proc).release()  # timer A: fires at 0.3 s
+    time.sleep(0.1)
+    sub = registry.acquire("k", lambda: FakeFfmpeg())  # same stream again
+    time.sleep(0.1)
+    sub.release()  # timer B: fires at 0.5 s
+    time.sleep(0.25)  # 0.45 s: timer A has fired, B has not
+    assert not proc.terminated.is_set()
+    assert proc.terminated.wait(1)
+
+
+def test_a_viewer_arriving_while_an_idle_stream_closes_gets_a_live_stream():
+    """The idle check and the retirement are one step: a connect racing the close starts a
+    fresh ffmpeg instead of attaching to the one being stopped."""
+    registry = MjpegShareRegistry(grace=0.05, frame_timeout=1.0)
+    first = FakeFfmpeg()
+    sub = registry.acquire("k", lambda: first)
+    stream = registry._streams["k"]
+    late = {}
+    real_close = stream.close
+
+    def close_with_a_racing_connect():
+        late["sub"] = registry.acquire("k", lambda: FakeFfmpeg())  # arrives mid-retirement
+        real_close()
+
+    stream.close = close_with_a_racing_connect
+    sub.release()
+    deadline = time.monotonic() + 2
+    while "sub" not in late and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "sub" in late
+    assert first.terminated.wait(1)
+    assert len(_take(late["sub"], 2)) == 2  # the newcomer streams on a live ffmpeg
+    late["sub"].release()
