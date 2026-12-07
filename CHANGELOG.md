@@ -34,6 +34,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **Faster print history** (T-05.3-01, T-05.3-02). A history page checks each archive with one
+  `lstat()` instead of four `realpath()` calls and two `exists()`, and reads one printer's rows in
+  order from a new `(printer_index, id)` index (schema version 3) instead of sorting every matching
+  row; `idx_task_id`, redundant with the task/printer index, is dropped. Pruning finds the cut-off
+  with one index seek, and a print start skips its prune while another one runs. Measured with
+  `benchmarks/bench_history.py`: a page 1.2 -> 0.30 ms at 500 rows and 2.4 -> 0.32 ms at 5,000
+  (no longer growing with the history), a no-op prune 10.6 -> 6.8 ms at 5,000 rows. Writes per
+  print grow slightly (33 -> 37 KiB of WAL).
 - **Lighter web requests** (T-05.2-01..04). The configuration is parsed once per change of
   `default.json` and copied out per caller, so steady-state requests no longer read it (were 1-2
   reads each); config-reading routes are 1.3-1.55x faster (`benchmarks/bench_web_requests.py`).
@@ -106,6 +114,8 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- A directory whose name matches a history entry's archive no longer counts as a reprintable
+  archive; only a regular file does.
 - **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
   not be reached, the upload route kept the error, and through it the whole uploaded file, until
   the next garbage-collection pass (measured on a Pi: ~45 MB after a 45 MiB upload). The error is
