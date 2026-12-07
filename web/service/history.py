@@ -196,6 +196,24 @@ class PrintHistory:
                 conn.rollback()
                 raise
 
+    @contextlib.contextmanager
+    def _read_snapshot(self, conn):
+        """Make the statements inside one read transaction, so they all see the same snapshot.
+
+        Every printer has its own PrintHistory (and lock) on the shared database; without this,
+        another printer could commit between a page's statements and shift its rows. In WAL
+        mode the snapshot is taken at the first read and never blocks a writer.
+        """
+        began = False
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+            began = True
+        try:
+            yield
+        finally:
+            if began and conn.in_transaction:
+                conn.commit()
+
     def close(self):
         """Close the persistent connection. Call from worker_stop / teardown."""
         with self._lock:
@@ -777,7 +795,7 @@ class PrintHistory:
         legacy rows that predate the printer_index column. None returns all.
         """
         with self._lock:
-            with self._connect() as conn:
+            with self._connect() as conn, self._read_snapshot(conn):
                 if printer_index is None:
                     rows = conn.execute(
                         f"SELECT {_HISTORY_SELECT} FROM print_history ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
@@ -883,7 +901,7 @@ class PrintHistory:
         rows that have no printer_index.
         """
         with self._lock:
-            with self._connect() as conn:
+            with self._connect() as conn, self._read_snapshot(conn):
                 if printer_index is None:
                     return conn.execute("SELECT COUNT(*) FROM print_history").fetchone()[0]
                 # Two index counts instead of an OR across the index.

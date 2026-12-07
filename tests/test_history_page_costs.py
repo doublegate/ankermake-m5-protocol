@@ -195,3 +195,48 @@ def test_only_one_prune_runs_at_a_time(hist, monkeypatch):
     release.set()
     t.join(2)
     assert runs == [1]
+
+
+class _WriteBetweenStatements:
+    """A connection proxy that lets another printer commit after the first statement."""
+
+    def __init__(self, conn, other_write):
+        self._conn = conn
+        self._other_write = other_write
+        self._calls = 0
+
+    def execute(self, *args, **kwargs):
+        result = self._conn.execute(*args, **kwargs)
+        self._calls += 1
+        if self._calls == 1:
+            self._other_write()
+        return result
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_a_page_is_one_snapshot_even_when_another_printer_writes(tmp_path):
+    """Printers share the database but not a lock: a commit between the page's statements must
+    not shift the legacy offset (a skipped or repeated row)."""
+    db = str(tmp_path / "shared.db")
+    p0 = PrintHistory(db_path=db, max_entries=1000, retention_days=0, printer_index=0)
+    p1 = PrintHistory(db_path=db, max_entries=1000, retention_days=0, printer_index=1)
+    try:
+        for _ in range(6):
+            _insert(p0, None, printer_index=0)
+        for _ in range(6):
+            _insert(p0, None, printer_index=None)
+        # Offset 7 lies past the 6 printer rows, so the legacy offset comes from the count: 7 - 6 = 1.
+        expected = [e["id"] for e in p0.get_history(limit=4, offset=7, printer_index=0)]
+
+        def other_printer_commits():
+            _insert(p1, None, printer_index=0)  # e.g. a row re-scoped to printer 0 by another process
+
+        with p0._lock, p0._connect() as conn, p0._read_snapshot(conn):
+            proxy = _WriteBetweenStatements(conn, other_printer_commits)
+            got = [r["id"] for r in p0._scoped_page(proxy, 0, 4, 7)]
+        assert got == expected
+    finally:
+        p0.close()
+        p1.close()
