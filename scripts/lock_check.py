@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Check that requirements.lock agrees with requirements.txt.
+
+The lock is re-resolved into a temporary copy of itself, so uv keeps the locked versions as
+preferences: the check fails when requirements.txt and the lock disagree (a pin changed, a
+package was added or removed), not merely because a newer transitive release exists.
+
+    python scripts/lock_check.py        # what `make lock-check` and CI run
+"""
+
+from __future__ import annotations
+
+import difflib
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LOCK = ROOT / "requirements.lock"
+# Keep in step with LOCK_ARGS in the Makefile.
+ARGS = [
+    "pip", "compile", "requirements.txt", "--universal", "--python-version", "3.13",
+    "--annotation-style", "line", "--custom-compile-command", "make lock", "--quiet",
+]  # fmt: skip
+
+
+def main() -> int:
+    uv = shutil.which("uv")
+    if uv is None:
+        sys.exit("uv is not installed (pip install uv)")
+    with tempfile.TemporaryDirectory() as tmp:
+        candidate = Path(tmp) / "requirements.lock"
+        shutil.copyfile(LOCK, candidate)
+        result = subprocess.run(
+            [uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False
+        )
+        if result.returncode != 0:
+            return result.returncode
+        want, got = LOCK.read_text().splitlines(), candidate.read_text().splitlines()
+    if want == got:
+        print("requirements.lock is consistent with requirements.txt")
+        return 0
+    sys.stdout.writelines(
+        f"{line}\n"
+        for line in difflib.unified_diff(
+            want, got, "requirements.lock", "resolved", lineterm=""
+        )
+    )
+    print("requirements.lock is out of date: run `make lock` and commit it")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
