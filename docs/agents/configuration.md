@@ -13,6 +13,35 @@ Config storage, environment variables and Docker deployment detail moved verbati
 
 - `login.json` and configuration files contain sensitive tokens
 - The `config show` command redacts sensitive values (user_id, auth_token)
+- `config export --output FILE [--encrypt]` writes one archive (`default.json`, `history.db`,
+  `filament.db`) with mode 0600; it refuses to overwrite a file. Databases are taken with the
+  SQLite online backup API. The passphrase comes from a hidden prompt or
+  `ANKERCTL_BACKUP_PASSPHRASE`, never from the command line. Archive format: `cli/backup.py`.
+  Which fields are cloud-issued: `docs/agents/cloud-issued-credentials.md`.
+- Restore is all or nothing: every database must be non-empty, pass `PRAGMA quick_check` and
+  hold its table (`print_history`, `filaments`); the config must be a well-formed `Config`
+  (account `None` or region us/eu, every printer a `Printer` with a 16/24/32-byte MQTT key).
+  Databases are staged, the replaced state is saved, then switched; on failure the switched
+  databases are put back (each one attempted; the error lists any that could not be) and the
+  error names the `backups/` archive. A live database SQLite cannot read, a missing one, or a
+  symlink (never followed) is replaced as a file: written and fsynced beside it as 0600, renamed
+  over it, and only then are stale `-wal`/`-shm`/`-journal` files removed.
+- `config import --input FILE [--yes]` restores such an archive without any cloud call. It
+  validates the manifest checksums, the config and each database (`PRAGMA quick_check`) before
+  touching anything, asks before replacing an existing config, and saves the replaced state to
+  `backups/pre-import-<time>.zip` (0600, directory 0700). Databases are written back through the
+  SQLite backup API, so a running web server's open connections see the restored data; a
+  database the archive does not contain is left as it is.
+- Hostile archives: only the exporter's scrypt range is accepted (N 2^14..2^16, r <= 8, p = 1,
+  at most 64 MiB), checked before any key derivation; at most 64 MB packed and 64 MB unpacked
+  in total; only the four known member names, each once. The web endpoints run one export or
+  restore at a time and answer 429 while one is running.
+- `config manual` builds the config from values the user holds, with no cloud call
+  (`cli.config.build_manual_config`). Formats: SN 8-32 letters/digits; MQTT key 32/48/64 hex
+  digits (an AES key); DUID `PREFIX-123456-CHECK` (up to 7, exactly 6, up to 5); PPPP key 8-128
+  characters without spaces; IP an IPv4 unicast address (optional); user ID letters, digits,
+  `-`, `_` (optional); region `us`/`eu`; model M5/M5C. `auth_token` stays empty, which marks a
+  config without a cloud account. Errors name the field, never the value.
 
 ### Environment Variables
 
@@ -33,6 +62,16 @@ UPLOAD_MAX_FORM_PARTS        # Max multipart form parts (default: 20)
 ANKERCTL_API_KEY       # API key for write-operation auth (unset = no auth)
                        # Takes precedence over key stored in config file
 ANKERCTL_MQTT_CA_CERT  # CA cert path for local MQTT broker TLS verification (same as --mqtt-ca-cert)
+ANKERCTL_CAMERA_TOKEN  # Camera-only credential (?camera_token=) for clients that can only authenticate
+                       # through a URL, such as Home Assistant's MJPEG camera. Opens the camera
+                       # stream, frame, unsaved snapshot and /video, nothing else. Default: generated
+                       # once into <config dir>/camera_token.key (mode 0600)
+ANKERCTL_TRUST_PROXY=0 # 1/true: trust one reverse-proxy hop (X-Forwarded-For/Proto/Host). Set it only
+                       # when ankerctl is reachable solely through that proxy; the session cookie
+                       # then defaults to Secure and the wrong-key lockout sees each client
+ANKERCTL_ALLOWED_HOSTS= # Without an API key, only IP addresses and local names (.local, .lan, .ts.net, ...)
+                        # are accepted as Host (DNS rebinding protection); comma-separated extra names.
+                        # Ignored once an API key is set
 
 # --- Feature Flags ---
 ANKERCTL_ENV_OVERRIDES_CONFIG=0  # 1/true/yes: a set TIMELAPSE_*, HA_MQTT_* or FILAMENT_* (config-backed)

@@ -16,6 +16,7 @@ from os import path, environ
 from rich import print  # you need python3
 from tqdm import tqdm
 
+import cli.backup
 import cli.config
 import cli.model
 import cli.logfmt
@@ -575,7 +576,7 @@ def _find_login_file():
 @main.group("config", help="View and update configuration")
 @click.pass_context
 def config(ctx):
-    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login"}:
+    if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login", "export", "manual"}:
         return
 
     env = ctx.obj
@@ -610,14 +611,27 @@ def config_decode(env, fd, show_secrets):
 
 @config.command("import")
 @click.argument("fd", required=False, type=click.File("rb"), metavar="path/to/login.json")
+@click.option("--input", "-i", "backup_file", type=click.File("rb"), default=None,
+              help="Restore a 'config export' archive instead (no cloud call)")
+@click.option("--yes", "-y", is_flag=True, help="With --input: replace an existing configuration without asking")
 @pass_env
-def config_import(env, fd):
+def config_import(env, fd, backup_file, yes):
     """
     Import printer and account information from login.json or slicer cache
 
     When run without filename, attempt to auto-detect the slicer login cache in
     the default install location.
+
+    With --input, restore a backup made by 'config export' instead: no cloud call is made.
+    An existing configuration is replaced only after confirmation, and is kept first as an
+    archive in the config directory's backups/ folder.
     """
+
+    if backup_file is not None:
+        if fd is not None:
+            raise click.UsageError("Give either a login file or --input, not both")
+        _config_restore(env, backup_file, yes)
+        return
 
     if fd is None:
         fd = _find_login_file()
@@ -633,6 +647,106 @@ def config_import(env, fd):
     cli.config.import_config_from_server(env.config, cache, env.insecure)
 
     log.info("Finished import")
+
+
+def _backup_passphrase(confirm):
+    """Passphrase from ANKERCTL_BACKUP_PASSPHRASE, else a hidden prompt (never a CLI argument)."""
+    passphrase = environ.get(cli.backup.PASSPHRASE_ENVVAR)
+    if passphrase:
+        return passphrase
+    return click.prompt("Backup passphrase", hide_input=True, confirmation_prompt=confirm)
+
+
+@config.command("export")
+@click.option("--output", "-o", required=True, type=click.Path(dir_okay=False, writable=True),
+              help="Archive to create (refuses to overwrite an existing file)")
+@click.option("--encrypt", is_flag=True,
+              help=f"Encrypt with a passphrase (prompted, or from ${cli.backup.PASSPHRASE_ENVVAR})")
+@pass_env
+def config_export(env, output, encrypt):
+    """
+    Back up the configuration, print history and filament profiles to one archive.
+
+    The archive holds the printer keys the AnkerMake cloud issued; with it, 'config import
+    --input' restores a working setup without any cloud call. The databases are copied with
+    SQLite's online backup API, so exporting while the web server runs is safe. The file is
+    created with mode 0600. Without --encrypt the keys are stored in clear: keep the file safe.
+    """
+    passphrase = _backup_passphrase(confirm=True) if encrypt else None
+    try:
+        summary = cli.backup.export_backup(env.config.config_root, output, passphrase=passphrase)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err)) from err
+    log.info(f"Exported {', '.join(summary['files'])} to {output} "
+             f"({'encrypted' if summary['encrypted'] else 'NOT encrypted: it contains the printer keys'})")
+
+
+def _config_restore(env, backup_file, yes):
+    blob = backup_file.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+    passphrase = _backup_passphrase(confirm=False) if cli.backup.is_encrypted(blob) else None
+    exists = env.config.config_path("default").exists()
+    if exists and not yes:
+        click.confirm("Replace the current configuration? It is kept as an archive in backups/ first",
+                      abort=True)
+    try:
+        summary = cli.backup.restore(env.config, blob, passphrase=passphrase, overwrite=exists)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err)) from err
+    if summary["previous_backup"]:
+        log.info(f"Previous configuration saved to {summary['previous_backup']}")
+    log.info(f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
+             "Restart the web server (or use Setup -> Reload Services) to use it.")
+
+
+@config.command("manual")
+@click.option("--sn", required=True, help="Printer serial number")
+@click.option("--p2p-duid", "p2p_duid", required=True, metavar="PREFIX-123456-CHECK", help="PPPP device ID")
+@click.option("--ip", "ip_addr", default="", metavar="ADDR",
+              help="Printer LAN IPv4 address (optional: 'pppp lan-search' finds it)")
+@click.option("--region", default="us", type=click.Choice(["us", "eu"], case_sensitive=False), show_default=True,
+              help="Selects Anker's MQTT broker host")
+@click.option("--model", default="M5", type=click.Choice(["M5", "M5C"], case_sensitive=False), show_default=True)
+@click.option("--name", default="", help="Display name (default: the model name)")
+@click.option("--mqtt-key", "mqtt_key", prompt="MQTT key (hex)", hide_input=True,
+              help="MQTT key as hex; prompted for (hidden) when omitted")
+@click.option("--p2p-key", "p2p_key", prompt="PPPP key", hide_input=True,
+              help="PPPP (DSK) key, needed for the camera; prompted for (hidden) when omitted")
+@click.option("--user-id", "user_id", prompt="Account user ID (optional)", default="", show_default=False,
+              hide_input=True, help="Needed for the camera and Anker's MQTT broker")
+@click.option("--email", prompt="Account email (optional)", default="", show_default=False,
+              help="MQTT password on Anker's broker")
+@click.option("--yes", "-y", is_flag=True, help="Replace an existing configuration without asking")
+@pass_env
+def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p_key, user_id, email, yes):
+    """
+    Create the configuration from values you hold, with no AnkerMake cloud call.
+
+    For a printer whose keys you have (from a backup or an earlier 'config show'/export) when
+    the cloud login is unavailable. The secrets are prompted for with hidden input; avoid
+    passing them as options, which leaves them in shell history. An existing configuration is
+    replaced only after confirmation and is first saved to backups/ in the config directory.
+    """
+    try:
+        cfg = cli.config.build_manual_config(
+            sn=sn, mqtt_key=mqtt_key, p2p_duid=p2p_duid, p2p_key=p2p_key, ip_addr=ip_addr,
+            user_id=user_id, email=email, region=region, name=name, model=model,
+        )
+    except cli.config.ManualConfigError as err:
+        raise click.ClickException(f"Invalid {err}") from err
+    exists = env.config.config_path("default").exists()
+    if exists and not yes:
+        click.confirm("Replace the current configuration? It is kept as an archive in backups/ first",
+                      abort=True)
+    try:
+        previous = cli.config.save_manual_config(env.config, cfg, overwrite=exists)
+    except cli.backup.BackupError as err:
+        raise click.ClickException(str(err)) from err
+    if previous:
+        log.info(f"Previous configuration saved to {previous}")
+    if not user_id:
+        log.warning("No account user ID: live video will not start, and Anker's MQTT broker will "
+                    "refuse the connection (a local broker accepts it).")
+    log.info(f"Saved manual configuration for printer [{cfg.printers[0].sn}] (no cloud account)")
 
 
 @config.command("login")
@@ -733,8 +847,8 @@ def config_show(env):
             return
 
         log.info("Account:")
-        print(f"    user_id:    {cfg.account.user_id[:10]}...<REDACTED>")
-        print(f"    auth_token: {cfg.account.auth_token[:10]}...<REDACTED>")
+        print(f"    user_id:    {(cfg.account.user_id[:10] + '...<REDACTED>') if cfg.account.user_id else '(not set)'}")
+        print(f"    auth_token: {'<REDACTED>' if cfg.account.auth_token else '(none: no cloud account)'}")
         print(f"    email:      {cfg.account.email}")
         print(f"    region:     {cfg.account.region.upper()}")
         print(f"    country:    {'<REDACTED>' if cfg.account.country else ''}")

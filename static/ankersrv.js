@@ -229,11 +229,12 @@ $(function () {
      * @param {string} str
      * @returns {string} HTML-escaped string
      */
+    // Escapes all five HTML-significant characters. Serialising a text node through innerHTML
+    // (the previous approach) never escapes quotes, so values placed in quoted attributes could
+    // break out of them (SEC-01).
+    const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
     function escapeHtml(str) {
-        const node = document.createTextNode(String(str));
-        const div = document.createElement("div");
-        div.appendChild(node);
-        return div.innerHTML;
+        return String(str).replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
     }
 
     const HOME_CONSOLE_INITIAL_LIMIT = 200;
@@ -2390,6 +2391,107 @@ $(function () {
         })();
     });
 
+    // Backup export: the response is the encrypted archive, saved through a temporary link.
+    $("#config-export-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-export-form");
+            const btn = $("#exportConfig");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form.get(0))),
+                });
+                if (!resp.ok) {
+                    const data = await resp.json().catch(() => ({}));
+                    flash_message(`Export failed: ${httpErrorMessage(resp, data)}`, "danger");
+                    return;
+                }
+                const disposition = resp.headers.get("Content-Disposition") || "";
+                const match = /filename="([^"]+)"/.exec(disposition);
+                const url = URL.createObjectURL(await resp.blob());
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = match ? match[1] : "ankerctl-backup.ankerctl";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                $("#exportPassphrase").val("");
+                flash_message("Backup downloaded. Store it, and its passphrase, away from this machine.", "success");
+            } catch (err) {
+                flash_message(`Export failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
+    $("#config-import-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-import-form");
+            const btn = $("#importBackup");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new FormData(form.get(0)),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok && data.redirect) {
+                    document.location = data.redirect;
+                    return;
+                }
+                if (resp.status === 409 && data.confirm_required) {
+                    flash_message(
+                        "A configuration already exists. Tick \"Replace the current configuration\" to restore over it.",
+                        "warning",
+                    );
+                    return;
+                }
+                flash_message(`Restore failed: ${httpErrorMessage(resp, data)}`, "danger");
+            } catch (err) {
+                flash_message(`Restore failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
+    $("#config-manual-form").on("submit", function (e) {
+        e.preventDefault();
+        (async () => {
+            const form = $("#config-manual-form");
+            const btn = $("#manualSave");
+            btn.prop("disabled", true);
+            try {
+                const resp = await fetch(form.attr("action"), {
+                    method: "POST",
+                    body: new URLSearchParams(new FormData(form.get(0))),
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (resp.ok && data.redirect) {
+                    document.location = data.redirect;
+                    return;
+                }
+                if (resp.status === 409 && data.confirm_required) {
+                    flash_message(
+                        "A configuration already exists. Tick \"Replace the current configuration\" to save over it.",
+                        "warning",
+                    );
+                    return;
+                }
+                flash_message(`Manual configuration failed: ${httpErrorMessage(resp, data)}`, "danger");
+            } catch (err) {
+                flash_message(`Manual configuration failed: ${err}`, "danger");
+            } finally {
+                btn.prop("disabled", false);
+            }
+        })();
+    });
+
     $("#printer-lan-search-btn").on("click", async function () {
         const btn = $(this);
         const status = $("#printer-lan-search-result");
@@ -3431,7 +3533,7 @@ $(function () {
                 statusText += " Install ffmpeg to use the stream.";
             }
             if (integration.api_key_required) {
-                statusText += " API-key auth is active — the URLs above include your key.";
+                statusText += " API-key auth is active — replace YOUR_API_KEY in the URLs above with your key.";
             }
             statusEl.text(statusText);
         }
@@ -3779,11 +3881,20 @@ $(function () {
         return !!(pane && pane.classList.contains("show"));
     }
 
+    // Broken thumbnails are removed by one delegated listener (error events do not bubble, so it
+    // listens in the capture phase) instead of an inline onerror= handler, which the CSP blocks.
+    document.addEventListener("error", (event) => {
+        const target = event.target;
+        if (target instanceof HTMLImageElement && target.classList.contains("gcode-thumbnail-image")) {
+            target.remove();
+        }
+    }, true);
+
     function buildGCodeThumbnail(url, altText) {
         const safeAlt = escapeHtml(altText || "GCode thumbnail");
         const safeUrl = url ? escapeHtml(url) : "";
         const img = safeUrl
-            ? `<img src="${safeUrl}" alt="${safeAlt}" class="gcode-thumbnail-image" loading="lazy" onerror="this.remove()">`
+            ? `<img src="${safeUrl}" alt="${safeAlt}" class="gcode-thumbnail-image" loading="lazy">`
             : "";
         return (
             '<div class="gcode-thumbnail-shell">' +
@@ -6780,7 +6891,7 @@ $(function () {
             const safeMaterial = escapeHtml(p.material || "");
             const safeBrand = escapeHtml(p.brand || "");
             const safeId = parseInt(p.id, 10);
-            const dotColor = escapeHtml(p.color || "#FFFFFF");
+            const dotColor = /^#[0-9A-Fa-f]{6}$/.test(p.color || "") ? p.color : "#FFFFFF";
             const colorDot = `<span style="display:inline-block;width:1.1rem;height:1.1rem;border-radius:50%;background:${dotColor};border:1px solid #aaa;vertical-align:middle;box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08);"></span>`;
             const tr = document.createElement("tr");
             tr.innerHTML = `
@@ -6790,7 +6901,7 @@ $(function () {
                         <td class="text-muted small">${safeBrand}</td>
                         <td>${p.nozzle_temp_other_layer ?? p.nozzle_temp ?? "-"}&thinsp;°C</td>
                         <td>${p.bed_temp_other_layer ?? p.bed_temp ?? "-"}&thinsp;°C</td>
-                        <td>${p.filament_diameter}&thinsp;mm</td>
+                        <td>${escapeHtml(p.filament_diameter)}&thinsp;mm</td>
                         <td class="text-end" style="white-space:nowrap;">
                             <div class="d-flex gap-1 justify-content-end">
                                 <button class="btn btn-sm btn-outline-secondary filament-edit" data-id="${safeId}" title="Edit">

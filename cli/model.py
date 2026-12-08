@@ -76,6 +76,7 @@ def default_timelapse_config():
         ),
         "light": os.getenv("TIMELAPSE_LIGHT", None),
         "camera_source": os.getenv("TIMELAPSE_CAMERA_SOURCE", "follow"),
+        "per_printer": {},
     }
 
 
@@ -90,6 +91,9 @@ def default_home_assistant_config():
         "node_id": "ankermake_m5",
         "ha_base_url": os.getenv("HA_BASE_URL", ""),
         "ha_token": os.getenv("HA_TOKEN", ""),
+        # TLS to the Home Assistant MQTT broker (SEC-14); off by default for compatibility.
+        "mqtt_tls": os.getenv("HA_MQTT_TLS", "false").lower() in ("true", "1", "yes"),
+        "mqtt_ca_cert": os.getenv("HA_MQTT_CA_CERT", ""),
     }
 
 
@@ -393,3 +397,16 @@ class Config(Serialize):
 
     def __bool__(self):
         return bool(self.account)
+
+
+# Shown wherever a feature needs Anker's servers (T-03.3-03).
+CLOUD_REQUIRED = "requires the AnkerMake cloud"
+
+
+def has_cloud_account(cfg):
+    """True when the config came from a cloud login (it has an auth token).
+
+    A config from `config manual` has none; every LAN feature works without it.
+    """
+    account = getattr(cfg, "account", None) if cfg else None
+    return bool(account and getattr(account, "auth_token", ""))

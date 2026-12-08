@@ -1,11 +1,11 @@
 """Filament profile store backed by SQLite."""
 
 import contextlib
+import logging
 import os
 import re
 import sqlite3
 import threading
-import logging
 
 from cli.model import HOTEND_ALL_METAL_NOZZLE_MAX_C, HOTEND_BED_MAX_C
 from web.lib.sqlite_recovery import is_corruption, quarantine_database
@@ -16,17 +16,57 @@ log = logging.getLogger(__name__)
 _TEXT_FIELDS = {"name", "brand", "notes", "material", "color", "seam_position"}
 
 # M-1 equivalent: precompile XSS-strip regex at module load time.
-_SANITIZE_RE = re.compile(r'<[^>]{0,1000}>')
+_SANITIZE_RE = re.compile(r"<[^>]{0,1000}>")
 
 # Schema version — bump when adding columns or new indexes.
-_CURRENT_SCHEMA_VERSION = 1
+_CURRENT_SCHEMA_VERSION = 2
 
 
 def _sanitize_text(value):
-    """Strip HTML tags from a string value to prevent stored XSS."""
+    """Strip HTML tags from a string value to prevent stored XSS.
+
+    The tag regex is bounded (it was unbounded once and flagged as polynomial), so tags
+    longer than its limit survive it; removing every remaining ``<`` and ``>`` closes that gap.
+    The UI escapes on output as well; this is defence in depth.
+    """
     if isinstance(value, str):
-        return _SANITIZE_RE.sub('', value)
+        return _SANITIZE_RE.sub("", value).replace("<", "").replace(">", "")
     return value
+
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _validate_types(safe):
+    """Numeric fields must be finite numbers; ``color`` must be ``#rrggbb`` (SEC-01).
+
+    SQLite stores any value in a REAL column, so a string such as ``<img onerror=...>`` used to
+    be saved as a "diameter" and later rendered into the page.  Numeric strings are converted.
+    """
+    import math
+
+    for field, value in list(safe.items()):
+        if field in _TEXT_FIELDS or value is None:
+            continue
+        if isinstance(value, bool):
+            safe[field] = int(value)
+            continue
+        if isinstance(value, str):
+            text = value.strip()
+            try:
+                number = int(text) if re.fullmatch(r"[+-]?\d+", text) else float(text)
+            except ValueError:
+                raise ValueError(f"{field} must be a number") from None
+        elif isinstance(value, (int, float)):
+            number = value
+        else:
+            raise ValueError(f"{field} must be a number")
+        if isinstance(number, float) and not math.isfinite(number):
+            raise ValueError(f"{field} must be a finite number")
+        safe[field] = number
+    color = safe.get("color")
+    if color not in (None, "") and not (isinstance(color, str) and _HEX_COLOR_RE.match(color)):
+        raise ValueError("color must be a hex colour such as #FFFFFF")
 
 
 def _normalize_required_name(value):
@@ -107,26 +147,26 @@ CREATE TABLE IF NOT EXISTS filaments (
 # New columns added after initial release — used for ALTER TABLE migration.
 _MIGRATION_COLUMNS = [
     ("nozzle_temp_first_layer", "INTEGER DEFAULT 225"),
-    ("bed_temp_other_layer",    "INTEGER DEFAULT 60"),
-    ("bed_temp_first_layer",    "INTEGER DEFAULT 65"),
-    ("flow_rate",               "REAL DEFAULT 1.0"),
-    ("cooling_min_fan_speed",   "INTEGER DEFAULT 0"),
-    ("cooling_max_fan_speed",   "INTEGER DEFAULT 100"),
-    ("seam_position",           "TEXT DEFAULT 'aligned'"),
-    ("seam_gap",                "REAL DEFAULT 0.0"),
-    ("scarf_enabled",           "INTEGER DEFAULT 0"),
-    ("scarf_conditional",       "INTEGER DEFAULT 0"),
-    ("scarf_angle_threshold",   "INTEGER DEFAULT 155"),
-    ("scarf_length",            "REAL DEFAULT 20.0"),
-    ("scarf_steps",             "INTEGER DEFAULT 10"),
-    ("scarf_speed",             "INTEGER DEFAULT 100"),
-    ("retract_length",          "REAL DEFAULT 0.8"),
-    ("retract_speed",           "INTEGER DEFAULT 45"),
-    ("retract_lift_z",          "REAL DEFAULT 0.0"),
-    ("wipe_enabled",            "INTEGER DEFAULT 0"),
-    ("wipe_distance",           "REAL DEFAULT 1.5"),
-    ("wipe_speed",              "INTEGER DEFAULT 40"),
-    ("wipe_retract_before",     "INTEGER DEFAULT 0"),
+    ("bed_temp_other_layer", "INTEGER DEFAULT 60"),
+    ("bed_temp_first_layer", "INTEGER DEFAULT 65"),
+    ("flow_rate", "REAL DEFAULT 1.0"),
+    ("cooling_min_fan_speed", "INTEGER DEFAULT 0"),
+    ("cooling_max_fan_speed", "INTEGER DEFAULT 100"),
+    ("seam_position", "TEXT DEFAULT 'aligned'"),
+    ("seam_gap", "REAL DEFAULT 0.0"),
+    ("scarf_enabled", "INTEGER DEFAULT 0"),
+    ("scarf_conditional", "INTEGER DEFAULT 0"),
+    ("scarf_angle_threshold", "INTEGER DEFAULT 155"),
+    ("scarf_length", "REAL DEFAULT 20.0"),
+    ("scarf_steps", "INTEGER DEFAULT 10"),
+    ("scarf_speed", "INTEGER DEFAULT 100"),
+    ("retract_length", "REAL DEFAULT 0.8"),
+    ("retract_speed", "INTEGER DEFAULT 45"),
+    ("retract_lift_z", "REAL DEFAULT 0.0"),
+    ("wipe_enabled", "INTEGER DEFAULT 0"),
+    ("wipe_distance", "REAL DEFAULT 1.5"),
+    ("wipe_speed", "INTEGER DEFAULT 40"),
+    ("wipe_retract_before", "INTEGER DEFAULT 0"),
 ]
 
 _DEFAULTS = [
@@ -276,19 +316,226 @@ _DEFAULTS = [
     },
 ]
 
+# AnkerMake PLA+ profiles from AnkerMake/eufyMake Studio (stock 0.4 mm brass nozzle).
+# Seeded into new stores with the generics; added once to existing stores by schema migration v2.
+_ANKERMAKE_DEFAULTS = [
+    {
+        "name": "AnkerMake PLA+ Basic",
+        "brand": "AnkerMake",
+        "material": "PLA",
+        "color": "#FFFFFF",
+        "nozzle_temp_other_layer": 200,
+        "nozzle_temp_first_layer": 230,
+        "bed_temp_other_layer": 65,
+        "bed_temp_first_layer": 65,
+        "flow_rate": 1.0,
+        "filament_diameter": 1.75,
+        "pressure_advance": 0.0,
+        "max_volumetric_speed": 22.0,
+        "travel_speed": 150,
+        "perimeter_speed": 60,
+        "infill_speed": 80,
+        "cooling_enabled": 1,
+        "cooling_min_fan_speed": 100,
+        "cooling_max_fan_speed": 100,
+        "seam_position": "aligned",
+        "seam_gap": 0.0,
+        "scarf_enabled": 0,
+        "scarf_conditional": 0,
+        "scarf_angle_threshold": 155,
+        "scarf_length": 20.0,
+        "scarf_steps": 10,
+        "scarf_speed": 100,
+        "retract_length": 0.8,
+        "retract_speed": 60,
+        "retract_lift_z": 0.0,
+        "wipe_enabled": 0,
+        "wipe_distance": 1.5,
+        "wipe_speed": 40,
+        "wipe_retract_before": 0,
+        "notes": "AnkerMake/eufyMake Studio profile, stock 0.4 mm brass nozzle.",
+    },
+    {
+        "name": "AnkerMake PLA+ Matte",
+        "brand": "AnkerMake",
+        "material": "PLA",
+        "color": "#FFFFFF",
+        "nozzle_temp_other_layer": 210,
+        "nozzle_temp_first_layer": 230,
+        "bed_temp_other_layer": 65,
+        "bed_temp_first_layer": 65,
+        "flow_rate": 1.0,
+        "filament_diameter": 1.75,
+        "pressure_advance": 0.0,
+        "max_volumetric_speed": 22.0,
+        "travel_speed": 150,
+        "perimeter_speed": 60,
+        "infill_speed": 80,
+        "cooling_enabled": 1,
+        "cooling_min_fan_speed": 100,
+        "cooling_max_fan_speed": 100,
+        "seam_position": "aligned",
+        "seam_gap": 0.0,
+        "scarf_enabled": 0,
+        "scarf_conditional": 0,
+        "scarf_angle_threshold": 155,
+        "scarf_length": 20.0,
+        "scarf_steps": 10,
+        "scarf_speed": 100,
+        "retract_length": 0.8,
+        "retract_speed": 60,
+        "retract_lift_z": 0.0,
+        "wipe_enabled": 0,
+        "wipe_distance": 1.5,
+        "wipe_speed": 40,
+        "wipe_retract_before": 0,
+        "notes": "AnkerMake/eufyMake Studio profile, stock 0.4 mm brass nozzle.",
+    },
+    {
+        "name": "AnkerMake PLA+ Metallic",
+        "brand": "AnkerMake",
+        "material": "PLA",
+        "color": "#ACAC8A",
+        "nozzle_temp_other_layer": 200,
+        "nozzle_temp_first_layer": 220,
+        "bed_temp_other_layer": 60,
+        "bed_temp_first_layer": 60,
+        "flow_rate": 1.0,
+        "filament_diameter": 1.75,
+        "pressure_advance": 0.0,
+        "max_volumetric_speed": 20.0,
+        "travel_speed": 150,
+        "perimeter_speed": 60,
+        "infill_speed": 80,
+        "cooling_enabled": 1,
+        "cooling_min_fan_speed": 100,
+        "cooling_max_fan_speed": 100,
+        "seam_position": "aligned",
+        "seam_gap": 0.0,
+        "scarf_enabled": 0,
+        "scarf_conditional": 0,
+        "scarf_angle_threshold": 155,
+        "scarf_length": 20.0,
+        "scarf_steps": 10,
+        "scarf_speed": 100,
+        "retract_length": 1.0,
+        "retract_speed": 50,
+        "retract_lift_z": 0.0,
+        "wipe_enabled": 0,
+        "wipe_distance": 1.5,
+        "wipe_speed": 40,
+        "wipe_retract_before": 0,
+        "notes": "AnkerMake/eufyMake Studio profile, stock 0.4 mm brass nozzle.",
+    },
+    {
+        "name": "AnkerMake PLA+ Silk",
+        "brand": "AnkerMake",
+        "material": "PLA",
+        "color": "#99ADA3",
+        "nozzle_temp_other_layer": 210,
+        "nozzle_temp_first_layer": 230,
+        "bed_temp_other_layer": 65,
+        "bed_temp_first_layer": 65,
+        "flow_rate": 1.0,
+        "filament_diameter": 1.75,
+        "pressure_advance": 0.0,
+        "max_volumetric_speed": 13.0,
+        "travel_speed": 150,
+        "perimeter_speed": 60,
+        "infill_speed": 80,
+        "cooling_enabled": 1,
+        "cooling_min_fan_speed": 100,
+        "cooling_max_fan_speed": 100,
+        "seam_position": "aligned",
+        "seam_gap": 0.0,
+        "scarf_enabled": 0,
+        "scarf_conditional": 0,
+        "scarf_angle_threshold": 155,
+        "scarf_length": 20.0,
+        "scarf_steps": 10,
+        "scarf_speed": 100,
+        "retract_length": 0.5,
+        "retract_speed": 20,
+        "retract_lift_z": 0.0,
+        "wipe_enabled": 0,
+        "wipe_distance": 1.5,
+        "wipe_speed": 40,
+        "wipe_retract_before": 0,
+        "notes": "AnkerMake/eufyMake Studio profile, stock 0.4 mm brass nozzle.",
+    },
+    {
+        "name": "AnkerMake PLA+ Glitter",
+        "brand": "AnkerMake",
+        "material": "PLA",
+        "color": "#00AD66",
+        "nozzle_temp_other_layer": 200,
+        "nozzle_temp_first_layer": 230,
+        "bed_temp_other_layer": 65,
+        "bed_temp_first_layer": 65,
+        "flow_rate": 1.0,
+        "filament_diameter": 1.75,
+        "pressure_advance": 0.0,
+        "max_volumetric_speed": 22.0,
+        "travel_speed": 150,
+        "perimeter_speed": 60,
+        "infill_speed": 80,
+        "cooling_enabled": 1,
+        "cooling_min_fan_speed": 100,
+        "cooling_max_fan_speed": 100,
+        "seam_position": "aligned",
+        "seam_gap": 0.0,
+        "scarf_enabled": 0,
+        "scarf_conditional": 0,
+        "scarf_angle_threshold": 155,
+        "scarf_length": 20.0,
+        "scarf_steps": 10,
+        "scarf_speed": 100,
+        "retract_length": 0.8,
+        "retract_speed": 60,
+        "retract_lift_z": 0.0,
+        "wipe_enabled": 0,
+        "wipe_distance": 1.5,
+        "wipe_speed": 40,
+        "wipe_retract_before": 0,
+        "notes": "AnkerMake/eufyMake Studio profile, stock 0.4 mm brass nozzle.",
+    },
+]
+_DEFAULTS += _ANKERMAKE_DEFAULTS
+
 _FIELDS = [
-    "name", "brand", "material", "color",
-    "nozzle_temp_other_layer", "nozzle_temp_first_layer",
-    "bed_temp_other_layer", "bed_temp_first_layer",
-    "flow_rate", "filament_diameter",
-    "pressure_advance", "max_volumetric_speed",
-    "travel_speed", "perimeter_speed", "infill_speed",
-    "cooling_enabled", "cooling_min_fan_speed", "cooling_max_fan_speed",
-    "seam_position", "seam_gap",
-    "scarf_enabled", "scarf_conditional", "scarf_angle_threshold",
-    "scarf_length", "scarf_steps", "scarf_speed",
-    "retract_length", "retract_speed", "retract_lift_z",
-    "wipe_enabled", "wipe_distance", "wipe_speed", "wipe_retract_before",
+    "name",
+    "brand",
+    "material",
+    "color",
+    "nozzle_temp_other_layer",
+    "nozzle_temp_first_layer",
+    "bed_temp_other_layer",
+    "bed_temp_first_layer",
+    "flow_rate",
+    "filament_diameter",
+    "pressure_advance",
+    "max_volumetric_speed",
+    "travel_speed",
+    "perimeter_speed",
+    "infill_speed",
+    "cooling_enabled",
+    "cooling_min_fan_speed",
+    "cooling_max_fan_speed",
+    "seam_position",
+    "seam_gap",
+    "scarf_enabled",
+    "scarf_conditional",
+    "scarf_angle_threshold",
+    "scarf_length",
+    "scarf_steps",
+    "scarf_speed",
+    "retract_length",
+    "retract_speed",
+    "retract_lift_z",
+    "wipe_enabled",
+    "wipe_distance",
+    "wipe_speed",
+    "wipe_retract_before",
     "notes",
 ]
 
@@ -314,11 +561,15 @@ class FilamentStore:
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.commit()
-        except BaseException:
-            # A corrupt file fails here. Close this connection only after the files are
-            # quarantined: closing it first lets SQLite delete the -wal file the quarantine
-            # must keep (see _recreate_db_after_corruption).
-            self._failed_conn = conn
+        except BaseException as exc:
+            # A half-opened connection must not leak on a transient error ("database is
+            # locked"). On corruption, close it only after the files are quarantined: closing
+            # it first lets SQLite delete the -wal file the quarantine must keep (see
+            # _recreate_db_after_corruption).
+            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
+                self._failed_conn = conn
+            else:
+                conn.close()
             raise
         return conn
 
@@ -380,6 +631,31 @@ class FilamentStore:
         quarantine_database(db_path, "Filament store")
         self._close_failed_connection()
 
+    def reinit_schema(self, migrate=True):
+        """Re-run schema creation and migrations on a fresh connection, then swap it in.
+
+        A backup restore can replace the database contents (possibly an older schema) under
+        the running service. The new connection is opened and initialised first; only then is
+        the old one closed, so a failure (raised to the caller) leaves the old one working.
+        ``migrate=False`` only reconnects: for a second store on an already migrated file.
+        """
+        with self._lock:
+            new = self._open_connection()
+            try:
+                if migrate:
+                    new.executescript(_SCHEMA)
+                    self._migrate_schema(new)
+                    if new.execute("SELECT COUNT(*) FROM filaments").fetchone()[0] == 0:
+                        self._seed_defaults(new)
+                    new.commit()
+            except BaseException:
+                new.close()
+                raise
+            old, self._conn = self._conn, new
+            if old is not None:
+                with contextlib.suppress(Exception):
+                    old.close()
+
     def _init_db(self):
         with self._lock:
             try:
@@ -407,6 +683,7 @@ class FilamentStore:
         - Rename nozzle_temp -> nozzle_temp_other_layer (SQLite 3.25+)
         - Rename bed_temp -> bed_temp_other_layer (SQLite 3.25+)
         - ADD COLUMN for each new column that may not exist yet
+        - v2: insert the AnkerMake profiles into existing stores
         """
         try:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -417,13 +694,11 @@ class FilamentStore:
             # Rename legacy columns if they exist (SQLite >= 3.25.0)
             _renames = [
                 ("nozzle_temp", "nozzle_temp_other_layer"),
-                ("bed_temp",    "bed_temp_other_layer"),
+                ("bed_temp", "bed_temp_other_layer"),
             ]
             for old_col, new_col in _renames:
                 try:
-                    conn.execute(
-                        f"ALTER TABLE filaments RENAME COLUMN {old_col} TO {new_col}"
-                    )
+                    conn.execute(f"ALTER TABLE filaments RENAME COLUMN {old_col} TO {new_col}")
                     log.info("Filament store: renamed column %s -> %s", old_col, new_col)
                 except sqlite3.OperationalError:
                     # Column doesn't exist (already renamed) or SQLite too old — skip
@@ -437,19 +712,28 @@ class FilamentStore:
                     )
 
             # Add any missing new columns
-            existing = {
-                row[1]
-                for row in conn.execute("PRAGMA table_info(filaments)").fetchall()
-            }
+            existing = {row[1] for row in conn.execute("PRAGMA table_info(filaments)").fetchall()}
             for col_name, col_def in _MIGRATION_COLUMNS:
                 if col_name not in existing:
                     try:
-                        conn.execute(
-                            f"ALTER TABLE filaments ADD COLUMN {col_name} {col_def}"
-                        )
+                        conn.execute(f"ALTER TABLE filaments ADD COLUMN {col_name} {col_def}")
                         log.info("Filament store: added column %s", col_name)
                     except Exception as exc:
                         log.warning("Filament store: could not add column %s: %s", col_name, exc)
+
+            # Version 1 → 2: add the AnkerMake profiles to existing stores. Empty stores are
+            # skipped here because _seed_defaults() inserts the full _DEFAULTS right after.
+            if version < 2 and conn.execute("SELECT COUNT(*) FROM filaments").fetchone()[0] > 0:
+                names = {row[0] for row in conn.execute("SELECT name FROM filaments").fetchall()}
+                missing = [p for p in _ANKERMAKE_DEFAULTS if p["name"] not in names]
+                for profile in missing:
+                    cols = ", ".join(profile.keys())
+                    placeholders = ", ".join("?" for _ in profile)
+                    conn.execute(
+                        f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",  # noqa: S608 -- keys of the fixed _ANKERMAKE_DEFAULTS
+                        list(profile.values()),
+                    )
+                log.info("Filament store: added %d AnkerMake profiles", len(missing))
 
             conn.execute(f"PRAGMA user_version = {_CURRENT_SCHEMA_VERSION}")
         except Exception as e:
@@ -469,18 +753,14 @@ class FilamentStore:
         """Return all filament profiles as list of dicts, ordered by id."""
         with self._lock:
             with self._connect() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM filaments ORDER BY id ASC"
-                ).fetchall()
+                rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
                 return [dict(r) for r in rows]
 
     def get(self, profile_id):
         """Return a single profile dict or None."""
         with self._lock:
             with self._connect() as conn:
-                row = conn.execute(
-                    "SELECT * FROM filaments WHERE id = ?", (profile_id,)
-                ).fetchone()
+                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
                 return dict(row) if row else None
 
     def create(self, data):
@@ -490,6 +770,7 @@ class FilamentStore:
             if field in safe:
                 safe[field] = _sanitize_text(safe[field])
         safe["name"] = _normalize_required_name(safe.get("name"))
+        _validate_types(safe)
         _validate_temps(safe)
         cols = ", ".join(safe.keys())
         placeholders = ", ".join("?" for _ in safe)
@@ -505,9 +786,7 @@ class FilamentStore:
                     f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
                     list(safe.values()),
                 )
-                row = conn.execute(
-                    "SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)
-                ).fetchone()
+                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
                 return dict(row)
 
     def update(self, profile_id, data):
@@ -518,6 +797,7 @@ class FilamentStore:
                 safe[field] = _sanitize_text(safe[field])
         if "name" in safe:
             safe["name"] = _normalize_required_name(safe["name"])
+        _validate_types(safe)
         _validate_temps(safe)
         if not safe:
             return self.get(profile_id)
@@ -534,18 +814,14 @@ class FilamentStore:
                     f"UPDATE filaments SET {assignments} WHERE id = ?",
                     list(safe.values()) + [profile_id],
                 )
-                row = conn.execute(
-                    "SELECT * FROM filaments WHERE id = ?", (profile_id,)
-                ).fetchone()
+                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
                 return dict(row) if row else None
 
     def delete(self, profile_id):
         """Delete a profile. Returns True if deleted, False if not found."""
         with self._lock:
             with self._connect() as conn:
-                cur = conn.execute(
-                    "DELETE FROM filaments WHERE id = ?", (profile_id,)
-                )
+                cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
                 return cur.rowcount > 0
 
     def duplicate(self, profile_id):

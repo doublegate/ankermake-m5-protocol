@@ -33,8 +33,10 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -136,9 +138,12 @@ class _ConsoleLogFormatter(logging.Formatter):
     def format(self, record):
         message = record.getMessage()
         if record.exc_info:
-            message = f"{message}\n{self.formatException(record.exc_info)}"
+            # Reuse exc_text: cli.redact's record factory has already removed secrets from it.
+            exc_text = record.exc_text or self.formatException(record.exc_info)
+            message = f"{message}\n{exc_text}"
         if record.stack_info:
             message = f"{message}\n{self.formatStack(record.stack_info)}"
+        message = cli.redact.redact(message)  # the console is shared; redact whatever got here
         mark = self._MARKS.get(record.levelno, "*")
         lines = str(message or "").splitlines() or [""]
         return "\n".join(([f"[{mark}] {lines[0]}"] + lines[1:]))
@@ -253,36 +258,37 @@ class _PrinterAlertBuffer:
 
 
 from secrets import token_urlsafe as token
-from flask import Flask, request, render_template, Response, session, url_for, jsonify, has_request_context
+
+from flask import Flask, Response, has_request_context, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
 from simple_websocket.errors import ConnectionClosed
 
-from libflagship import ROOT_DIR
-import libflagship.httpapi
-import libflagship.logincache
-from libflagship.notifications import AppriseClient
-from libflagship.pppp import P2PSubCmdType
-
-from web.lib.service import ServiceManager, RunState, ServiceStoppedError, ServiceUnavailableError
-
-import web.config
-import web.camera
-import web.platform
-import web.timelapse_settings
-import web.util
-
-import cli.util
+import cli.backup  # noqa: E402 -- the module's late import block (see above)
 import cli.config
 import cli.countrycodes
 import cli.mqtt
+import cli.redact  # noqa: E402 -- the module's late import block (see above)
+import cli.util
+import libflagship.httpapi
+import libflagship.logincache
+import web.camera
+import web.config
+import web.hosts  # noqa: E402 -- the module's late import block (see above)
+import web.octoprint  # noqa: E402 -- the module's late import block (see above)
+import web.platform
+import web.timelapse_settings
+import web.util
+from cli.env import env_float, env_int
 from cli.model import (
     UPLOAD_RATE_MBPS_CHOICES,
     default_apprise_config,
     default_notifications_config,
     merge_dict_defaults,
 )
-from cli.env import env_float, env_int
-
+from libflagship import ROOT_DIR
+from libflagship.notifications import AppriseClient
+from libflagship.pppp import P2PSubCmdType
+from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
 app.config.from_prefixed_env()
@@ -518,23 +524,29 @@ def _build_runtime_state_payload(mqtt, cfg=None, printer_index=None):
     return payload
 
 
+# An absolute Windows path (drive letter or UNC) with none of cmd.exe's special characters:
+# the value is expanded inside a .bat file, so &, |, <, >, ^, (, ), !, %, " or a control
+# character would let it run commands (SEC-07).
+_WINDOWS_INSTALL_DIR_RE = re.compile(r'^(?:[A-Za-z]:\\|\\\\[^\\/:*?"<>|&^()!%\x00-\x1f]+\\)[^"&|<>^()!%\x00-\x1f]*$')
+
+
 def _build_windows_launcher_bat(install_dir):
     install_dir = str(install_dir or "").strip()
     if not install_dir:
         raise ValueError("Install directory is required.")
-    if '"' in install_dir:
-        raise ValueError('Install directory cannot contain double quotes.')
-    if any(c in install_dir for c in '\r\n\x00'):
-        raise ValueError('Install directory cannot contain newline or null characters.')
+    if not _WINDOWS_INSTALL_DIR_RE.fullmatch(install_dir):
+        raise ValueError(
+            'Install directory must be an absolute Windows path (for example C:\\ankerctl) '
+            'without any of these characters: " & | < > ^ ( ) ! %'
+        )
 
-    escaped_dir = install_dir.replace("%", "%%")
     lines = [
         "@echo off",
         "setlocal",
-        f'set "ANKERCTL_DIR={escaped_dir}"',
+        f'set "ANKERCTL_DIR={install_dir}"',
         'cd /d "%ANKERCTL_DIR%" || (',
         '    echo Could not open the Ankerctl folder:',
-        '    echo %ANKERCTL_DIR%',
+        '    echo "%ANKERCTL_DIR%"',
         "    pause",
         "    exit /b 1",
         ")",
@@ -621,14 +633,86 @@ def _record_printer_alert(
         cooldown_sec=cooldown_sec,
     )
 
+def _ensure_private_secret_file(path, nbytes=24):
+    """Return the secret in ``path``, creating it 0600 from the first byte if missing (SEC-16).
+
+    An existing file with looser permissions is tightened to 0600.
+    """
+    path = Path(path)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if stat.S_IMODE(os.stat(path).st_mode) != 0o600:
+            os.chmod(path, 0o600)
+    else:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(token(nbytes))
+    return path.read_text().strip()
+
+
+def _env_bool(env, name):
+    """Parse a boolean environment value case-insensitively; None if unset or unrecognised."""
+    value = env.get(name)
+    if value is None:
+        return None
+    value = value.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off", ""):
+        return False
+    return None
+
+
+def _configure_proxy_and_cookies(flask_app, env):
+    """Reverse-proxy support and the session cookie's Secure flag (FEAT-03, SEC-09).
+
+    ANKERCTL_TRUST_PROXY=true trusts one proxy hop (X-Forwarded-For/Proto/Host), which is right
+    only when ankerctl is reachable solely through that proxy (the reference deployment binds
+    127.0.0.1 behind Caddy). The Secure flag then defaults on; FLASK_SESSION_COOKIE_SECURE or
+    SESSION_COOKIE_SECURE override it, parsed as booleans (Flask's own env loading ignored
+    "True" and stored strings).
+    """
+    trust_proxy = bool(_env_bool(env, "ANKERCTL_TRUST_PROXY"))
+    flask_app.config["TRUST_PROXY"] = trust_proxy
+    if trust_proxy:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    secure = _env_bool(env, "FLASK_SESSION_COOKIE_SECURE")
+    if secure is None:
+        secure = _env_bool(env, "SESSION_COOKIE_SECURE")
+    flask_app.config["SESSION_COOKIE_SECURE"] = trust_proxy if secure is None else secure
+
+
 # Session cookie security
+_configure_proxy_and_cookies(app, os.environ)
 app.config['SESSION_COOKIE_SAMESITE'] = 'Strict'
 app.config['SESSION_COOKIE_HTTPONLY'] = True
-# A logged-in browser stays logged in for a year (renewed on every request) unless
-# FLASK_PERMANENT_SESSION_LIFETIME (seconds) was given, which from_prefixed_env applied.
-if "FLASK_PERMANENT_SESSION_LIFETIME" not in os.environ:
+def _configure_session_lifetime(flask_app, env):
+    """A logged-in browser stays logged in for a year (renewed on every request) unless
+    FLASK_PERMANENT_SESSION_LIFETIME gives a positive number of seconds.
+
+    from_prefixed_env() kept an empty or non-numeric value as a string, and Flask then failed
+    on every request that set the session cookie; such values fall back to the default.
+    """
     from datetime import timedelta as _timedelta
-    app.config['PERMANENT_SESSION_LIFETIME'] = _timedelta(days=365)
+
+    lifetime = _timedelta(days=365)
+    raw = env.get("FLASK_PERMANENT_SESSION_LIFETIME")
+    if raw is not None:
+        try:
+            seconds = int(str(raw).strip())
+        except ValueError:
+            seconds = 0
+        if seconds > 0:
+            lifetime = _timedelta(seconds=seconds)
+        else:
+            log.warning("FLASK_PERMANENT_SESSION_LIFETIME must be a positive number of seconds; "
+                        "using 365 days")
+    flask_app.config['PERMANENT_SESSION_LIFETIME'] = lifetime
+
+
+_configure_session_lifetime(app, os.environ)
 
 
 def _mark_session_authenticated():
@@ -641,9 +725,60 @@ def _mark_session_authenticated():
     The session also records a fingerprint of the API key in force, so changing
     the key logs out every browser that authenticated with the old one.
     """
+    session.clear()  # a sign-in starts a fresh session: nothing planted earlier survives it
     session.permanent = True
     session["authenticated"] = True
     session["api_key_fp"] = _api_key_fingerprint(app.config.get("api_key"))
+
+
+_INTERNAL_VIDEO_HEADER = "X-Ankerctl-Internal-Video"
+
+
+def _internal_video_header():
+    """Header line internal ffmpeg readers send to /video (SEC-08).
+
+    A random per-process token, accepted only by /video, so internal processes never carry the
+    API key in their argv (readable by any local user in /proc/<pid>/cmdline).
+    """
+    token = app.config.get("internal_video_token")
+    if not token:
+        token = app.config.setdefault("internal_video_token", secrets.token_urlsafe(32))
+    return f"{_INTERNAL_VIDEO_HEADER}: {token}\r\n"  # ffmpeg -headers lines end in CRLF
+
+
+# Read-only camera endpoints a camera token opens (SEC-08). Home Assistant's MJPEG camera can
+# only authenticate through its URL, and that URL is visible to everyone who can see the HA
+# integration, so it carries this token rather than the API key.
+_CAMERA_TOKEN_PATHS = frozenset({"/api/camera/stream", "/api/camera/frame", "/api/snapshot", "/video"})
+
+
+def _camera_token_valid(supplied):
+    expected = app.config.get("camera_token")
+    return bool(expected and supplied and secrets.compare_digest(supplied, expected))
+
+
+def _camera_token_allows(req):
+    if req.method not in ("GET", "HEAD") or req.path not in _CAMERA_TOKEN_PATHS:
+        return False
+    # A snapshot saved to the gallery writes to disk: that needs the API key.
+    return not (req.path == "/api/snapshot" and _truthy_query_flag(req.args.get("save")))
+
+
+def _is_internal_video_request():
+    token = app.config.get("internal_video_token")
+    supplied = request.headers.get(_INTERNAL_VIDEO_HEADER, "")
+    return bool(token and supplied and secrets.compare_digest(supplied, token))
+
+
+def _internal_error(exc, context="Internal error"):
+    """Log ``exc`` with a reference id and return a generic 500 body (SEC-17).
+
+    Exception text can carry file paths and library internals; the client gets the context
+    and the reference, the log gets the details.
+    """
+    ref = secrets.token_hex(4)
+    log.error("%s [ref %s]: %s", context, ref, exc, exc_info=exc)
+    return {"error": f"{context} (ref {ref}); see the server log."}, 500
 
 
 def _api_key_fingerprint(api_key):
@@ -655,7 +790,9 @@ def _api_key_fingerprint(api_key):
     secret = app.secret_key
     if isinstance(secret, str):
         secret = secret.encode("utf-8")
-    return hmac.new(secret, (api_key or "").encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    # A domain label keeps this MAC distinct from any other use of the Flask secret (SEC-17).
+    message = b"ankerctl-api-key-fp-v1:" + (api_key or "").encode("utf-8")
+    return hmac.new(secret, message, hashlib.sha256).hexdigest()[:32]
 
 
 def _session_is_authenticated():
@@ -2441,12 +2578,27 @@ def _set_printer_z_offset(mqtt, target_mm, current=None):
 
 
 # autopep8: off
+import web.service.filetransfer
+import web.service.mqtt
 import web.service.pppp
 import web.service.video
-import web.service.mqtt
-import web.service.filetransfer
 from web.service.filament import FilamentStore
+
 # autopep8: on
+
+
+def _ws_request_authorized():
+    """True if this WebSocket handshake carries valid auth (or no API key is configured)."""
+    api_key = app.config.get("api_key")
+    if not api_key:
+        return True
+    if _session_is_authenticated():
+        return True
+    header_key = request.headers.get("X-Api-Key")
+    if header_key and secrets.compare_digest(header_key, api_key):
+        return True
+    query_key = request.args.get("apikey")
+    return bool(query_key and secrets.compare_digest(query_key, api_key))
 
 
 def _validate_ws_auth(sock):
@@ -2886,7 +3038,7 @@ def ctrl(sock):
             else:
                 log.warning(f"Invalid 'video_profile' value (expected str): {msg['video_profile']!r}")
         elif "quality" in msg:
-            if isinstance(msg["quality"], int):
+            if isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool):
                 with borrow_videoqueue(printer_index) as vq:
                     vq.api_video_mode(msg["quality"])
             else:
@@ -2915,6 +3067,8 @@ def video_download():
         _qry = request.args.get("apikey", "")
         authed = (
             _session_is_authenticated()
+            or _is_internal_video_request()
+            or _camera_token_valid(request.args.get("camera_token", ""))
             or (_hdr and secrets.compare_digest(_hdr, api_key))
             or (_qry and secrets.compare_digest(_qry, api_key))
         )
@@ -2956,6 +3110,14 @@ def app_root():
     """
     Renders the html template for the root route, which is the homepage of the Flask app
     """
+    # With an API key configured, an unauthenticated browser gets a locked page: the full
+    # template embeds the account email, printer serials, LAN IPs, MACs, P2P identifiers and
+    # the install path (SEC-05), and its API calls would be refused anyway.
+    api_key = app.config.get("api_key")
+    header_key = request.headers.get("X-Api-Key")
+    header_ok = bool(api_key and header_key and secrets.compare_digest(header_key, api_key))
+    if api_key and not header_ok and not _session_is_authenticated():
+        return render_template("locked.html")
     config = app.config["config"]
     with config.open() as cfg:
         printers_list = []
@@ -2963,6 +3125,8 @@ def app_root():
         if cfg:
             anker_config = str(web.config.config_show(cfg))
             config_existing_email = cfg.account.email if cfg.account else ""
+            cloud_account = cli.model.has_cloud_account(cfg)
+            account_user_id_missing = not (cfg.account and cfg.account.user_id)
             printers = getattr(cfg, "printers", []) or []
             if printers and not (0 <= active_printer_index < len(printers)):
                 active_printer_index = 0
@@ -2986,6 +3150,8 @@ def app_root():
         else:
             anker_config = "No printers found, please load your login config..."
             config_existing_email = ""
+            cloud_account = None
+            account_user_id_missing = False
             printer = None
             upload_rate_mbps = None
             upload_rate_config = None
@@ -3015,6 +3181,8 @@ def app_root():
             login_file_path=web.platform.login_path(web.platform.current_platform()),
             anker_config=anker_config,
             config_existing_email=config_existing_email,
+            cloud_account=cloud_account,
+            account_user_id_missing=account_user_id_missing,
             country_codes=json.dumps(cli.countrycodes.country_codes),
             current_country=country,
             video_supported=printer_video_supported,
@@ -3206,6 +3374,17 @@ def _config_import_status_message(action: str, source: str):
     return prefix + "."
 
 
+def _mint_session_for_browser():
+    """Sign the browser in after a setup action, but never for API-key clients (SEC-10).
+
+    A request that carried the key itself (X-Api-Key header or ?apikey=) authorises that
+    request only; only a browser session (or an install without any key) gets a session.
+    """
+    if request.headers.get("X-Api-Key") or request.args.get("apikey"):
+        return
+    _mark_session_authenticated()
+
+
 @app.post("/api/ankerctl/config/upload")
 def app_api_ankerctl_config_upload():
     """
@@ -3214,15 +3393,20 @@ def app_api_ankerctl_config_upload():
     Returns:
         A HTML redirect response
     """
+    # Check the declared size before touching request.files: Werkzeug would otherwise parse a
+    # body of up to MAX_CONTENT_LENGTH into a temporary file first (SEC-06).
+    limit = web.config.MAX_LOGIN_FILE_BYTES + 64 * 1024  # file plus multipart framing
+    if request.content_length is None or request.content_length > limit:
+        return {"error": f"Login file is too large (must be under {web.config.MAX_LOGIN_FILE_BYTES // (1024 * 1024)}MB)"}, 413
     if "login_file" not in request.files:
         return web.util.flash_redirect(url_for('app_root'), "No file found", "danger")
     file = request.files["login_file"]
 
     try:
         web.config.config_import(file, app.config["config"])
-        _mark_session_authenticated()
+        _mint_session_for_browser()
         _queue_post_reload_flash(_config_import_status_message("imported", "selected login file"), "success")
-        return web.util.flash_redirect(url_for('app_api_ankerctl_server_reload'))
+        return web.util.flash_redirect(_reload_url())
     except web.config.ConfigImportError as err:
         log.exception(f"Config import failed: {err}")
         return web.util.flash_redirect(url_for('app_root'), f"Config import failed: {err}", "danger")
@@ -3247,9 +3431,9 @@ def app_api_ankerctl_config_import_slicer():
     try:
         with open(login_path, "rb") as fh:
             web.config.config_import(SimpleNamespace(stream=fh), app.config["config"])
-        _mark_session_authenticated()
+        _mint_session_for_browser()
         _queue_post_reload_flash(_config_import_status_message("imported", "open eufyMake Studio"), "success")
-        return web.util.flash_redirect(url_for('app_api_ankerctl_server_reload'))
+        return web.util.flash_redirect(_reload_url())
     except web.config.ConfigImportError as err:
         log.exception(f"Slicer cache import failed: {err}")
         return web.util.flash_redirect(
@@ -3289,9 +3473,9 @@ def app_api_ankerctl_config_login():
             form_data.get('login_captcha_text', ''),
             app.config["config"],
         )
-        _mark_session_authenticated()
+        _mint_session_for_browser()
         _queue_post_reload_flash(_config_import_status_message("fetched", "AnkerMake server"), "success")
-        return jsonify({"redirect": url_for('app_api_ankerctl_server_reload')})
+        return jsonify({"redirect": _reload_url()})
     except web.config.ConfigImportError as err:
         if err.captcha:
             return jsonify({"captcha_id": err.captcha["id"], "captcha_url": err.captcha["img"]})
@@ -3303,6 +3487,201 @@ def app_api_ankerctl_config_login():
         return jsonify({"error": "An unexpected error occurred while logging in. Check server logs for details."})
 
 
+# One backup export, restore or manual save at a time: scrypt costs 32 MiB, an upload up to
+# 64 MB, and two concurrent saves would race on default.json. Busy requests get 429 before
+# their body is parsed.
+_backup_crypto_lock = threading.Lock()
+_BACKUP_BUSY = ({"error": "Another backup export, restore or manual setup is running; try again shortly"}, 429)
+_SMALL_FORM_MAX_BYTES = 64 * 1024
+
+
+def _clamp_request_limit(limit):
+    """Lower the per-request body limit to ``limit``; never raise it above MAX_CONTENT_LENGTH.
+
+    The operator's UPLOAD_MAX_MB (MAX_CONTENT_LENGTH) may already be lower. Returns the limit
+    now in force; Werkzeug enforces it while reading, also for chunked bodies.
+    """
+    current = request.max_content_length
+    effective = limit if current is None else min(current, limit)
+    request.max_content_length = effective
+    return effective
+
+
+def _small_form_too_large():
+    """413 for a form body above 64 KiB or without Content-Length, before Werkzeug reads it.
+
+    A chunked body has no Content-Length, so it is refused outright; the per-request limit is
+    also set so Werkzeug stops reading at 64 KiB whatever the header claims.
+    """
+    limit = _clamp_request_limit(_SMALL_FORM_MAX_BYTES)
+    length = request.content_length
+    if length is None or length > limit:
+        return {"error": "Request body too large or without Content-Length"}, 413
+    return None
+
+
+@app.post("/api/ankerctl/config/export")
+def app_api_ankerctl_config_export():
+    """Download an encrypted backup of the config, print history and filament profiles.
+
+    The archive carries the printer keys the AnkerMake cloud issued, so the web export always
+    encrypts, and it is refused while no API key protects the web UI (anyone on the network
+    could otherwise download the keys). The passphrase is never logged or echoed.
+    """
+    if not app.config.get("api_key"):
+        return {"error": "Set an API key first (ankerctl config set-password): "
+                         "the backup contains the printer keys"}, 403
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        passphrase = request.form.get("passphrase", "")
+        data = cli.backup.export_bytes(app.config["config"].config_root, passphrase=passphrase)
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    log.info("Configuration backup exported (%d bytes, encrypted)", len(data))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    resp = Response(data, mimetype="application/octet-stream")
+    resp.headers["Content-Disposition"] = f'attachment; filename="ankerctl-backup-{stamp}.ankerctl"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/ankerctl/config/import")
+def app_api_ankerctl_config_import():
+    """Restore a backup made by export (web or CLI), with no cloud call.
+
+    Answers 409 with ``confirm_required`` when a configuration exists and the form did not
+    set ``confirm_overwrite``; the replaced state is kept under ``backups/`` in the config
+    directory. Success returns the one-time service reload URL.
+    """
+    too_large = {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
+    # Check the declared size before touching request.files (SEC-06).
+    limit = _clamp_request_limit(cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024)
+    if request.content_length is None or request.content_length > limit:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        upload = request.files.get("backup_file")
+        if upload is None:
+            return {"error": "No backup file selected"}, 400
+        blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+        if len(blob) > cli.backup.MAX_ARCHIVE_BYTES:
+            return too_large
+        passphrase = request.form.get("passphrase") or None
+        confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+        summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+        log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
+        # Open connections must see the restored schema now, not only after a reload (which a
+        # cookie-less API client never follows). Still under the lock, so another import or a
+        # manual save cannot rewrite the files while they are re-opened.
+        failures = _reinit_databases()
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    _mint_session_for_browser()
+    result = {"redirect": _reload_url()}
+    if failures:
+        result["warning"] = ("Restored, but re-opening a database failed (" + "; ".join(failures)
+                             + "). Restart ankerctl.")
+        _queue_post_reload_flash(result["warning"], "warning")
+    else:
+        _queue_post_reload_flash(
+            f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
+    return result
+
+
+@app.post("/api/ankerctl/config/manual")
+def app_api_ankerctl_config_manual():
+    """Save a configuration entered by hand ("Offline / manual"), with no cloud call.
+
+    Same validation as ``ankerctl config manual``. A field error answers 400 with the field's
+    name; the submitted value is never echoed. Replacing a config needs ``confirm_overwrite``
+    (409 ``confirm_required`` otherwise) and keeps the old state under ``backups/``.
+    """
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        form = request.form
+        try:
+            cfg = cli.config.build_manual_config(
+                **{field: form.get(f"manual_{field}", "") for field in (
+                    "sn", "mqtt_key", "p2p_duid", "p2p_key", "ip_addr", "user_id", "email", "region", "name", "model")}
+            )
+        except cli.config.ManualConfigError as err:
+            return {"error": f"Invalid {err}", "field": err.field}, 400
+        confirmed = form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+        cli.config.save_manual_config(app.config["config"], cfg, overwrite=confirmed)
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    log.info("Manual configuration saved (no cloud account)")
+    _mint_session_for_browser()
+    _queue_post_reload_flash("Manual configuration saved. Cloud-only features are unavailable.", "success")
+    return {"redirect": _reload_url()}
+
+
+def _reload_url():
+    """URL of the service reload with a one-time token bound to this session (SEC-12).
+
+    The reload is a GET (ankerctl redirects there after a config import), so it must not be
+    triggerable by an <img>, prefetch or foreign link: only URLs issued here carry the token.
+    """
+    token = secrets.token_urlsafe(16)
+    session["reload_token"] = token
+    return url_for("app_api_ankerctl_server_reload", token=token)
+
+
+@app.context_processor
+def _inject_reload_url():
+    return {"reload_url": _reload_url}
+
+
+def _reinit_databases():
+    """Re-open the databases a backup restore may have replaced; return failure descriptions.
+
+    Runs schema creation and migrations once per database file; further stores on the same
+    file (several printers share history.db) only reconnect. The service list is snapshotted
+    under the service manager's lock. Failures are logged and returned, never swallowed.
+    """
+    from contextlib import nullcontext
+
+    lock = getattr(app.svc, "_lock", None)
+    with lock if lock is not None else nullcontext():
+        services = list(getattr(app.svc, "svcs", {}).values())
+    stores = [getattr(app, "filaments", None)] + [getattr(svc, "_history", None) for svc in services]
+    migrated = set()
+    failures = []
+    for store in stores:
+        if store is None or not hasattr(store, "reinit_schema"):
+            continue
+        path = os.fspath(getattr(store, "_db_path", None) or getattr(store, "db_path", "") or "")
+        key = os.path.realpath(path) if path and path != ":memory:" else id(store)
+        first = key not in migrated
+        migrated.add(key)
+        try:
+            store.reinit_schema(migrate=first)
+        except Exception as err:
+            name = os.path.basename(path) or type(store).__name__
+            log.error("Re-initialising %s (%s) failed: %s", type(store).__name__, name, err)
+            failures.append(f"{name}: {type(err).__name__}: {err}")
+    return failures
+
+
 @app.get("/api/ankerctl/server/reload")
 def app_api_ankerctl_server_reload():
     """
@@ -3311,6 +3690,10 @@ def app_api_ankerctl_server_reload():
     Returns:
         A HTML redirect response
     """
+    expected = session.pop("reload_token", None)
+    supplied = request.args.get("token", "")
+    if not (expected and supplied and secrets.compare_digest(supplied, expected)):
+        return {"error": "Reload link expired or invalid; reload from the Setup page."}, 403
     config = app.config["config"]
 
     with config.open() as cfg:
@@ -3344,11 +3727,22 @@ def app_api_ankerctl_server_reload():
         # added printers and stops those of printers no longer in the config.
         register_services(app)
 
+        # Re-open the databases while every worker is stopped: a backup restore may have
+        # replaced them (older schema, no seed rows).
+        reinit_failures = []
         try:
-            app.svc.restart_all(await_ready=False)
+            app.svc.restart_all(await_ready=False,
+                                before_start=lambda: reinit_failures.extend(_reinit_databases()))
         except Exception as err:
             log.exception(err)
             return web.util.flash_redirect(url_for('app_root'), f"Ankerctl could not be reloaded: {err}", "danger")
+        if reinit_failures:
+            return web.util.flash_redirect(
+                url_for('app_root'),
+                "Reloaded, but re-opening a database failed (" + "; ".join(reinit_failures)
+                + "). Restart ankerctl.",
+                "warning",
+            )
 
         if pending_flash and pending_flash.get("message"):
             return web.util.flash_redirect(
@@ -3550,6 +3944,26 @@ def app_api_ankerctl_config_upload_rate():
     }
 
 
+# Write-only secrets in settings responses (SEC-14): GET returns this placeholder and a *_set
+# flag; a POST carrying the placeholder back keeps the stored value.
+_SECRET_MASK = "********"  # noqa: S105 -- the placeholder shown instead of a secret
+_HA_SECRET_FIELDS = ("mqtt_password", "ha_token")
+_APPRISE_SECRET_FIELDS = ("key",)
+
+
+def _mask_secrets(data, fields):
+    out = dict(data or {})
+    for field in fields:
+        out[f"{field}_set"] = bool(out.get(field))
+        if out.get(field):
+            out[field] = _SECRET_MASK
+    return out
+
+
+def _drop_masked_secrets(payload, fields):
+    return {k: v for k, v in payload.items() if not (k in fields and v == _SECRET_MASK)}
+
+
 @app.get("/api/notifications/settings")
 def app_api_notifications_settings():
     config = app.config["config"]
@@ -3558,7 +3972,7 @@ def app_api_notifications_settings():
             return {"error": "No printers configured"}, 400
         apprise_config = _resolve_apprise(cfg)
 
-    return {"apprise": apprise_config}
+    return {"apprise": _mask_secrets(apprise_config, _APPRISE_SECRET_FIELDS)}
 
 
 @app.post("/api/notifications/settings")
@@ -3571,6 +3985,7 @@ def app_api_notifications_settings_update():
     apprise_payload = payload.get("apprise") if "apprise" in payload else payload
     if not isinstance(apprise_payload, dict):
         return {"error": "Invalid apprise payload"}, 400
+    apprise_payload = _drop_masked_secrets(apprise_payload, _APPRISE_SECRET_FIELDS)
 
     with config.modify() as cfg:
         if not cfg:
@@ -3582,7 +3997,7 @@ def app_api_notifications_settings_update():
         notifications["apprise"] = apprise_config
         cfg.notifications = notifications
 
-    return {"status": "ok", "apprise": apprise_config}
+    return {"status": "ok", "apprise": _mask_secrets(apprise_config, _APPRISE_SECRET_FIELDS)}
 
 
 @app.post("/api/notifications/test")
@@ -3594,6 +4009,8 @@ def app_api_notifications_test():
         apprise_payload = payload.get("apprise") if "apprise" in payload else payload
         if apprise_payload is not None and not isinstance(apprise_payload, dict):
             return {"error": "Invalid apprise payload"}, 400
+        if isinstance(apprise_payload, dict):
+            apprise_payload = _drop_masked_secrets(apprise_payload, _APPRISE_SECRET_FIELDS)
 
     with config.open() as cfg:
         if not cfg:
@@ -3630,7 +4047,9 @@ def _enrich_camera_integration(camera_config, printer_index):
     pi = int(printer_index)
     suffix = f"?printer_index={pi}"
     if api_key:
-        suffix += f"&apikey={api_key}"
+        # A placeholder, never the key: these URLs are shown for copying into Home Assistant
+        # or Frigate, and a settings response must not hand out the master key (SEC-08).
+        suffix += "&apikey=YOUR_API_KEY"
     integration["stream_url"] = f"{base}/api/camera/stream{suffix}"
     integration["snapshot_url"] = f"{base}/api/snapshot{suffix}"
     if camera_config.get("printer_supported") and camera_config.get("external_configured"):
@@ -3731,6 +4150,7 @@ def app_api_settings_timelapse_update():
                 cfg,
                 printer_index,
                 tl_payload,
+                config_root=getattr(config, "config_root", None),
             )
         except ValueError as exc:
             return {"error": str(exc)}, 400
@@ -3753,7 +4173,7 @@ def app_api_settings_mqtt():
             getattr(cfg, "home_assistant", {}),
             cli.model.default_home_assistant_config()
         )
-    return {"home_assistant": ha_config}
+    return {"home_assistant": _mask_secrets(ha_config, _HA_SECRET_FIELDS)}
 
 
 @app.post("/api/settings/mqtt")
@@ -3766,6 +4186,7 @@ def app_api_settings_mqtt_update():
     ha_payload = payload.get("home_assistant") if "home_assistant" in payload else payload
     if not isinstance(ha_payload, dict):
         return {"error": "Invalid home_assistant payload"}, 400
+    ha_payload = _drop_masked_secrets(ha_payload, _HA_SECRET_FIELDS)
 
     if "mqtt_port" in ha_payload:
         try:
@@ -3792,7 +4213,7 @@ def app_api_settings_mqtt_update():
         if mqtt and mqtt.ha:
             mqtt.ha.reload_config(config)
 
-    return {"status": "ok", "home_assistant": new_config}
+    return {"status": "ok", "home_assistant": _mask_secrets(new_config, _HA_SECRET_FIELDS)}
 
 
 @app.get("/api/settings/filament-service")
@@ -3889,6 +4310,11 @@ def app_api_settings_filament_service_advanced():
 
 @app.post("/api/settings/filament-service/advanced/open")
 def app_api_settings_filament_service_advanced_open():
+    # Launching a desktop program on the server is only meaningful for someone sitting at it:
+    # refuse proxied or remote requests (SEC-11). They can edit the returned config instead.
+    if request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("X-Forwarded-For"):
+        return {"error": "Opening files on the server is only available from the server itself; "
+                         "edit filament_swap_commands.json in the ankerctl config directory."}, 403
     config_data, path, created = _ensure_filament_swap_advanced_config()
     if path is None:
         return {"error": "No local config path is available for advanced filament swap commands"}, 500
@@ -3896,7 +4322,7 @@ def app_api_settings_filament_service_advanced_open():
     try:
         opened = _open_file_with_default_app(path)
     except OSError as exc:
-        return {"error": f"Could not open advanced filament swap command config: {exc}"}, 500
+        return _internal_error(exc, "Could not open the advanced filament swap command config")
 
     if not opened:
         return {"error": f"No system file opener found. Edit this file manually: {path}"}, 500
@@ -3909,26 +4335,47 @@ def app_api_settings_filament_service_advanced_open():
     }
 
 
-# GCode prefixes that are unsafe to send while a print is active
-_UNSAFE_GCODE_PREFIXES = {"G0", "G1", "G2", "G3", "G28", "G29", "G90", "G91", "G92", "M18", "M84"}
+# G-code commands unsafe while a print is active: motion, homing, levelling, positioning
+# mode, motor disable, emergency stop and EEPROM factory reset.
+_UNSAFE_GCODES = {("G", n) for n in (0, 1, 2, 3, 28, 29, 90, 91, 92)} | {("M", n) for n in (18, 84, 112, 502)}
+# Optional line number, then the command letter and number; Marlin accepts zero padding
+# (G01) and no space before the first parameter (G1X10), so match on the parsed code (SEC-13).
+# Fail closed: Marlin skips spaces between the letter and the number (G 28), and whatever
+# follows the number (a subcode such as G28.1, a bare "G28.", junk) still runs the base
+# command. \d+ is greedy, so G280 stays G280; only the first command on a line runs.
+_GCODE_COMMAND_RE = re.compile(r"^\s*(?:N\s*\d+\s*)?([GM])\s*(\d+)(?:\.\d*)?(.*)$", re.IGNORECASE)
+_M420_DISABLE_RE = re.compile(r"S\s*[+-]?(?:0+(?:\.0*)?|\.0+)(?![\d.])", re.IGNORECASE)
+
+
+def _gcode_strip_comments(line):
+    """The command text Marlin sees: a "(" comment runs to the first ")" (no nesting) or the end
+    of the line and is dropped without a gap (G(x)28 is G28), and only outside one do ";"
+    (comment) and "*" (checksum) end the line."""
+    out = []
+    in_paren = False
+    for ch in line:
+        if in_paren:
+            in_paren = ch != ")"
+        elif ch == "(":
+            in_paren = True
+        elif ch in ";*":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _gcode_unsafe_while_printing(line):
-    parts = line.upper().split()
-    if not parts:
+    code = _gcode_strip_comments(line)
+    m = _GCODE_COMMAND_RE.match(code)
+    if not m:
         return False
-    if parts[0] in _UNSAFE_GCODE_PREFIXES:
+    letter, number, rest = m.group(1).upper(), int(m.group(2)), m.group(3)
+    if (letter, number) in _UNSAFE_GCODES:
         return True
-    if parts[0] == "M420":
-        # M420 S0 disables bed-mesh compensation mid-print; M420 V (query) is
-        # harmless and used by the bed-leveling feature, so only block S0.
-        rest = parts[1:]
-        for i, tok in enumerate(rest):
-            if tok == "S0":
-                return True
-            if tok == "S" and i + 1 < len(rest) and rest[i + 1] == "0":
-                return True
-    return False
+    # M420 S0 disables bed-mesh compensation mid-print; M420 V (query) is harmless and used
+    # by the bed-leveling feature, so only the disable form is blocked.
+    return (letter, number) == ("M", 420) and bool(_M420_DISABLE_RE.search(rest))
 
 
 @app.post("/api/printer/gcode")
@@ -4020,7 +4467,6 @@ def app_api_printer_autolevel():
 @app.post("/api/mqtt/reconnect")
 def app_api_mqtt_reconnect():
     """Cancel MQTT reconnect back-off and attempt connection immediately."""
-    _check_api_key()
     printer_index = _requested_printer_index()
     mqtt_svc = get_mqtt_service(printer_index)
     if mqtt_svc is None:
@@ -4116,6 +4562,7 @@ def _read_bed_leveling_grid(printer_index=None):
         (None, (error_dict, http_status)) on failure.
     """
     import re
+
     import cli.mqtt as cli_mqtt
 
     config = app.config.get("config")
@@ -4302,24 +4749,55 @@ def _validate_printer_storage_path(file_path, source=None):
     return normalized_path, inferred_source
 
 
+_PREVIEW_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _sniff_image_type(data):
+    """Return the image MIME type from magic bytes, or None for anything else."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def _fetch_remote_image(preview_url, timeout=10.0):
     from urllib.error import HTTPError, URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request, build_opener
+
+    from web.lib.outbound import BlockedURL, ValidatingRedirectHandler, check_untrusted_url
 
     preview_url = str(preview_url or "").strip()
-    if not preview_url.startswith(("http://", "https://")):
-        raise ValueError("Invalid preview URL")
+    try:
+        # The preview URL comes from printer MQTT payloads: public http(s) targets only, and
+        # every redirect hop is re-checked (SEC-03).
+        check_untrusted_url(preview_url)
+    except BlockedURL as exc:
+        raise ValueError(f"Invalid preview URL: {exc}") from exc
 
     request_obj = Request(preview_url, headers={"User-Agent": "ankerctl"})
+    opener = build_opener(ValidatingRedirectHandler(check_untrusted_url))
     try:
-        with urlopen(request_obj, timeout=timeout) as remote:
-            data = remote.read()
-            content_type = remote.headers.get_content_type() if remote.headers else None
-            return data, (content_type or "image/jpeg")
+        with opener.open(request_obj, timeout=timeout) as remote:
+            data = remote.read(_PREVIEW_MAX_BYTES + 1)
     except HTTPError as exc:
         raise RuntimeError(f"Preview image request failed with HTTP {exc.code}") from exc
     except URLError as exc:
         raise RuntimeError(f"Preview image request failed: {exc.reason}") from exc
+    except BlockedURL as exc:
+        raise RuntimeError(f"Preview image redirect refused: {exc}") from exc
+    if len(data) > _PREVIEW_MAX_BYTES:
+        raise RuntimeError("Preview image is too large")
+    # The type comes from the bytes, never from the remote's Content-Type header: an upstream
+    # answering text/html or image/svg+xml must not get script run on this origin (SEC-01).
+    content_type = _sniff_image_type(data)
+    if content_type is None:
+        raise RuntimeError("Preview is not a PNG, JPEG, GIF or WebP image")
+    return data, content_type
 
 
 def _proxy_preview_image_response(preview_url):
@@ -4332,6 +4810,8 @@ def _proxy_preview_image_response(preview_url):
 
     response = Response(data, mimetype=content_type)
     response.headers["Cache-Control"] = "private, max-age=600"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return response
 
 
@@ -4575,6 +5055,27 @@ def app_api_printer_settings_summary():
         return {"error": str(exc)}, 503
 
 
+def _octoprint_status():
+    """(state, online) of the requested printer without waiting for its MQTT service."""
+    mqtt = get_mqtt_service(_requested_printer_index())
+    if mqtt is None or not web.octoprint.is_online(mqtt.last_message_time):
+        return {}, False
+    return mqtt.get_state(), True
+
+
+@app.get("/api/printer")
+def app_api_octoprint_printer():
+    state, online = _octoprint_status()
+    if not online:
+        return {"error": "Printer is not operational"}, 409
+    return web.octoprint.printer_payload(state, online)
+
+
+@app.get("/api/job")
+def app_api_octoprint_job():
+    return web.octoprint.job_payload(*_octoprint_status())
+
+
 @app.get("/api/printer/runtime-state")
 def app_api_printer_runtime_state():
     printer_index = _requested_printer_index()
@@ -4666,15 +5167,13 @@ def _capture_selected_camera_snapshot_temp(camera_settings, *, scale=None, for_t
 
     temp_path = web.camera.create_temp_snapshot_file()
     host, port = _local_web_host_port()
-    api_key = app.config.get("api_key")
-    extra_headers = f"X-Api-Key: {api_key}\r\n" if api_key else None
+    extra_headers = _internal_video_header()
     web.camera.capture_camera_snapshot_to_file(
         camera_settings,
         ffmpeg_path,
         temp_path,
         host=host,
         port=port,
-        api_key=api_key,
         timeout=SNAPSHOT_FFMPEG_TIMEOUT_SEC,
         for_timelapse=for_timelapse,
         scale=scale,
@@ -4702,9 +5201,9 @@ def app_api_camera_frame():
     except subprocess.TimeoutExpired:
         return {"error": "Camera frame timed out waiting for a response."}, 504
     except RuntimeError as exc:
-        return {"error": str(exc)}, 500
+        return _internal_error(exc)
     except OSError as exc:
-        return {"error": f"Camera frame capture failed: {exc}"}, 500
+        return _internal_error(exc, "Camera frame capture failed")
 
     @after_this_request
     def _cleanup(response):
@@ -4772,7 +5271,6 @@ def app_api_camera_stream():
             return {"error": "ffmpeg not installed"}, 500
 
         flask_host, flask_port = _local_web_host_port()
-        api_key = app.config.get("api_key")
 
         # The prewarm blocks until frames flow (~4s cold start). Werkzeug buffers
         # headers together with the first body chunk, so HA/Frigate would time
@@ -4785,7 +5283,7 @@ def app_api_camera_stream():
                 f"http://{flask_host}:{flask_port}/video"
                 f"?for_timelapse=1&printer_index={printer_index}"
             )
-            extra_headers = f"X-Api-Key: {api_key}\r\n" if api_key else None
+            extra_headers = _internal_video_header()
             try:
                 proc = web.camera.open_printer_mjpeg_stream(
                     ffmpeg_path,
@@ -4825,6 +5323,8 @@ def app_api_camera_stream():
                 stream_url,
                 scale=(1280, 720),
             )
+        except ValueError as exc:  # a stored URL that the URL checks now refuse
+            return {"error": str(exc)}, 400
         except web.camera.CameraCaptureError as exc:
             return {"error": str(exc)}, 502
 
@@ -4872,6 +5372,7 @@ def app_api_snapshot():
     """
     import subprocess
     from datetime import datetime
+
     from flask import after_this_request, send_file
 
     printer_index = _requested_printer_index()
@@ -4891,13 +5392,13 @@ def app_api_snapshot():
         payload, status = exc.args[0]
         return payload, status
     except web.camera.CameraCaptureError as exc:
-        return {"error": f"Snapshot failed: {exc}"}, 500
+        return _internal_error(exc, "Snapshot failed")
     except subprocess.TimeoutExpired:
         return {"error": "Snapshot timed out waiting for a camera frame. Wait for the camera to respond and try again."}, 504
     except RuntimeError as exc:
-        return {"error": str(exc)}, 500
+        return _internal_error(exc)
     except OSError as err:
-        return {"error": f"Snapshot could not run ffmpeg: {err}"}, 500
+        return _internal_error(err, "Snapshot could not run ffmpeg")
     finally:
         if prewarm_vq is not None:
             prewarm_vq.viewer_disconnected()
@@ -5193,7 +5694,11 @@ def app_api_filaments_apply(profile_id):
     profile = app.filaments.get(profile_id)
     if profile is None:
         return {"error": "Profile not found"}, 404
-    nozzle = profile.get("nozzle_temp_first_layer") or profile.get("nozzle_temp_other_layer") or profile.get("nozzle_temp", 0)
+    nozzle = (
+        profile.get("nozzle_temp_first_layer")
+        or profile.get("nozzle_temp_other_layer")
+        or profile.get("nozzle_temp", 0)
+    )
     bed    = profile.get("bed_temp_first_layer") or profile.get("bed_temp_other_layer") or profile.get("bed_temp", 0)
     try:
         nozzle = max(0, min(int(nozzle), _hotend_nozzle_max_c(printer_index=printer_index)))
@@ -5925,16 +6430,19 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
     # Without the env var, the import-time key is a random ephemeral token that
     # changes on every restart.  Replace it with a value persisted in the config dir.
     if not os.getenv("FLASK_SECRET_KEY"):
-        secret_key_path = config_root / "flask_secret.key"
-        if not secret_key_path.exists():
-            secret_key_path.write_text(token(24))
-            secret_key_path.chmod(0o600)
-        persisted = secret_key_path.read_text().strip()
+        persisted = _ensure_private_secret_file(config_root / "flask_secret.key")
         app.secret_key = persisted or token(24)
 
     # Resolve API key: ENV var takes precedence over config file
     api_key = cli.config.resolve_api_key(config)
     app.config["api_key"] = api_key
+    # Camera-only credential for clients that can authenticate only through a URL (SEC-08).
+    camera_token = os.getenv("ANKERCTL_CAMERA_TOKEN") or _ensure_private_secret_file(
+        config_root / "camera_token.key", nbytes=32
+    )
+    app.config["camera_token"] = camera_token
+    cli.redact.set_secrets([api_key, camera_token])
+    cli.redact.install()
     if api_key:
         log.info("API key authentication enabled")
     else:
@@ -6038,7 +6546,7 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
         if not _log_dir:
             return {"error": "No log directory configured (set ANKERCTL_LOG_DIR)"}, 404
         # basic path traversal protection
-        if "/" in filename or "\\" in filename or ".." in filename:
+        if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".log"):
             return {"error": "Invalid filename"}, 400
 
         filepath = os.path.join(_log_dir, filename)
@@ -6056,7 +6564,7 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
                 content = "".join(lines)
                 return {"filename": filename, "content": content}
         except Exception as e:
-            return {"error": str(e)}, 500
+            return _internal_error(e, "Could not read the log file")
 
     @app.get("/api/debug/services")
     def app_api_debug_services():
@@ -6137,19 +6645,32 @@ def add_security_headers(response):
     response.headers['X-Frame-Options'] = 'SAMEORIGIN'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     response.headers['Server'] = 'ankerctl'
-    response.headers['Content-Security-Policy'] = (
+    # setdefault: responses with a stricter policy of their own (the sandboxed preview proxy) keep it.
+    response.headers.setdefault('Content-Security-Policy', (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'self'; "
+        "form-action 'self'; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob:; "
         "connect-src 'self' ws: wss:; "
         "media-src 'self' blob:;"
-    )
+    ))
     return response
 
 
 # GET endpoints that modify state or expose sensitive debug information
 # and therefore require auth even though they are GET requests.
+# With an API key configured, every GET under /api/ requires authentication except these.
+# Deny by default: a new route is protected unless it is added here deliberately
+# (tests/test_auth_coverage.py enumerates app.url_map to enforce it).  /api/version is the
+# OctoPrint-compatible connection test slicers call; /api/health is a liveness probe.
+_PUBLIC_API_GET_PATHS = {"/api/health", "/api/version"}
+
+# Kept as documentation and for tests: paths that were explicitly protected before the
+# deny-by-default rule.  Everything here is under /api/ and therefore still protected.
 _PROTECTED_GET_PATHS = {
     "/api/ankerctl/server/reload",
     "/api/console/logs",
@@ -6260,6 +6781,140 @@ def _safe_same_site_redirect_target(path, params=None):
     return normalized
 
 
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Wrong API keys per client: more than _KEY_FAILURE_LIMIT in _KEY_FAILURE_WINDOW seconds locks
+# that client out for the window, so the key cannot be probed at speed (SEC-10). The client is
+# request.remote_addr: the real peer behind Caddy only with ANKERCTL_TRUST_PROXY.
+_KEY_FAILURE_LIMIT = 10
+_KEY_FAILURE_WINDOW = 60.0
+_KEY_FAILURES = {}
+_KEY_FAILURES_LOCK = threading.Lock()
+
+
+_SHARED_PEER_WARNED = []
+
+
+def _key_failure_client():
+    """The client the lockout applies to, or None if clients cannot be told apart.
+
+    Behind a reverse proxy that ankerctl does not trust (ANKERCTL_TRUST_PROXY unset), every
+    request comes from the proxy's loopback address, so locking that address would lock out
+    every client at once. Keys have a minimum length that makes guessing impractical anyway,
+    so in that case nobody is locked out and the operator is told how to fix it.
+    """
+    addr = request.remote_addr or "?"
+    proxied = bool(request.headers.get("X-Forwarded-For"))
+    if proxied and addr in ("127.0.0.1", "::1") and not app.config.get("TRUST_PROXY"):
+        if not _SHARED_PEER_WARNED:
+            _SHARED_PEER_WARNED.append(True)
+            log.warning(
+                "Requests arrive through a reverse proxy that is not trusted, so the API-key "
+                "lockout cannot tell clients apart and is off. Set ANKERCTL_TRUST_PROXY=true "
+                "when ankerctl is reachable only through that proxy."
+            )
+        return None
+    return addr
+
+
+def _key_lockout_response():
+    resp = jsonify({"error": "Too many failed API key attempts; try again in a minute."})
+    resp.status_code = 429
+    resp.headers["Retry-After"] = str(int(_KEY_FAILURE_WINDOW))
+    return resp
+
+
+def _key_failure_times(client, now):
+    times = _KEY_FAILURES.get(client, [])
+    return [t for t in times if now - t < _KEY_FAILURE_WINDOW]
+
+
+def _key_attempts_blocked():
+    client = _key_failure_client()
+    if client is None:
+        return False
+    now = time.monotonic()
+    with _KEY_FAILURES_LOCK:
+        recent = _key_failure_times(client, now)
+        _KEY_FAILURES[client] = recent
+        return len(recent) >= _KEY_FAILURE_LIMIT
+
+
+def _record_key_failure():
+    client = _key_failure_client()
+    if client is None:
+        return
+    now = time.monotonic()
+    with _KEY_FAILURES_LOCK:
+        recent = _key_failure_times(client, now)
+        recent.append(now)
+        _KEY_FAILURES[client] = recent
+        if len(_KEY_FAILURES) > 4096:  # bound memory under address churn
+            _KEY_FAILURES.pop(next(iter(_KEY_FAILURES)))
+
+
+def _request_from_own_origin():
+    """True unless the browser says this request comes from another origin (SEC-02).
+
+    Sibling hosts on the same tailnet are *same-site*, so SameSite cookies do not stop their
+    form posts or WebSocket handshakes.  ``Origin`` (sent by browsers on POST and WebSocket
+    handshakes) must name this host; without it, ``Sec-Fetch-Site`` must not say same-site or
+    cross-site.  Requests with neither header are not from a modern browser and pass.
+    """
+    from urllib.parse import urlsplit
+
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        if origin == "null":
+            return False
+        parts = urlsplit(origin)
+        scheme = parts.scheme.lower()
+        if scheme not in ("http", "https") or (request.is_secure and scheme != "https"):
+            return False
+        return parts.netloc.lower() == (request.host or "").lower()
+    return request.headers.get("Sec-Fetch-Site") in (None, "", "same-origin", "none")
+
+
+@app.before_request
+def _check_request_host():
+    """Without an API key, refuse public host names (DNS rebinding)."""
+    if app.config.get("api_key") or web.hosts.is_trusted_host(request.host):
+        return None
+    log.warning("Refused request for unknown host name %r", request.host)
+    return jsonify({
+        "error": "Unknown host name. Set an API key or list the name in ANKERCTL_ALLOWED_HOSTS."
+    }), 403
+
+
+@app.before_request
+def _check_request_origin():
+    """Refuse cross-origin browser writes and WebSocket handshakes; authenticate WS pre-upgrade."""
+    is_ws = request.path.startswith("/ws/")
+    # GET /api/snapshot?save=1 archives a frame and prunes old ones: a write, so a sibling
+    # host's <img> or prefetch must not trigger it with the operator's cookie.
+    is_write_get = request.path == "/api/snapshot" and _truthy_query_flag(request.args.get("save"))
+    if request.method in _SAFE_METHODS and not is_ws and not is_write_get:
+        return None
+    if request.headers.get("X-Api-Key") and not is_ws:
+        # A web page cannot add a custom header cross-origin without a CORS preflight, which
+        # this server never grants, so header clients (slicers, scripts) are not forged forms.
+        return None
+    if not _request_from_own_origin():
+        log.warning("Refused cross-origin %s %s", request.method, request.path)
+        return jsonify({"error": "Cross-origin request refused"}), 403
+    if is_ws:
+        offered_key = request.headers.get("X-Api-Key") or request.args.get("apikey")
+        if offered_key and not _session_is_authenticated() and _key_attempts_blocked():
+            return _key_lockout_response()
+        if not _ws_request_authorized():
+            # Before flask_sock completes the 101 upgrade, not after it. Wrong keys count
+            # toward the same lockout as HTTP requests.
+            if offered_key:
+                _record_key_failure()
+            return jsonify({"error": "Unauthorized"}), 401
+    return None
+
+
 @app.before_request
 def _check_api_key():
     """Middleware: enforce API key on write operations (POST/PUT/DELETE).
@@ -6288,39 +6943,38 @@ def _check_api_key():
     # redirect entirely and let the request proceed directly.  WebSocket
     # handshakes never follow redirects, so /ws/* must be exempt too.
     url_key = request.args.get("apikey")
+    header_key = request.headers.get("X-Api-Key")
+    camera_token = request.args.get("camera_token")
+    if (url_key or header_key or camera_token) and not _session_is_authenticated() and _key_attempts_blocked():
+        return _key_lockout_response()
+    if camera_token and not url_key and not header_key:
+        if _camera_token_valid(camera_token):
+            if _camera_token_allows(request):
+                return None  # this request only; no session
+            return jsonify({"error": "The camera token only grants camera access."}), 403
+        _record_key_failure()
     if url_key and secrets.compare_digest(url_key, api_key):
-        _mark_session_authenticated()
         if request.path.startswith("/api/") or request.path == "/video" or request.path.startswith("/ws/"):
+            # Authorizes this request only: a key in an API URL never mints a year-long
+            # browser session (SEC-10).
             return None
+        _mark_session_authenticated()
         from flask import redirect
         params = {key: values for key, values in request.args.lists() if key != "apikey"}
         clean_url = _safe_same_site_redirect_target(request.path, params)
         return redirect(clean_url)
 
     # Check X-Api-Key header (slicer / programmatic access)
-    header_key = request.headers.get("X-Api-Key")
     if header_key and secrets.compare_digest(header_key, api_key):
         return None
+    if url_key or header_key:
+        _record_key_failure()
 
-    # Allow read-only (GET/HEAD/OPTIONS) unless the path is explicitly protected.
-    # Also protect any path under /api/debug/ (prefix match for dynamic segments).
-    is_debug_path = request.path.startswith("/api/debug/")
-    is_timelapse_path = (
-        request.path.startswith("/api/timelapse/")
-        or request.path.startswith("/api/timelapse-snapshot/")
-    )
-    # /api/history/<id>/thumbnail proxies the same outbound preview_url fetch
-    # as /api/files/printer/thumbnail; the id varies so it can't live in
-    # _PROTECTED_GET_PATHS as an exact match.
-    is_history_thumbnail_path = (
-        request.path.startswith("/api/history/") and request.path.endswith("/thumbnail")
-    )
-    if (
-        request.method in ("GET", "HEAD", "OPTIONS")
-        and request.path not in _PROTECTED_GET_PATHS
-        and not is_debug_path
-        and not is_timelapse_path
-        and not is_history_thumbnail_path
+    # Read-only requests outside /api/ pass here: "/" renders a locked page for an
+    # unauthenticated browser (app_root), and /video and /ws/* check auth in their handlers.
+    # Under /api/, reads are denied by default (SEC-05); only _PUBLIC_API_GET_PATHS are open.
+    if request.method in ("GET", "HEAD", "OPTIONS") and (
+        not request.path.startswith("/api/") or request.path in _PUBLIC_API_GET_PATHS
     ):
         return None
 
@@ -6332,3 +6986,11 @@ def _check_api_key():
 
     # Unauthorized
     return jsonify({"error": "Unauthorized. Provide API key via X-Api-Key header or ?apikey= parameter."}), 401
+
+
+# Authentication runs before every other request hook, so an unauthenticated request gets 401
+# and never learns printer state from a 503 (SEC-12). Order: origin check, then the API key.
+_hooks = app.before_request_funcs.setdefault(None, [])
+for _hook in (_check_api_key, _check_request_origin):
+    _hooks.remove(_hook)
+    _hooks.insert(0, _hook)
