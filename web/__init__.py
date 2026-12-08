@@ -2647,13 +2647,11 @@ def mqtt(sock):
     if not _validate_ws_auth(sock):
         return
 
-    # Cancel any reconnect back-off — the user just opened a browser tab,
-    # which means they expect the connection to be live.
+    # A newly opened tab expects a live connection, so cancel a reconnect back-off, but at
+    # most once per interval: the page reconnects by itself after every watchdog restart.
     _mqtt_svc_ref = get_mqtt_service(printer_index)
-    if _mqtt_svc_ref is not None and getattr(_mqtt_svc_ref, "_silent_reconnect_count", 0) >= 3:
-        if hasattr(_mqtt_svc_ref, "reset_reconnect_backoff"):
-            log.info("/ws/mqtt: new client connected, cancelling MQTT reconnect back-off")
-            _mqtt_svc_ref.reset_reconnect_backoff()
+    if _mqtt_svc_ref is not None and _reset_backoff_for_new_viewer(_mqtt_svc_ref):
+        log.info("/ws/mqtt: new client connected, cancelling MQTT reconnect back-off")
     try:
         for data in stream_mqtt(
             printer_index, maxsize=MQTT_STREAM_QUEUE_MAX, keep_streaming=_ws_connected(sock)
@@ -4464,6 +4462,29 @@ def app_api_printer_autolevel():
     return {"status": "ok"}
 
 
+# A /ws/mqtt connect may cancel the MQTT reconnect back-off at most this often per service.
+# Every watchdog restart closes the page's socket and the page reconnects at once; without the
+# limit those reconnects cancelled the back-off each time, so a switched-off printer was
+# retried every 90 s for as long as a tab stayed open.
+_VIEWER_BACKOFF_RESET_INTERVAL_S = 600.0
+_VIEWER_BACKOFF_RESETS = {}
+_VIEWER_BACKOFF_LOCK = threading.Lock()
+
+
+def _reset_backoff_for_new_viewer(mqtt_svc):
+    """Cancel the back-off for a new viewer, at most once per interval; True if it did."""
+    if getattr(mqtt_svc, "_silent_reconnect_count", 0) < 3 or not hasattr(mqtt_svc, "reset_reconnect_backoff"):
+        return False
+    now = time.monotonic()
+    with _VIEWER_BACKOFF_LOCK:
+        last = _VIEWER_BACKOFF_RESETS.get(id(mqtt_svc))
+        if last is not None and now - last < _VIEWER_BACKOFF_RESET_INTERVAL_S:
+            return False
+        _VIEWER_BACKOFF_RESETS[id(mqtt_svc)] = now
+    mqtt_svc.reset_reconnect_backoff()
+    return True
+
+
 @app.post("/api/mqtt/reconnect")
 def app_api_mqtt_reconnect():
     """Cancel MQTT reconnect back-off and attempt connection immediately."""
@@ -4496,6 +4517,10 @@ def app_api_printer_z_offset():
 def app_api_printer_z_offset_refresh():
     printer_index = _requested_printer_index()
     with borrow_mqtt(printer_index) as mqtt:
+        if getattr(mqtt, "_silent_reconnect_count", 0) > 0:
+            # The watchdog has seen at least one full silent period since the last message:
+            # the printer is off or offline, so do not wait out the refresh timeout.
+            return {"error": "The printer is not responding (no MQTT messages). Is it switched on?"}, 503
         try:
             state = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
         except TimeoutError as exc:
@@ -4765,6 +4790,24 @@ def _sniff_image_type(data):
     return None
 
 
+class PreviewGone(RuntimeError):
+    """The remote answered that the preview image no longer exists (expired or removed)."""
+
+
+# Preview URLs the remote answered 403/404/410 for: cloud preview links expire, so they are
+# not fetched again (and not logged again) while ankerctl runs. Bounded, oldest dropped first.
+_GONE_PREVIEW_MAX = 1024
+_GONE_PREVIEW_URLS = {}
+_GONE_PREVIEW_LOCK = threading.Lock()
+
+
+def _remember_gone_preview(url):
+    with _GONE_PREVIEW_LOCK:
+        _GONE_PREVIEW_URLS[url] = True
+        while len(_GONE_PREVIEW_URLS) > _GONE_PREVIEW_MAX:
+            _GONE_PREVIEW_URLS.pop(next(iter(_GONE_PREVIEW_URLS)))
+
+
 def _fetch_remote_image(preview_url, timeout=10.0):
     from urllib.error import HTTPError, URLError
     from urllib.request import Request, build_opener
@@ -4785,6 +4828,8 @@ def _fetch_remote_image(preview_url, timeout=10.0):
         with opener.open(request_obj, timeout=timeout) as remote:
             data = remote.read(_PREVIEW_MAX_BYTES + 1)
     except HTTPError as exc:
+        if exc.code in (403, 404, 410):
+            raise PreviewGone(f"Preview image is no longer available (HTTP {exc.code})") from exc
         raise RuntimeError(f"Preview image request failed with HTTP {exc.code}") from exc
     except URLError as exc:
         raise RuntimeError(f"Preview image request failed: {exc.reason}") from exc
@@ -4800,11 +4845,30 @@ def _fetch_remote_image(preview_url, timeout=10.0):
     return data, content_type
 
 
+def _preview_gone_response():
+    response = jsonify({"error": "Preview image is no longer available"})
+    response.status_code = 404
+    # Server-side memory only: a stored file can later get a fresh preview link under the
+    # same local thumbnail URL, so the browser must not cache the miss.
+    response.headers["Cache-Control"] = "private, no-cache"
+    return response
+
+
 def _proxy_preview_image_response(preview_url):
+    key = str(preview_url or "").strip()
+    with _GONE_PREVIEW_LOCK:
+        gone = key in _GONE_PREVIEW_URLS
+    if gone:
+        return _preview_gone_response()
     try:
         data, content_type = _fetch_remote_image(preview_url)
     except ValueError as exc:
         return {"error": str(exc)}, 400
+    except PreviewGone as exc:
+        # Cloud preview links expire; the URL is not logged (it carries a signature).
+        log.info("Preview image no longer available upstream: %s", exc)
+        _remember_gone_preview(key)
+        return _preview_gone_response()
     except RuntimeError as exc:
         return {"error": str(exc)}, 502
 
