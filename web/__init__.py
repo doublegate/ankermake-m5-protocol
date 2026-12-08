@@ -4141,14 +4141,31 @@ def app_api_settings_filament_service_advanced_open():
 _UNSAFE_GCODES = {("G", n) for n in (0, 1, 2, 3, 28, 29, 90, 91, 92)} | {("M", n) for n in (18, 84, 112, 502)}
 # Optional line number, then the command letter and number; Marlin accepts zero padding
 # (G01) and no space before the first parameter (G1X10), so match on the parsed code (SEC-13).
-_GCODE_COMMAND_RE = re.compile(r"^\s*(?:N\s*\d+\s*)?([GM])(\d+)(?:\.0+)?(?![\d.])(.*)$", re.IGNORECASE)
-# Marlin ends a "(" comment at the first ")" (no nesting), or at the end of the line.
-_GCODE_PAREN_COMMENT_RE = re.compile(r"\([^)]*(?:\)|$)")
+# A subcode (G28.1, G1.5) still runs the base command, so it is read and ignored.
+_GCODE_COMMAND_RE = re.compile(r"^\s*(?:N\s*\d+\s*)?([GM])(\d+)(?:\.\d+)?(?![\d.])(.*)$", re.IGNORECASE)
 _M420_DISABLE_RE = re.compile(r"S\s*[+-]?(?:0+(?:\.0*)?|\.0+)(?![\d.])", re.IGNORECASE)
 
 
+def _gcode_strip_comments(line):
+    """The command text Marlin sees: a "(" comment runs to the first ")" (no nesting) or the end
+    of the line, and only outside one do ";" (comment) and "*" (checksum) end the line."""
+    out = []
+    in_paren = False
+    for ch in line:
+        if in_paren:
+            in_paren = ch != ")"
+        elif ch == "(":
+            in_paren = True
+            out.append(" ")
+        elif ch in ";*":
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _gcode_unsafe_while_printing(line):
-    code = _GCODE_PAREN_COMMENT_RE.sub(" ", line.split(";", 1)[0].split("*", 1)[0])  # comments, checksum
+    code = _gcode_strip_comments(line)
     m = _GCODE_COMMAND_RE.match(code)
     if not m:
         return False
