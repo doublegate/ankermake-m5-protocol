@@ -676,7 +676,7 @@ def config_export(env, output, encrypt):
     try:
         summary = cli.backup.export_backup(env.config.config_root, output, passphrase=passphrase)
     except cli.backup.BackupError as err:
-        raise click.ClickException(str(err))
+        raise click.ClickException(str(err)) from err
     log.info(f"Exported {', '.join(summary['files'])} to {output} "
              f"({'encrypted' if summary['encrypted'] else 'NOT encrypted: it contains the printer keys'})")
 
@@ -691,7 +691,7 @@ def _config_restore(env, backup_file, yes):
     try:
         summary = cli.backup.restore(env.config, blob, passphrase=passphrase, overwrite=exists)
     except cli.backup.BackupError as err:
-        raise click.ClickException(str(err))
+        raise click.ClickException(str(err)) from err
     if summary["previous_backup"]:
         log.info(f"Previous configuration saved to {summary['previous_backup']}")
     log.info(f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
@@ -732,7 +732,7 @@ def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p
             user_id=user_id, email=email, region=region, name=name, model=model,
         )
     except cli.config.ManualConfigError as err:
-        raise click.ClickException(f"Invalid {err}")
+        raise click.ClickException(f"Invalid {err}") from err
     exists = env.config.config_path("default").exists()
     if exists and not yes:
         click.confirm("Replace the current configuration? It is kept as an archive in backups/ first",
@@ -740,7 +740,7 @@ def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p
     try:
         previous = cli.config.save_manual_config(env.config, cfg, overwrite=exists)
     except cli.backup.BackupError as err:
-        raise click.ClickException(str(err))
+        raise click.ClickException(str(err)) from err
     if previous:
         log.info(f"Previous configuration saved to {previous}")
     if not user_id:

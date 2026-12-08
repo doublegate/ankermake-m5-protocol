@@ -23,12 +23,23 @@ PASSPHRASE = "correct horse battery staple"
 def _config():
     return Config(
         account=Account(auth_token="tok", region="eu", user_id="uid-1", email="me@example.com"),
-        printers=[Printer(
-            id="1", sn="AK7ZRM2A12345678", name="M5", model="V8111",
-            create_time=datetime(2024, 1, 1), update_time=datetime(2024, 1, 2),
-            wifi_mac="aabbccddeeff", ip_addr="192.168.1.20", mqtt_key=MQTT_KEY,
-            api_hosts=[], p2p_hosts=[], p2p_duid="EUPRAKM-012345-ABCDE", p2p_key=P2P_KEY,
-        )],
+        printers=[
+            Printer(
+                id="1",
+                sn="AK7ZRM2A12345678",
+                name="M5",
+                model="V8111",
+                create_time=datetime(2024, 1, 1),
+                update_time=datetime(2024, 1, 2),
+                wifi_mac="aabbccddeeff",
+                ip_addr="192.168.1.20",
+                mqtt_key=MQTT_KEY,
+                api_hosts=[],
+                p2p_hosts=[],
+                p2p_duid="EUPRAKM-012345-ABCDE",
+                p2p_key=P2P_KEY,
+            )
+        ],
     )
 
 
@@ -45,7 +56,7 @@ def _make_db(path, rows=3, table=None):
     conn = sqlite3.connect(path)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(f"CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY, v TEXT)")
-    conn.executemany(f"INSERT INTO {table} (v) VALUES (?)", [(f"row{i}",) for i in range(rows)])
+    conn.executemany(f"INSERT INTO {table} (v) VALUES (?)", [(f"row{i}",) for i in range(rows)])  # noqa: S608 -- fixed test table names
     conn.commit()
     return conn
 
@@ -295,15 +306,18 @@ def _envelope(log2_n, r, p, body=b"\x00" * 64):
     return header + body + b"t" * 16
 
 
-@pytest.mark.parametrize("log2_n, r, p", [
-    (17, 8, 1),   # N above 65536
-    (20, 8, 1),
-    (15, 9, 1),   # r above 8
-    (15, 16, 1),
-    (15, 8, 2),   # p must be 1
-    (15, 8, 4),
-    (9, 8, 1),    # far below what the exporter writes
-])
+@pytest.mark.parametrize(
+    "log2_n, r, p",
+    [
+        (17, 8, 1),  # N above 65536
+        (20, 8, 1),
+        (15, 9, 1),  # r above 8
+        (15, 16, 1),
+        (15, 8, 2),  # p must be 1
+        (15, 8, 4),
+        (9, 8, 1),  # far below what the exporter writes
+    ],
+)
 def test_unsupported_kdf_parameters_are_refused_before_deriving(monkeypatch, log2_n, r, p):
     monkeypatch.setattr(backup, "scrypt", lambda *a, **k: pytest.fail("key derivation must not run"))
     with pytest.raises(backup.BackupError, match="nsupported archive parameters"):

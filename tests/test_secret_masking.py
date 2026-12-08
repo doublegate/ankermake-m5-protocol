@@ -11,17 +11,17 @@ import tracemalloc
 from types import SimpleNamespace
 
 import pytest
+from test_security_validation import _auth_headers, _install_security_state, _restore_security_state
 
+import web
 from libflagship.notifications.apprise_client import AppriseClient
 from web import app
-import web
-
-from test_security_validation import _auth_headers, _install_security_state, _restore_security_state
 
 
 def _client(template):
-    return AppriseClient({"enabled": True, "server_url": "http://apprise.lan", "key": "k",
-                          "templates": {"print_finished": template}})
+    return AppriseClient(
+        {"enabled": True, "server_url": "http://apprise.lan", "key": "k", "templates": {"print_finished": template}}
+    )
 
 
 @pytest.mark.parametrize(
@@ -67,12 +67,16 @@ def test_mqtt_settings_are_masked(secured):
 
 
 def test_posting_the_mask_keeps_the_secret(secured):
-    resp = secured.post("/api/settings/mqtt", json={"home_assistant": {"mqtt_password": web._SECRET_MASK,
-                                                                        "mqtt_host": "broker.lan"}},
-                        headers=_auth_headers())
+    resp = secured.post(
+        "/api/settings/mqtt",
+        json={"home_assistant": {"mqtt_password": web._SECRET_MASK, "mqtt_host": "broker.lan"}},
+        headers=_auth_headers(),
+    )
     assert resp.status_code == 200 and "pw-123456" not in resp.get_data(as_text=True)
     assert app.config["config"].cfg.home_assistant["mqtt_password"] == "pw-123456"
-    secured.post("/api/settings/mqtt", json={"home_assistant": {"mqtt_password": "new-pw-999"}}, headers=_auth_headers())
+    secured.post(
+        "/api/settings/mqtt", json={"home_assistant": {"mqtt_password": "new-pw-999"}}, headers=_auth_headers()
+    )
     assert app.config["config"].cfg.home_assistant["mqtt_password"] == "new-pw-999"
 
 

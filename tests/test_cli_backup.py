@@ -6,13 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 from click.testing import CliRunner
+from test_config_backup import MQTT_KEY, P2P_KEY, PASSPHRASE, _config
 
 import ankerctl
 import cli.backup as backup
 from cli.config import AnkerConfigManager
 from cli.model import Account, Config, Printer
-
-from test_config_backup import MQTT_KEY, P2P_KEY, PASSPHRASE, _config
 
 
 @pytest.fixture

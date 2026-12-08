@@ -35,8 +35,8 @@ import math
 import os
 import re
 import secrets
-import stat
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -258,40 +258,37 @@ class _PrinterAlertBuffer:
 
 
 from secrets import token_urlsafe as token
-from flask import Flask, request, render_template, Response, session, url_for, jsonify, has_request_context
+
+from flask import Flask, Response, has_request_context, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
 from simple_websocket.errors import ConnectionClosed
 
-from libflagship import ROOT_DIR
-import libflagship.httpapi
-import libflagship.logincache
-from libflagship.notifications import AppriseClient
-from libflagship.pppp import P2PSubCmdType
-
-from web.lib.service import ServiceManager, RunState, ServiceStoppedError, ServiceUnavailableError
-
-import web.config
-import web.camera
-import web.hosts
-import web.octoprint
-import web.platform
-import web.timelapse_settings
-import web.util
-
-import cli.backup
-import cli.redact
-import cli.util
+import cli.backup  # noqa: E402 -- the module's late import block (see above)
 import cli.config
 import cli.countrycodes
 import cli.mqtt
+import cli.redact  # noqa: E402 -- the module's late import block (see above)
+import cli.util
+import libflagship.httpapi
+import libflagship.logincache
+import web.camera
+import web.config
+import web.hosts  # noqa: E402 -- the module's late import block (see above)
+import web.octoprint  # noqa: E402 -- the module's late import block (see above)
+import web.platform
+import web.timelapse_settings
+import web.util
+from cli.env import env_float, env_int
 from cli.model import (
     UPLOAD_RATE_MBPS_CHOICES,
     default_apprise_config,
     default_notifications_config,
     merge_dict_defaults,
 )
-from cli.env import env_float, env_int
-
+from libflagship import ROOT_DIR
+from libflagship.notifications import AppriseClient
+from libflagship.pppp import P2PSubCmdType
+from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
 app.config.from_prefixed_env()
@@ -2581,11 +2578,12 @@ def _set_printer_z_offset(mqtt, target_mm, current=None):
 
 
 # autopep8: off
+import web.service.filetransfer
+import web.service.mqtt
 import web.service.pppp
 import web.service.video
-import web.service.mqtt
-import web.service.filetransfer
 from web.service.filament import FilamentStore
+
 # autopep8: on
 
 
@@ -3948,7 +3946,7 @@ def app_api_ankerctl_config_upload_rate():
 
 # Write-only secrets in settings responses (SEC-14): GET returns this placeholder and a *_set
 # flag; a POST carrying the placeholder back keeps the stored value.
-_SECRET_MASK = "********"
+_SECRET_MASK = "********"  # noqa: S105 -- the placeholder shown instead of a secret
 _HA_SECRET_FIELDS = ("mqtt_password", "ha_token")
 _APPRISE_SECRET_FIELDS = ("key",)
 
@@ -4564,6 +4562,7 @@ def _read_bed_leveling_grid(printer_index=None):
         (None, (error_dict, http_status)) on failure.
     """
     import re
+
     import cli.mqtt as cli_mqtt
 
     config = app.config.get("config")
@@ -4768,9 +4767,7 @@ def _sniff_image_type(data):
 
 def _fetch_remote_image(preview_url, timeout=10.0):
     from urllib.error import HTTPError, URLError
-    from urllib.request import Request, urlopen
-
-    from urllib.request import build_opener
+    from urllib.request import Request, build_opener
 
     from web.lib.outbound import BlockedURL, ValidatingRedirectHandler, check_untrusted_url
 
@@ -5375,6 +5372,7 @@ def app_api_snapshot():
     """
     import subprocess
     from datetime import datetime
+
     from flask import after_this_request, send_file
 
     printer_index = _requested_printer_index()
@@ -5696,7 +5694,11 @@ def app_api_filaments_apply(profile_id):
     profile = app.filaments.get(profile_id)
     if profile is None:
         return {"error": "Profile not found"}, 404
-    nozzle = profile.get("nozzle_temp_first_layer") or profile.get("nozzle_temp_other_layer") or profile.get("nozzle_temp", 0)
+    nozzle = (
+        profile.get("nozzle_temp_first_layer")
+        or profile.get("nozzle_temp_other_layer")
+        or profile.get("nozzle_temp", 0)
+    )
     bed    = profile.get("bed_temp_first_layer") or profile.get("bed_temp_other_layer") or profile.get("bed_temp", 0)
     try:
         nozzle = max(0, min(int(nozzle), _hotend_nozzle_max_c(printer_index=printer_index)))

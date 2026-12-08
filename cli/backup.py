@@ -34,7 +34,7 @@ import struct
 import tempfile
 import zipfile
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from Cryptodome.Cipher import AES
@@ -59,7 +59,7 @@ SCRYPT_LOG2_N = 15  # N = 32768, r = 8: 32 MiB and well under a second on a Rasp
 SCRYPT_R = 8
 SCRYPT_P = 1
 MIN_PASSPHRASE_LENGTH = 12
-PASSPHRASE_ENVVAR = "ANKERCTL_BACKUP_PASSPHRASE"
+PASSPHRASE_ENVVAR = "ANKERCTL_BACKUP_PASSPHRASE"  # noqa: S105 -- the name of an environment variable, not a secret
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 64 * 1024 * 1024  # all members together, after decompression
@@ -195,8 +195,9 @@ def build_archive(config_root, require_config=True, best_effort=False):
                     if os.path.lexists(wal):
                         # The live WAL is authoritative; a spare beside it is a leftover from a
                         # process that stopped before cleaning up, never something to restore.
-                        log.warning("Removing stale write-ahead log copy %s (the live %s-wal is present)",
-                                    spare.name, name)
+                        log.warning(
+                            "Removing stale write-ahead log copy %s (the live %s-wal is present)", spare.name, name
+                        )
                         with contextlib.suppress(OSError):
                             os.unlink(spare)
                         continue
@@ -233,8 +234,9 @@ def build_archive(config_root, require_config=True, best_effort=False):
                             f"{name} could not be read and has a write-ahead log the safety copy cannot "
                             "hold; nothing was changed. Stop ankerctl and try again."
                         ) from err
-                    log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy",
-                                name, err)
+                    log.warning(
+                        "%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy", name, err
+                    )
                     data = path.read_bytes()
             finally:
                 # Only delete here: after a good snapshot SQLite may have checkpointed and
@@ -250,7 +252,7 @@ def build_archive(config_root, require_config=True, best_effort=False):
     manifest = {
         "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in members.items()},
     }
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode()
@@ -272,8 +274,7 @@ def _check_passphrase(passphrase):
 
 def _kdf_parameters_ok(log2_n, r, p):
     """Accept scrypt N in [2^14, 2^16], r <= 8, p == 1 and at most 64 MiB of scrypt memory."""
-    return (14 <= log2_n <= 16 and 1 <= r <= 8 and p == 1
-            and 128 * r * (1 << log2_n) * p <= MAX_KDF_MEMORY_BYTES)
+    return 14 <= log2_n <= 16 and 1 <= r <= 8 and p == 1 and 128 * r * (1 << log2_n) * p <= MAX_KDF_MEMORY_BYTES
 
 
 def _derive_key(passphrase, salt, log2_n, r, p):
@@ -293,7 +294,7 @@ def encrypt(data, passphrase):
 
 
 def is_encrypted(blob):
-    return blob[:len(MAGIC)] == MAGIC
+    return blob[: len(MAGIC)] == MAGIC
 
 
 def decrypt(blob, passphrase):
@@ -310,8 +311,8 @@ def decrypt(blob, passphrase):
         raise BackupError("Unsupported archive parameters (key derivation)")
     if not isinstance(passphrase, str) or not passphrase:
         raise BackupError("This backup is encrypted: a passphrase is required")
-    header = blob[:_HEADER.size]
-    ciphertext = blob[_HEADER.size:-_TAG_BYTES]
+    header = blob[: _HEADER.size]
+    ciphertext = blob[_HEADER.size : -_TAG_BYTES]
     tag = blob[-_TAG_BYTES:]
     cipher = AES.new(_derive_key(passphrase, salt, log2_n, r, p), AES.MODE_GCM, nonce=nonce)
     cipher.update(header)
@@ -378,8 +379,9 @@ def write_private_file(path, data):
     try:
         try:
             # NamedTemporaryFile creates the file 0600 (mkstemp): the keys are never world-readable.
-            with tempfile.NamedTemporaryFile("wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
-                                             delete=False) as tmp:
+            with tempfile.NamedTemporaryFile(
+                "wb", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+            ) as tmp:
                 tmp_name = tmp.name
                 tmp.write(data)
                 tmp.flush()
@@ -412,8 +414,16 @@ def export_backup(config_root, output_path, passphrase=None):
 # --- restore ---------------------------------------------------------------------------------
 
 
-_ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, EOFError, OSError,
-               RuntimeError, NotImplementedError, ValueError)
+_ZIP_ERRORS = (
+    zipfile.BadZipFile,
+    zipfile.LargeZipFile,
+    zlib.error,
+    EOFError,
+    OSError,
+    RuntimeError,
+    NotImplementedError,
+    ValueError,
+)
 
 
 def read_archive(blob, passphrase=None, require_config=True, capped=True):
@@ -434,8 +444,12 @@ def read_archive(blob, passphrase=None, require_config=True, capped=True):
             infos = zf.infolist()
             names = [info.filename for info in infos]
             # Exact names only: no directories, absolute paths, "..", duplicates or extras.
-            if (len(infos) > len(allowed) or len(set(names)) != len(names)
-                    or not set(names) <= allowed or MANIFEST_MEMBER not in names):
+            if (
+                len(infos) > len(allowed)
+                or len(set(names)) != len(names)
+                or not set(names) <= allowed
+                or MANIFEST_MEMBER not in names
+            ):
                 raise BackupError("Not an ankerctl backup (unexpected contents)")
             # Declared sizes first (cheap). zipfile also stops at the declared size and then
             # fails the CRC, and the running budget bounds what is actually inflated.
@@ -491,8 +505,10 @@ def _config_is_well_formed(cfg):
             return False
         if not (isinstance(printer.sn, str) and printer.sn):
             return False
-        if not all(isinstance(getattr(printer, f), str)
-                   for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")):
+        if not all(
+            isinstance(getattr(printer, f), str)
+            for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")
+        ):
             return False
         if not (isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)):
             return False
@@ -517,7 +533,7 @@ def _parse_config(config, data):
 
 
 def _sqlite_state(path, table=None):
-    """"ok", "corrupt" (empty, damaged, not SQLite, or without ``table``) or "busy" (locked)."""
+    """ "ok", "corrupt" (empty, damaged, not SQLite, or without ``table``) or "busy" (locked)."""
     try:
         return "ok" if _sqlite_ok(path, table, raise_busy=True) else "corrupt"
     except sqlite3.OperationalError:
@@ -535,7 +551,8 @@ def _sqlite_ok(path, table=None, raise_busy=False):
                 return False
             if table is not None:
                 found = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+                ).fetchone()
                 return found is not None
             return True
         finally:
@@ -550,8 +567,10 @@ def _sqlite_ok(path, table=None, raise_busy=False):
 
 def _check_database(path, name):
     if not _sqlite_ok(path, DATABASE_TABLES[name]):
-        raise BackupError(f"{name} in the backup is not a valid ankerctl database "
-                          f"(empty, damaged, or without the {DATABASE_TABLES[name]} table)")
+        raise BackupError(
+            f"{name} in the backup is not a valid ankerctl database "
+            f"(empty, damaged, or without the {DATABASE_TABLES[name]} table)"
+        )
 
 
 def _restore_database(snapshot, live):
@@ -590,8 +609,9 @@ def _replace_file(source, live):
     live = Path(live)
     tmp_name = None
     try:
-        with tempfile.NamedTemporaryFile("wb", dir=live.parent, prefix=f".{live.name}.", suffix=".tmp",
-                                         delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=live.parent, prefix=f".{live.name}.", suffix=".tmp", delete=False
+        ) as tmp:
             tmp_name = tmp.name
             with open(source, "rb") as src:
                 shutil.copyfileobj(src, tmp)
@@ -731,9 +751,11 @@ def restore(config, blob, passphrase=None, overwrite=False):
                     snapshot.unlink()
             failed = _rollback(root, switched, previous, tmp)
             if failed:
-                raise BackupError(f"Restore failed ({reason}) and could not be undone for "
-                                  f"{', '.join(failed)}.{kept} Restore that archive with "
-                                  "'config import --input'.") from None
+                raise BackupError(
+                    f"Restore failed ({reason}) and could not be undone for "
+                    f"{', '.join(failed)}.{kept} Restore that archive with "
+                    "'config import --input'."
+                ) from None
             raise BackupError(f"Restore failed ({reason}); nothing was changed.{kept}") from None
 
     return {

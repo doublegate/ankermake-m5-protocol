@@ -13,6 +13,72 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed
+
+- This line now contains 1.12.0 and 1.13.0 (merged from `main`). The merge keeps the ruff
+  ratchet clean (new files formatted, reasoned `noqa` for deliberate patterns, baseline 612 to
+  609) and pins `docker/login-action` 4.8.0 by commit SHA. A test that upstream's label fix
+  had added under an existing name, hiding the original (and its catalog check), is removed.
+- paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
+  clients (the version 1 API is deprecated); connection failures now name the MQTT reason
+  (for example "Not authorized") instead of a bare number.
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15;
+  `ankerctl.py` refuses older interpreters with a clear message. Upgrade path: Debian 13
+  (trixie), Ubuntu 25.04 and Fedora 41 ship 3.13; elsewhere install it with uv or pyenv. The
+  Docker image now builds and runs on `python:3.13` over Debian 13 (was 3.11 over Debian 11
+  for the build stage), with ffmpeg 7.1.
+- Dependencies: pip 26.3, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.14.9 (needs
+  3.11+, the reason it was held back), setuptools 84.2.1, pytest 9.2.0. `user-agents` is
+  removed: nothing used it any more.
+- CI (sprint 4.2): an **armv7** job installs `requirements.lock` with prebuilt wheels only
+  (piwheels, then PyPI) in `python:3.13-slim-trixie` under QEMU and runs the tests, on pushes,
+  pull requests and weekly, so a missing wheel for the Raspberry Pi shows up before deployment.
+  ruff is configured in `pyproject.toml` and enforced by a ratchet (`scripts/ruff_ratchet.py`,
+  `ruff-baseline.json`): no new findings and no newly unformatted files, while the existing ones
+  may only go down. Every GitHub Action is pinned to a commit SHA (version in a comment), and
+  Dependabot also watches the Docker base images. Dependabot cannot regenerate
+  `requirements.lock`: after its pip updates, run `make lock`.
+- Container (sprint 4.3): a `.dockerignore` allowlist keeps everything but the copied sources out
+  of the build context (a local `.env` with secrets included); base images are pinned by digest;
+  the build applies Debian security updates and installs `requirements.lock` into a virtualenv,
+  shipping neither pip nor setuptools; the entrypoint also gives the config volume to the
+  `ankerctl` user (a bind mount owned by another UID could not be written); both compose files
+  build `ankerctl:local` from the checkout (they named upstream's image) and run with
+  `no-new-privileges` and only `DAC_READ_SEARCH`/`CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
+  fails on any fixable HIGH or CRITICAL vulnerability.
+- `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
+  Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
+  it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
+  verifies). CI and the release workflow now take pytest's pin from `requirements-dev.txt`
+  (they had a stale 8.4.2) and no longer upgrade pip unpinned.
+- Dependencies: `tinyec` and `crcmod` are gone (both unmaintained, and neither has prebuilt
+  wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
+  and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded
+  from the old implementations keep both byte-identical (`tests/test_crypto_vectors.py`).
+- Front-end libraries: Bootstrap 5.3.0-alpha3 → 5.3.9 (stable), Bootstrap Icons 1.10.5 →
+  1.13.2, Chart.js 4.4.4 → 4.6.3, cash-dom 8.1.4 → 8.1.5, JMuxer 2.0.5 → 2.1.4 (the cash and
+  JMuxer versions were identified by checksum). `static/vendor/MANIFEST.json` records each
+  package's npm tarball, registry integrity value, licence and the sha256 of every committed
+  file; `tests/test_vendor_manifest.py` enforces it. The layout is unchanged; body text in the
+  dark theme is brighter (Bootstrap's final 5.3 colours, contrast about 12.7:1 instead of 8:1).
+- Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
+  0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
+  which transwarp needs but does not declare). `make install-tools` installs it. Do not
+  install `transwarp` from PyPI: that name belongs to an unrelated project.
+
+### Fixed
+
+- **SQLite connections are always closed.** A store opened over a corrupt file left its
+  failed connection to the garbage collector (now closed right after the files are
+  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
+  live connection, and a second `webserver()` call replaced the filament store without
+  closing it. If that reopen fails, the working connection stays in use, and a connection
+  the corruption path already closed is never put back (the store then reports itself
+  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
+  no warnings at all.
+- **The Python version check compares whole versions.** It compared major and minor
+  separately, so a future 4.0 would have been rejected as older than 3.13.
+
 ## [1.13.0] - 2026-12-08
 
 Cloud safety net: back up and restore the configuration (including the printer keys the
@@ -148,55 +214,9 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
 
 ### Changed
 
-- paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
-  clients (the version 1 API is deprecated); connection failures now name the MQTT reason
-  (for example "Not authorized") instead of a bare number.
-- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15;
-  `ankerctl.py` refuses older interpreters with a clear message. Upgrade path: Debian 13
-  (trixie), Ubuntu 25.04 and Fedora 41 ship 3.13; elsewhere install it with uv or pyenv. The
-  Docker image now builds and runs on `python:3.13` over Debian 13 (was 3.11 over Debian 11
-  for the build stage), with ffmpeg 7.1.
-- Dependencies: pip 26.3, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.14.9 (needs
-  3.11+, the reason it was held back), setuptools 84.2.1, pytest 9.2.0. `user-agents` is
-  removed: nothing used it any more.
 - ankerctl now logs a warning, once per variable, when such an environment variable is set
   but ignored because the config file holds a different value. Previously the variable was
   silently ignored.
-- CI (sprint 4.2): an **armv7** job installs `requirements.lock` with prebuilt wheels only
-  (piwheels, then PyPI) in `python:3.13-slim-trixie` under QEMU and runs the tests, on pushes,
-  pull requests and weekly, so a missing wheel for the Raspberry Pi shows up before deployment.
-  ruff is configured in `pyproject.toml` and enforced by a ratchet (`scripts/ruff_ratchet.py`,
-  `ruff-baseline.json`): no new findings and no newly unformatted files, while the existing ones
-  may only go down. Every GitHub Action is pinned to a commit SHA (version in a comment), and
-  Dependabot also watches the Docker base images. Dependabot cannot regenerate
-  `requirements.lock`: after its pip updates, run `make lock`.
-- Container (sprint 4.3): a `.dockerignore` allowlist keeps everything but the copied sources out
-  of the build context (a local `.env` with secrets included); base images are pinned by digest;
-  the build applies Debian security updates and installs `requirements.lock` into a virtualenv,
-  shipping neither pip nor setuptools; the entrypoint also gives the config volume to the
-  `ankerctl` user (a bind mount owned by another UID could not be written); both compose files
-  build `ankerctl:local` from the checkout (they named upstream's image) and run with
-  `no-new-privileges` and only `DAC_READ_SEARCH`/`CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
-  fails on any fixable HIGH or CRITICAL vulnerability.
-- `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
-  Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
-  it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
-  verifies). CI and the release workflow now take pytest's pin from `requirements-dev.txt`
-  (they had a stale 8.4.2) and no longer upgrade pip unpinned.
-- Dependencies: `tinyec` and `crcmod` are gone (both unmaintained, and neither has prebuilt
-  wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
-  and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded
-  from the old implementations keep both byte-identical (`tests/test_crypto_vectors.py`).
-- Front-end libraries: Bootstrap 5.3.0-alpha3 → 5.3.9 (stable), Bootstrap Icons 1.10.5 →
-  1.13.2, Chart.js 4.4.4 → 4.6.3, cash-dom 8.1.4 → 8.1.5, JMuxer 2.0.5 → 2.1.4 (the cash and
-  JMuxer versions were identified by checksum). `static/vendor/MANIFEST.json` records each
-  package's npm tarball, registry integrity value, licence and the sha256 of every committed
-  file; `tests/test_vendor_manifest.py` enforces it. The layout is unchanged; body text in the
-  dark theme is brighter (Bootstrap's final 5.3 colours, contrast about 12.7:1 instead of 8:1).
-- Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
-  0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
-  which transwarp needs but does not declare). `make install-tools` installs it. Do not
-  install `transwarp` from PyPI: that name belongs to an unrelated project.
 - `.gitignore` keeps ankerctl's runtime secrets and data out of commits should a config
   directory land in the working tree: `default.json`, `api_key.json` and their `.tmp-*` /
   `.corrupt-*` copies, key files, databases (including quarantined ones), `config export`
@@ -206,21 +226,11 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
 
 ### Fixed
 
-- **SQLite connections are always closed.** A store opened over a corrupt file left its
-  failed connection to the garbage collector (now closed right after the files are
-  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
-  live connection, and a second `webserver()` call replaced the filament store without
-  closing it. If that reopen fails, the working connection stays in use, and a connection
-  the corruption path already closed is never put back (the store then reports itself
-  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
-  no warnings at all.
 - **The Home Assistant add-on installs this fork's image.** `hassio-addon/config.yaml` pointed
   at `ghcr.io/django1982/ankermake-m5-protocol-ha`, so the add-on ran upstream's build without
   this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for
   amd64, arm64 and armv7). The add-on Dockerfile's default base image likewise points here
   (CI already passed the right one).
-- **The Python version check compares whole versions.** It compared major and minor
-  separately, so a future 4.0 would have been rejected as older than 3.13.
 - **Requests that need MQTT no longer hang when the MQTT service cannot start** (for example,
   the AnkerMake broker is unreachable). They answer 503 after 5 seconds instead of holding a
   server thread until the broker returns. An upload with "print" is refused with a message

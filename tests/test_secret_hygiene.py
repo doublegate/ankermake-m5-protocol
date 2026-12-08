@@ -10,18 +10,17 @@ processes authenticate with a separate random token that only ``/video`` accepts
 import logging
 
 import pytest
-
-import cli.redact
-import web
-import web.camera
-from web import app
-
 from test_security_validation import (
     API_KEY,
     _auth_headers,
     _install_security_state,
     _restore_security_state,
 )
+
+import cli.redact
+import web
+import web.camera
+from web import app
 
 
 @pytest.fixture
@@ -35,6 +34,7 @@ def secured(tmp_path):
 
 
 # --- logs -----------------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "logger, fmt, args",
@@ -87,6 +87,7 @@ def test_redact_handles_urls_headers_and_literals():
 
 # --- API responses ----------------------------------------------------------------------------
 
+
 def test_camera_settings_never_return_the_key(secured):
     resp = secured.get("/api/settings/camera", headers=_auth_headers())
     assert resp.status_code == 200
@@ -96,6 +97,7 @@ def test_camera_settings_never_return_the_key(secured):
 
 
 # --- internal ffmpeg ------------------------------------------------------------------------
+
 
 def test_internal_token_is_not_the_api_key_and_only_opens_video(secured, monkeypatch):
     monkeypatch.setattr(web, "_printer_video_supported", lambda printer_index=None: False)
@@ -118,7 +120,8 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
 
     def fake_run(ffmpeg_path, input_url, output_path, **kw):
         seen.append((input_url, kw.get("input_args")))
-        open(output_path, "wb").write(b"\xff\xd8jpeg")
+        with open(output_path, "wb") as fh:
+            fh.write(b"\xff\xd8jpeg")
 
     monkeypatch.setattr(web.camera, "_run_ffmpeg_snapshot", fake_run)
     monkeypatch.setattr(web, "_ffmpeg_path", lambda: "ffmpeg")
@@ -130,4 +133,5 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     assert API_KEY not in repr(seen)
     assert any(web._internal_video_header() in (args or []) for _url, args in seen)
     import os
+
     os.remove(path)

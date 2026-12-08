@@ -3,11 +3,11 @@
 import json
 from types import SimpleNamespace
 
+from test_config_manual import _valid
+
 import cli.config
 from cli.config import AnkerConfigManager, merge_config_preferences
 from cli.model import Account, Config, Printer
-
-from test_config_manual import _valid
 
 
 def _existing():
@@ -36,11 +36,15 @@ def test_merge_keeps_every_preference_section():
 def test_manual_save_over_an_outdated_config_does_not_crash(tmp_path):
     manager = AnkerConfigManager(SimpleNamespace(user_config_path=tmp_path), classes=(Config, Account, Printer))
     # An old schema Config.from_dict cannot load (Printer without required fields).
-    manager.config_path("default").write_text(json.dumps({
-        "__type__": "Config",
-        "account": {"__type__": "Account", "auth_token": "", "region": "us", "user_id": "u", "email": "e@x"},
-        "printers": [{"__type__": "Printer", "sn": "OLD"}],
-    }))
+    manager.config_path("default").write_text(
+        json.dumps(
+            {
+                "__type__": "Config",
+                "account": {"__type__": "Account", "auth_token": "", "region": "us", "user_id": "u", "email": "e@x"},
+                "printers": [{"__type__": "Printer", "sn": "OLD"}],
+            }
+        )
+    )
     previous = cli.config.save_manual_config(manager, _valid(), overwrite=True)
     assert previous is not None and previous.exists()
     with manager.open() as cfg:
@@ -52,6 +56,7 @@ def test_manual_save_over_an_outdated_config_does_not_crash(tmp_path):
 
 def test_timelapse_defaults_have_per_printer():
     from cli.model import default_timelapse_config
+
     assert default_timelapse_config()["per_printer"] == {}
 
 

@@ -3,13 +3,13 @@
 import sqlite3
 from types import SimpleNamespace
 
+from test_security_validation import _install_security_state, _restore_security_state
+
 import cli.backup as backup
 import web
 from web import app
 from web.service.filament import FilamentStore
 from web.service.history import PrintHistory
-
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 
 def _columns(path, table):
@@ -22,9 +22,11 @@ def _columns(path, table):
 
 def _old_history_db(path):
     conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE print_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, "
-                 "status TEXT NOT NULL DEFAULT 'started', started_at TEXT NOT NULL, finished_at TEXT, "
-                 "duration_sec INTEGER, progress INTEGER DEFAULT 0, failure_reason TEXT)")
+    conn.execute(
+        "CREATE TABLE print_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, "
+        "status TEXT NOT NULL DEFAULT 'started', started_at TEXT NOT NULL, finished_at TEXT, "
+        "duration_sec INTEGER, progress INTEGER DEFAULT 0, failure_reason TEXT)"
+    )
     conn.execute("INSERT INTO print_history (filename, started_at) VALUES ('old.gcode', '2024-01-01')")
     conn.commit()
     conn.close()

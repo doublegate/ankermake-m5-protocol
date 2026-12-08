@@ -16,18 +16,18 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_security_validation import _install_security_state, _restore_security_state
 
 import web
 from web import app
 from web.service.filament import FilamentStore, _sanitize_text
-
-from test_security_validation import _install_security_state, _restore_security_state
 
 JS = (Path(__file__).resolve().parents[1] / "static" / "ankersrv.js").read_text(encoding="utf-8")
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
 # --- filament validation -------------------------------------------------------------------
+
 
 @pytest.fixture
 def store(tmp_path):
@@ -69,6 +69,7 @@ def test_sanitize_leaves_no_angle_brackets():
 
 # --- static JavaScript guards -----------------------------------------------------------------
 
+
 def test_no_inline_event_handlers_are_built():
     assert not re.search(r"""\son[a-z]+=["']""", JS), "inline on*= handler in ankersrv.js"
 
@@ -80,14 +81,19 @@ def test_filament_diameter_is_escaped():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_escape_html_escapes_all_five_characters():
     body = re.search(r"const HTML_ESCAPES = .*?function escapeHtml\(str\) \{.*?\n    \}", JS, re.S).group(0)
-    out = subprocess.run(
-        ["node", "-e", body + "\nprocess.stdout.write(escapeHtml(`<a href=\"x\" title='y'>&</a>`));"],
-        capture_output=True, text=True, check=True,
+    script = body + "\nprocess.stdout.write(escapeHtml(`<a href=\"x\" title='y'>&</a>`));"
+    # node from PATH runs the page's own escapeHtml, cut from the repository's ankersrv.js.
+    out = subprocess.run(  # noqa: S603
+        ["node", "-e", script],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
     assert out == "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;"
 
 
 # --- headers and the thumbnail proxy ---------------------------------------------------------
+
 
 @pytest.fixture
 def secured(tmp_path):
@@ -128,7 +134,7 @@ class _Remote(io.BytesIO):
 @pytest.mark.parametrize(
     "data, ctype, ok",
     [
-        (PNG, "text/html", True),                      # real image, lying header: served as PNG
+        (PNG, "text/html", True),  # real image, lying header: served as PNG
         (b"<html><script>x()</script>", "text/html", False),
         (b"<svg onload=x()></svg>", "image/svg+xml", False),
         (b"\xff\xd8\xff\xe0" + b"\x00" * 32, "application/octet-stream", True),
