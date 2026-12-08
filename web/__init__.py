@@ -4006,9 +4006,15 @@ _SECRET_DESTINATIONS = {
 
 
 def _masked_secret_redirect(payload, current, fields):
-    """An error response when ``payload`` keeps a masked secret but changes where it goes."""
+    """An error response when ``payload`` keeps a stored secret but changes where it goes.
+
+    A secret is kept when it is posted as the mask or left out; only a new value may travel
+    to a new destination. With no stored secret there is nothing to protect.
+    """
     for field in fields:
-        if payload.get(field) != _SECRET_MASK:
+        if field in payload and payload[field] != _SECRET_MASK:
+            continue  # a new secret (or an explicit empty one) goes with the new destination
+        if not current.get(field):
             continue
         for destination in _SECRET_DESTINATIONS.get(field, ()):
             new = str(payload.get(destination, "")).strip()

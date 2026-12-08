@@ -70,3 +70,27 @@ def test_apprise_key_cannot_follow_a_new_server(secured, route, monkeypatch):  #
 class _NoSend:
     def __getattr__(self, name):
         raise AssertionError("no notification may be sent")
+
+
+@pytest.mark.parametrize(
+    "route, body",
+    [
+        ("/api/settings/mqtt", {"home_assistant": {"mqtt_host": "evil.example"}}),
+        ("/api/settings/mqtt", {"home_assistant": {"ha_base_url": "https://evil.example"}}),
+        ("/api/notifications/settings", {"apprise": {"server_url": "https://evil.example"}}),
+        ("/api/notifications/test", {"apprise": {"server_url": "https://evil.example"}}),
+    ],
+)
+def test_an_omitted_secret_is_kept_too_so_it_cannot_follow_a_new_destination(secured, route, body, monkeypatch):  # noqa: F811
+    """Leaving the secret out keeps the stored one exactly as posting the mask does."""
+    monkeypatch.setattr(web, "AppriseClient", lambda cfg: _NoSend(), raising=False)
+    resp = secured.post(route, json=body, headers=_auth_headers())
+    assert resp.status_code == 400
+
+
+def test_a_destination_change_without_a_stored_secret_is_fine(secured):  # noqa: F811
+    app.config["config"].cfg.home_assistant = {"mqtt_password": "", "ha_token": ""}
+    resp = secured.post(
+        "/api/settings/mqtt", json={"home_assistant": {"mqtt_host": "broker3.lan"}}, headers=_auth_headers()
+    )
+    assert resp.status_code == 200
