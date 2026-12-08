@@ -13,6 +13,15 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Security
+
+- **A kept secret stays with its destination.** Changing the Apprise server, the Home
+  Assistant MQTT host or port, or the Home Assistant URL now needs the matching secret entered
+  again; before, posting the masked value kept the stored secret and sent it to the new host.
+- **Internal video tokens are single-use.** The token internal ffmpeg readers send to `/video`
+  is visible in their command line; each reader now gets its own token, spent by its one
+  connection and expiring after 60 s, instead of one token for the life of ankerctl.
+
 ### Changed
 
 - This line now contains 1.12.0 and 1.13.0 (merged from `main`). The merge keeps the ruff
@@ -68,6 +77,18 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **Odd print names no longer break timelapses** (BUG-19). Capture, snapshot and video names
+  now take the last path component across `/` and `\`, drop `..` (such videos could not be
+  downloaded or deleted) and stay within 120 bytes of UTF-8 (long CJK names hit
+  `ENAMETOOLONG`); the G-code archive name is capped the same way. The video list is newest
+  first by modification time, not by name.
+- **A database that cannot be opened no longer stops ankerctl** (BUG-21). With a read-only or
+  full disk, print history and filament profiles now run in memory, with an error in the log,
+  instead of stopping the MQTT service or the web server at startup; the files on disk are
+  left untouched.
+- **Requests without an MQTT service answer 503, not 500** (BUG-21), `/ws/ctrl` ignores JSON
+  that is not an object instead of crashing, and the camera integration offers per-source
+  stream URLs again when an external camera is configured (it read a key that never exists).
 - **SQLite connections are always closed.** A store opened over a corrupt file left its
   failed connection to the garbage collector (now closed right after the files are
   quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
