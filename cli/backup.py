@@ -190,6 +190,13 @@ def build_archive(config_root, require_config=True, best_effort=False):
             wal = Path(f"{path}-wal")
             # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
             # cannot open, and the WAL holds the newest commits.
+            if best_effort:
+                pending = sorted(Path(config_root).glob(f".{name}-wal.*.keep"))
+                if pending:
+                    raise BackupError(
+                        f"A write-ahead log copy of {name} awaits recovery ({pending[0].name}); rename "
+                        f"it to {name}-wal (or delete it if it is no longer needed) and try again"
+                    )
             wal_copy = _keep_wal_copy(wal) if best_effort else None
             keep_copy = False
             try:
@@ -211,8 +218,9 @@ def build_archive(config_root, require_config=True, best_effort=False):
                         if kept is not None:
                             keep_copy = True
                             raise BackupError(
-                                f"{name} could not be read, and its write-ahead log could not be put back: "
-                                f"a copy is kept as {kept.name} in the config directory; nothing else was changed"
+                                f"{name} could not be read and SQLite removed its write-ahead log, which could "
+                                f"not be put back. Its copy is kept as {kept.name} in the config directory: "
+                                f"rename it to {name}-wal before starting ankerctl again. Nothing else was changed."
                             ) from err
                         raise BackupError(
                             f"{name} could not be read and has a write-ahead log the safety copy cannot "

@@ -373,6 +373,7 @@ def test_a_failed_wal_put_back_keeps_the_copy_and_names_it(target, monkeypatch):
     assert len(kept) == 1 and kept[0].read_bytes() == b"wal frames"
     assert kept[0].name in str(info.value)
     assert stat.S_IMODE(kept[0].stat().st_mode) == 0o600
+    assert "history.db-wal" in str(info.value) and "before starting ankerctl" in str(info.value)
 
 
 def test_a_dropped_wal_is_put_back_atomically(target, monkeypatch):
@@ -402,3 +403,15 @@ def test_no_wal_copy_is_left_behind_after_a_normal_safety_copy(target):
     pathlib.Path(f"{target.config_root / 'history.db'}-wal").write_bytes(b"")
     backup.save_previous_state(target.config_root)
     assert not [p for p in target.config_root.iterdir() if p.name.endswith(".keep")]
+
+
+def test_a_kept_wal_copy_blocks_later_safety_copies_until_recovered(target):
+    """While a WAL copy awaits recovery, a new safety copy would miss those commits."""
+    _old_state(target)
+    keep = target.config_root / ".history.db-wal.abc123.keep"
+    keep.write_bytes(b"wal frames")
+    with pytest.raises(backup.BackupError) as info:
+        backup.save_previous_state(target.config_root)
+    assert keep.name in str(info.value) and "history.db-wal" in str(info.value)
+    keep.unlink()
+    assert backup.save_previous_state(target.config_root).exists()
