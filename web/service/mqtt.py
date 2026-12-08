@@ -80,6 +80,12 @@ STOP_CONFIRMATION_COMMAND_TYPES = {
 
 G28_DEDUPE_WINDOW_SEC = 10.0
 MQTT_NO_RESPONSE_TIMEOUT_SEC = 90.0
+
+
+def _silent_log_level(count):
+    """WARNING for the first silent restarts and the one that starts the back-off, then INFO:
+    a switched-off printer is a normal state, not a stream of warnings."""
+    return logging.WARNING if count <= 4 else logging.INFO
 STORED_FILE_SELECTION_TIMEOUT_SEC = 2.0
 STORED_FILE_START_CONFIRM_TIMEOUT_SEC = 12.0
 STORED_FILE_ONBOARD_START_CONFIRM_TIMEOUT_SEC = 20.0
@@ -1015,7 +1021,8 @@ class MqttQueue(Service):
                 holdoff = 1.0
             else:
                 holdoff = min(60.0 * (2 ** (count - 4)), 300.0)
-            log.warning(
+            log.log(
+                _silent_log_level(count),
                 "MQTT: No messages for %.0f s (connection age %.0f s, silent_count=%d) "
                 "— reconnecting in %.0f s",
                 silence, connection_age, count, holdoff,

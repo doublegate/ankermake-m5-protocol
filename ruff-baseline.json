@@ -200,7 +200,7 @@
   "web/__init__.py::S310": 1,
   "web/__init__.py::S603": 1,
   "web/__init__.py::S606": 1,
-  "web/__init__.py::SIM102": 2,
+  "web/__init__.py::SIM102": 1,
   "web/__init__.py::SIM105": 5,
   "web/__init__.py::UP015": 1,
   "web/__init__.py::UP034": 1,
@@ -274,7 +274,6 @@
  "unformatted": [
   "ankerctl.py",
   "benchmarks/bench_upload_path.py",
-  "cli/config.py",
   "cli/countrycodes.py",
   "cli/env.py",
   "cli/logfmt.py",
