@@ -85,9 +85,8 @@ def test_a_new_borrower_during_a_restart_waits_without_a_false_warning(svc, capl
     manager.register("svc", svc)
     svc.restart_with = 0.5
     assert _wait(lambda: svc.state in (RunState.Stopping, RunState.Stopped, RunState.Starting), 2)
-    with caplog.at_level(logging.WARNING):
-        with manager.borrow("svc") as borrowed:
-            assert borrowed.state == RunState.Running  # waited for the restart to finish
+    with caplog.at_level(logging.WARNING), manager.borrow("svc") as borrowed:
+        assert borrowed.state == RunState.Running  # waited for the restart to finish
     assert "while waiting for it to stop" not in caplog.text
 
 
@@ -205,3 +204,43 @@ def test_mqttqueue_abandon_stops_a_kept_home_assistant_bridge():
     MqttQueue.worker_abandon(fake)
     assert stopped == [1]
     MqttQueue.worker_abandon(SimpleNamespace(_ha=None))  # nothing kept: nothing to do
+
+
+class SlowStopService(AbandoningService):
+    """worker_stop() takes a while, like MqttQueue disconnecting from the broker."""
+
+    def worker_stop(self):
+        self._record("stop-begin")
+        time.sleep(0.4)
+        super().worker_stop()
+
+
+def test_a_stop_during_the_restarts_disconnect_still_cleans_up():
+    s = SlowStopService()
+    try:
+        s.start()
+        assert _wait(lambda: s.state == RunState.Running)
+        s.restart_with = 5.0
+        assert _wait(lambda: len(s.times("stop-begin")) == 1)
+        s.stop()  # arrives while the restart is still disconnecting (state Stopping)
+        assert _wait(lambda: s.state == RunState.Stopped and s.abandoned == 1)
+        time.sleep(0.2)
+        assert s.abandoned == 1  # once only
+    finally:
+        s.shutdown()
+        s.join(2.0)
+
+
+def test_a_completed_restart_abandons_nothing():
+    s = AbandoningService()
+    try:
+        s.start()
+        assert _wait(lambda: s.state == RunState.Running)
+        s.restart_with = 0.2
+        assert _wait(lambda: len(s.times("start")) == 2)
+        s.stop()
+        assert _wait(lambda: s.state == RunState.Stopped)
+        assert s.abandoned == 0  # worker_stop() ran for the real stop; nothing was pending
+    finally:
+        s.shutdown()
+        s.join(2.0)

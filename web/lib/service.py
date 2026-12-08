@@ -86,6 +86,9 @@ class Service(Thread):
         self._holdoff = Holdoff()
         # A ServiceRestartSignal's delay, spent between the stop and the next start.
         self._restart_delay = 0.0
+        # Set from a ServiceRestartSignal until the worker starts again: worker_stop() may have
+        # kept something for that restart, which worker_abandon() releases if it never comes.
+        self._restart_pending = False
         self._start_failure_signature = None
         self._start_failure_count = 0
         self._start_failure_last_notice_at = 0.0
@@ -242,6 +245,7 @@ class Service(Thread):
             self._reset_start_failure_tracking()
             log.info(f"{self.name}: Worker started")
             self.state = RunState.Running
+            self._restart_pending = False
             self._ready_event.set()
             self._stopped_event.clear()
 
@@ -255,6 +259,7 @@ class Service(Thread):
             # delay used to be spent before the stop, still on the dead connection, and the
             # start then followed at once. Not ready from here until the worker starts again.
             self._restart_delay = max(0.0, float(getattr(sig, "delay", 1.0) or 0.0))
+            self._restart_pending = True
             self._ready_event.clear()
             self._holdoff.reset()
             self.state = RunState.Stopping
@@ -315,6 +320,10 @@ class Service(Thread):
                     self.idle(timeout=0.1)
 
             elif self.state == RunState.Stopped:
+                if not self.wanted and self._restart_pending:
+                    # Stopped for good while a restart was still disconnecting (or between
+                    # its stop and its next start).
+                    self._abandon_worker()
                 if self.wanted:
                     log.debug(f"{self.name}: Starting worker")
                     delay, self._restart_delay = self._restart_delay, 0.0
@@ -335,11 +344,14 @@ class Service(Thread):
                 self._handlers_snapshot = ()
                 self._handlers_dirty = False
             self.worker_stop()
-        elif self.state == RunState.Starting:
-            self._abandon_worker()
+        else:
+            self._abandon_worker()  # Starting or Stopped: only acts on a pending restart
         log.debug(f"{self.name}: Thread exit")
 
     def _abandon_worker(self):
+        if not self._restart_pending:
+            return
+        self._restart_pending = False
         try:
             self.worker_abandon()
         except Exception:
