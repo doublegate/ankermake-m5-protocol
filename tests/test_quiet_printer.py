@@ -148,7 +148,9 @@ def test_an_expired_preview_is_a_remembered_404_not_a_502(monkeypatch, dead_prev
         first = app.make_response(web._proxy_preview_image_response(url))
         second = app.make_response(web._proxy_preview_image_response(url))
     assert first.status_code == second.status_code == 404
-    assert "max-age" in first.headers.get("Cache-Control", "")
+    # Remembered on the server only: the local thumbnail URL does not change when a stored
+    # file later gets a fresh preview link, so the browser must ask again.
+    assert "no-cache" in first.headers.get("Cache-Control", "")
     assert len(fetches) == 1  # the second request never goes out
 
 

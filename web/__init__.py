@@ -4852,7 +4852,9 @@ def _fetch_remote_image(preview_url, timeout=10.0):
 def _preview_gone_response():
     response = jsonify({"error": "Preview image is no longer available"})
     response.status_code = 404
-    response.headers["Cache-Control"] = "private, max-age=86400"
+    # Server-side memory only: a stored file can later get a fresh preview link under the
+    # same local thumbnail URL, so the browser must not cache the miss.
+    response.headers["Cache-Control"] = "private, no-cache"
     return response
 
 
