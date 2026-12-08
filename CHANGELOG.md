@@ -13,6 +13,69 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-08
+
+Cloud safety net: back up and restore the configuration (including the printer keys the
+AnkerMake cloud issued), and set ankerctl up with no cloud account at all. It also carries
+everything in upstream's 1.13.0.
+
+### Added
+
+- **`ankerctl config export --output <file> [--encrypt]`** backs up the configuration (with the
+  printer keys the AnkerMake cloud issued), the print history and the filament profiles to one
+  archive, created with mode 0600. The databases are copied with SQLite's online backup API, so
+  an export while printing is consistent. `--encrypt` uses AES-256-GCM with a scrypt-derived
+  key; the passphrase is prompted for or read from `ANKERCTL_BACKUP_PASSPHRASE`.
+- **`ankerctl config import --input <file> [--yes]`** restores such an archive with no cloud
+  call. It refuses to replace an existing configuration without confirmation and keeps the
+  replaced config and databases as `backups/pre-import-<time>.zip` in the config directory.
+- **Backup and Restore in Setup -> Account**, backed by `POST /api/ankerctl/config/export` and
+  `POST /api/ankerctl/config/import` (authenticated, same-origin only). The web export is always
+  encrypted and is refused until an API key is set, since the archive holds the printer keys.
+  Restoring over an existing configuration needs an explicit tick and keeps the old one in
+  `backups/`. Neither endpoint echoes key values or the passphrase.
+- **`ankerctl config manual`** creates the configuration from the printer's serial number, MQTT
+  key, PPPP DUID and key, LAN IP and (optionally) account user ID and email, with no cloud
+  call. Every field is format-checked; secrets are prompted for with hidden input. After
+  bigminer's `config manual` (fork commit `3546ef9`), reimplemented.
+- **Setup -> Account -> Offline / manual**: the same manual configuration in the web UI, next to
+  the cloud login and the slicer import (`POST /api/ankerctl/config/manual`, authenticated).
+  Invalid fields are named without echoing the value; replacing a config needs a tick and
+  keeps the old one in `backups/`.
+- **Working without a cloud account.** A configuration without a cloud login (`config manual`)
+  runs every LAN feature; the cloud-only ones say "requires the AnkerMake cloud" instead of
+  failing: the outdated-config refresh, and the cloud login and login-file import when the
+  cloud cannot be reached. The Setup tab and `config show` mark the missing account, and
+  MQTT and live video log which account value is missing.
+
+- **OctoPrint-compatible `GET /api/printer` and `GET /api/job`** (state, temperatures, job
+  progress) for print-farm dashboards; authenticated like the rest of `/api/`. `/api/printer`
+  answers 409 while the printer is silent (upstream 91330ed by Django1982).
+- **Five AnkerMake PLA+ filament profiles**, added once to existing filament stores (upstream
+  #115 by mateusz).
+
+### Security
+
+- **DNS rebinding protection without an API key.** With no key set, requests whose `Host` is a
+  public name are refused; IP addresses and local names (`.local`, `.lan`, `.fritz.box`,
+  `.ts.net`, ...) keep working, and `ANKERCTL_ALLOWED_HOSTS` lists further names. Setting an
+  API key, as every deployment reachable by other devices should, makes this moot (upstream
+  dfc5816 by Django1982).
+
+### Fixed
+
+- **A restore never replaces a busy database.** A database locked by another connection was
+  treated as damaged and replaced underneath it, losing that connection's commits; the restore
+  now waits up to 10 s for the lock and otherwise stops with "busy, nothing was changed". The
+  copy into a live database no longer waits forever on a lock.
+- **The pre-import safety copy is complete or refused.** A database SQLite cannot read but
+  with a write-ahead log is refused (the main file alone would miss the newest commits), and
+  its WAL is read first and put back if SQLite removed it. A web import keeps its lock until
+  the databases are re-opened, so a second import cannot interleave.
+- A cloud login or config import no longer resets the timelapse, Home Assistant, filament
+  service (including per-printer All-Metal Hotend) and camera settings; only the account and
+  printers are replaced. Before, only the upload rate and notifications were kept.
+
 ## [1.12.0] - 2026-12-08
 
 Security release. It carries the same fixes as upstream's 1.12.0

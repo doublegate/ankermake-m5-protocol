@@ -33,7 +33,7 @@ needed for timelapse.
 
 | | |
 |---|---|
-| **Latest release** | [v1.12.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.12.0): security fixes for 17 issues (GHSA-x4qf-467w-vfcp) and correctness fixes |
+| **Latest release** | [v1.13.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.0): configuration backup and restore, setup with no cloud account, OctoPrint-compatible status |
 | **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
@@ -176,6 +176,49 @@ Check what landed with `./ankerctl.py config show`.
 > Your cached login is **credential material**. The `user_id` field authenticates to the
 > MQTT broker and effectively works as a password — which is why `config show` redacts it
 > on screen. Never commit `login.json` or paste `config show` output into an issue.
+
+### Back up the keys the cloud issued
+
+Anker has stopped making 3D printers, and the cloud login is the only way ankerctl gets a
+printer's MQTT and PPPP keys. Keep a backup:
+
+```sh
+./ankerctl.py config export --output ankerctl-backup.ankerctl --encrypt
+```
+
+The archive holds `default.json`, the print history and the filament profiles (copied with
+SQLite's online backup API, so it is safe while the web server runs). It is created with mode
+0600 and never overwrites an existing file. `--encrypt` asks for a passphrase (or reads
+`ANKERCTL_BACKUP_PASSPHRASE`); without it the keys are stored in clear. Field-by-field
+background: `docs/agents/cloud-issued-credentials.md`.
+
+Restore it on a fresh install, or after a mistake, with no cloud call:
+
+```sh
+./ankerctl.py config import --input ankerctl-backup.ankerctl
+```
+
+It asks before replacing an existing configuration (`--yes` skips the question) and first
+saves the current config and databases as an archive in the config directory's `backups/`
+folder.
+
+The same is in the web UI under **Setup -> Account -> Backup and Restore**. The web export is
+always encrypted and needs an API key to be set first (`config set-password`).
+
+### Set up without the cloud
+
+If you hold the printer's keys (from a backup, or an earlier `config show`/export) but the
+cloud login is not available, enter them directly. Nothing is sent anywhere:
+
+```sh
+./ankerctl.py config manual --sn <SERIAL> --p2p-duid <PREFIX-123456-CHECK> --ip <printer IP> --region eu
+```
+
+The MQTT key, PPPP key, account user ID and email are then prompted for with hidden input. The
+user ID and email are optional: Anker's MQTT broker needs both, and live video needs the user
+ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is checked
+against its format, and an existing configuration is replaced only after confirmation.
+The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
 ---
 

@@ -78,7 +78,9 @@ class FakeServices:
         assert str(name).startswith("mqttqueue")
         yield self._mqtt
 
-    def restart_all(self, await_ready=False):
+    def restart_all(self, await_ready=False, before_start=None):
+        if before_start is not None:
+            before_start()
         self.restart_calls += 1
 
 

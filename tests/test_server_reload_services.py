@@ -45,7 +45,9 @@ class _FakeServices:
         self.svcs = dict(svcs)
         self.calls = []
 
-    def restart_all(self, await_ready=False):
+    def restart_all(self, await_ready=False, before_start=None):
+        if before_start is not None:
+            before_start()
         self.calls.append("restart_all")
 
 

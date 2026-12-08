@@ -273,10 +273,13 @@ from web.lib.service import ServiceManager, RunState, ServiceStoppedError, Servi
 
 import web.config
 import web.camera
+import web.hosts
+import web.octoprint
 import web.platform
 import web.timelapse_settings
 import web.util
 
+import cli.backup
 import cli.redact
 import cli.util
 import cli.config
@@ -3125,6 +3128,8 @@ def app_root():
         if cfg:
             anker_config = str(web.config.config_show(cfg))
             config_existing_email = cfg.account.email if cfg.account else ""
+            cloud_account = cli.model.has_cloud_account(cfg)
+            account_user_id_missing = not (cfg.account and cfg.account.user_id)
             printers = getattr(cfg, "printers", []) or []
             if printers and not (0 <= active_printer_index < len(printers)):
                 active_printer_index = 0
@@ -3148,6 +3153,8 @@ def app_root():
         else:
             anker_config = "No printers found, please load your login config..."
             config_existing_email = ""
+            cloud_account = None
+            account_user_id_missing = False
             printer = None
             upload_rate_mbps = None
             upload_rate_config = None
@@ -3177,6 +3184,8 @@ def app_root():
             login_file_path=web.platform.login_path(web.platform.current_platform()),
             anker_config=anker_config,
             config_existing_email=config_existing_email,
+            cloud_account=cloud_account,
+            account_user_id_missing=account_user_id_missing,
             country_codes=json.dumps(cli.countrycodes.country_codes),
             current_country=country,
             video_supported=printer_video_supported,
@@ -3481,6 +3490,154 @@ def app_api_ankerctl_config_login():
         return jsonify({"error": "An unexpected error occurred while logging in. Check server logs for details."})
 
 
+# One backup export, restore or manual save at a time: scrypt costs 32 MiB, an upload up to
+# 64 MB, and two concurrent saves would race on default.json. Busy requests get 429 before
+# their body is parsed.
+_backup_crypto_lock = threading.Lock()
+_BACKUP_BUSY = ({"error": "Another backup export, restore or manual setup is running; try again shortly"}, 429)
+_SMALL_FORM_MAX_BYTES = 64 * 1024
+
+
+def _clamp_request_limit(limit):
+    """Lower the per-request body limit to ``limit``; never raise it above MAX_CONTENT_LENGTH.
+
+    The operator's UPLOAD_MAX_MB (MAX_CONTENT_LENGTH) may already be lower. Returns the limit
+    now in force; Werkzeug enforces it while reading, also for chunked bodies.
+    """
+    current = request.max_content_length
+    effective = limit if current is None else min(current, limit)
+    request.max_content_length = effective
+    return effective
+
+
+def _small_form_too_large():
+    """413 for a form body above 64 KiB or without Content-Length, before Werkzeug reads it.
+
+    A chunked body has no Content-Length, so it is refused outright; the per-request limit is
+    also set so Werkzeug stops reading at 64 KiB whatever the header claims.
+    """
+    limit = _clamp_request_limit(_SMALL_FORM_MAX_BYTES)
+    length = request.content_length
+    if length is None or length > limit:
+        return {"error": "Request body too large or without Content-Length"}, 413
+    return None
+
+
+@app.post("/api/ankerctl/config/export")
+def app_api_ankerctl_config_export():
+    """Download an encrypted backup of the config, print history and filament profiles.
+
+    The archive carries the printer keys the AnkerMake cloud issued, so the web export always
+    encrypts, and it is refused while no API key protects the web UI (anyone on the network
+    could otherwise download the keys). The passphrase is never logged or echoed.
+    """
+    if not app.config.get("api_key"):
+        return {"error": "Set an API key first (ankerctl config set-password): "
+                         "the backup contains the printer keys"}, 403
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        passphrase = request.form.get("passphrase", "")
+        data = cli.backup.export_bytes(app.config["config"].config_root, passphrase=passphrase)
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    log.info("Configuration backup exported (%d bytes, encrypted)", len(data))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    resp = Response(data, mimetype="application/octet-stream")
+    resp.headers["Content-Disposition"] = f'attachment; filename="ankerctl-backup-{stamp}.ankerctl"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.post("/api/ankerctl/config/import")
+def app_api_ankerctl_config_import():
+    """Restore a backup made by export (web or CLI), with no cloud call.
+
+    Answers 409 with ``confirm_required`` when a configuration exists and the form did not
+    set ``confirm_overwrite``; the replaced state is kept under ``backups/`` in the config
+    directory. Success returns the one-time service reload URL.
+    """
+    too_large = {"error": f"Backup file is too large (max {cli.backup.MAX_ARCHIVE_BYTES // (1024 * 1024)} MB)"}, 413
+    # Check the declared size before touching request.files (SEC-06).
+    limit = _clamp_request_limit(cli.backup.MAX_ARCHIVE_BYTES + 64 * 1024)
+    if request.content_length is None or request.content_length > limit:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        upload = request.files.get("backup_file")
+        if upload is None:
+            return {"error": "No backup file selected"}, 400
+        blob = upload.stream.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
+        if len(blob) > cli.backup.MAX_ARCHIVE_BYTES:
+            return too_large
+        passphrase = request.form.get("passphrase") or None
+        confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+        summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+        log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
+        # Open connections must see the restored schema now, not only after a reload (which a
+        # cookie-less API client never follows). Still under the lock, so another import or a
+        # manual save cannot rewrite the files while they are re-opened.
+        failures = _reinit_databases()
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    _mint_session_for_browser()
+    result = {"redirect": _reload_url()}
+    if failures:
+        result["warning"] = ("Restored, but re-opening a database failed (" + "; ".join(failures)
+                             + "). Restart ankerctl.")
+        _queue_post_reload_flash(result["warning"], "warning")
+    else:
+        _queue_post_reload_flash(
+            f"Configuration restored from backup with {summary['printers']} printer(s).", "success")
+    return result
+
+
+@app.post("/api/ankerctl/config/manual")
+def app_api_ankerctl_config_manual():
+    """Save a configuration entered by hand ("Offline / manual"), with no cloud call.
+
+    Same validation as ``ankerctl config manual``. A field error answers 400 with the field's
+    name; the submitted value is never echoed. Replacing a config needs ``confirm_overwrite``
+    (409 ``confirm_required`` otherwise) and keeps the old state under ``backups/``.
+    """
+    too_large = _small_form_too_large()
+    if too_large:
+        return too_large
+    if not _backup_crypto_lock.acquire(blocking=False):
+        return _BACKUP_BUSY
+    try:
+        form = request.form
+        try:
+            cfg = cli.config.build_manual_config(
+                **{field: form.get(f"manual_{field}", "") for field in (
+                    "sn", "mqtt_key", "p2p_duid", "p2p_key", "ip_addr", "user_id", "email", "region", "name", "model")}
+            )
+        except cli.config.ManualConfigError as err:
+            return {"error": f"Invalid {err}", "field": err.field}, 400
+        confirmed = form.get("confirm_overwrite") in ("1", "on", "true", "yes")
+        cli.config.save_manual_config(app.config["config"], cfg, overwrite=confirmed)
+    except cli.backup.ConfirmationRequired as err:
+        return {"error": str(err), "confirm_required": True}, 409
+    except cli.backup.BackupError as err:
+        return {"error": str(err)}, 400
+    finally:
+        _backup_crypto_lock.release()
+    log.info("Manual configuration saved (no cloud account)")
+    _mint_session_for_browser()
+    _queue_post_reload_flash("Manual configuration saved. Cloud-only features are unavailable.", "success")
+    return {"redirect": _reload_url()}
+
+
 def _reload_url():
     """URL of the service reload with a one-time token bound to this session (SEC-12).
 
@@ -3495,6 +3652,37 @@ def _reload_url():
 @app.context_processor
 def _inject_reload_url():
     return {"reload_url": _reload_url}
+
+
+def _reinit_databases():
+    """Re-open the databases a backup restore may have replaced; return failure descriptions.
+
+    Runs schema creation and migrations once per database file; further stores on the same
+    file (several printers share history.db) only reconnect. The service list is snapshotted
+    under the service manager's lock. Failures are logged and returned, never swallowed.
+    """
+    from contextlib import nullcontext
+
+    lock = getattr(app.svc, "_lock", None)
+    with lock if lock is not None else nullcontext():
+        services = list(getattr(app.svc, "svcs", {}).values())
+    stores = [getattr(app, "filaments", None)] + [getattr(svc, "_history", None) for svc in services]
+    migrated = set()
+    failures = []
+    for store in stores:
+        if store is None or not hasattr(store, "reinit_schema"):
+            continue
+        path = os.fspath(getattr(store, "_db_path", None) or getattr(store, "db_path", "") or "")
+        key = os.path.realpath(path) if path and path != ":memory:" else id(store)
+        first = key not in migrated
+        migrated.add(key)
+        try:
+            store.reinit_schema(migrate=first)
+        except Exception as err:
+            name = os.path.basename(path) or type(store).__name__
+            log.error("Re-initialising %s (%s) failed: %s", type(store).__name__, name, err)
+            failures.append(f"{name}: {type(err).__name__}: {err}")
+    return failures
 
 
 @app.get("/api/ankerctl/server/reload")
@@ -3542,11 +3730,22 @@ def app_api_ankerctl_server_reload():
         # added printers and stops those of printers no longer in the config.
         register_services(app)
 
+        # Re-open the databases while every worker is stopped: a backup restore may have
+        # replaced them (older schema, no seed rows).
+        reinit_failures = []
         try:
-            app.svc.restart_all(await_ready=False)
+            app.svc.restart_all(await_ready=False,
+                                before_start=lambda: reinit_failures.extend(_reinit_databases()))
         except Exception as err:
             log.exception(err)
             return web.util.flash_redirect(url_for('app_root'), f"Ankerctl could not be reloaded: {err}", "danger")
+        if reinit_failures:
+            return web.util.flash_redirect(
+                url_for('app_root'),
+                "Reloaded, but re-opening a database failed (" + "; ".join(reinit_failures)
+                + "). Restart ankerctl.",
+                "warning",
+            )
 
         if pending_flash and pending_flash.get("message"):
             return web.util.flash_redirect(
@@ -4858,6 +5057,27 @@ def app_api_printer_settings_summary():
         return {"error": str(exc)}, 504
     except ConnectionError as exc:
         return {"error": str(exc)}, 503
+
+
+def _octoprint_status():
+    """(state, online) of the requested printer without waiting for its MQTT service."""
+    mqtt = get_mqtt_service(_requested_printer_index())
+    if mqtt is None or not web.octoprint.is_online(mqtt.last_message_time):
+        return {}, False
+    return mqtt.get_state(), True
+
+
+@app.get("/api/printer")
+def app_api_octoprint_printer():
+    state, online = _octoprint_status()
+    if not online:
+        return {"error": "Printer is not operational"}, 409
+    return web.octoprint.printer_payload(state, online)
+
+
+@app.get("/api/job")
+def app_api_octoprint_job():
+    return web.octoprint.job_payload(*_octoprint_status())
 
 
 @app.get("/api/printer/runtime-state")
@@ -6648,6 +6868,17 @@ def _request_from_own_origin():
             return False
         return parts.netloc.lower() == (request.host or "").lower()
     return request.headers.get("Sec-Fetch-Site") in (None, "", "same-origin", "none")
+
+
+@app.before_request
+def _check_request_host():
+    """Without an API key, refuse public host names (DNS rebinding)."""
+    if app.config.get("api_key") or web.hosts.is_trusted_host(request.host):
+        return None
+    log.warning("Refused request for unknown host name %r", request.host)
+    return jsonify({
+        "error": "Unknown host name. Set an API key or list the name in ANKERCTL_ALLOWED_HOSTS."
+    }), 403
 
 
 @app.before_request
