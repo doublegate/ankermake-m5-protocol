@@ -13,6 +13,31 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-08
+
+Patch release from the reference Pi's console with the printer switched off.
+
+### Fixed
+
+- **A switched-off printer is no longer retried every 90 s forever.** The MQTT watchdog backs
+  off after three silent periods (60 s, doubling to 5 min), but every watchdog restart made the
+  web page's live socket reconnect, and each reconnect cancelled the back-off again. A new
+  viewer now cancels it at most once every 10 minutes per printer; the Reconnect button still
+  does so at once. After the restart that starts the back-off, further silent restarts are
+  logged at INFO instead of WARNING. This also removes the "Service started while waiting for
+  it to stop" warning those cancellations caused.
+- **Z-offset refresh answers at once when the printer is silent** (503, "the printer is not
+  responding") instead of a 504 after the full timeout.
+- **Expired cloud preview images are a cached 404, not a 502 on every page load.** AnkerMake's
+  preview links expire (HTTP 403); a 403, 404 or 410 is now remembered while ankerctl runs, so
+  the history page stops fetching them again (the browser still asks, and gets the answer
+  from memory, because a stored file can later get a fresh preview link under the same URL).
+- **A failed configuration save leaves no temporary file.** If writing or syncing the
+  temporary copy of `default.json` failed (a full disk, for example), the copy, holding the
+  configuration and its keys, stayed in the config directory; it is now removed.
+- A test name was defined twice in `tests/test_static_data_guards.py`, so the original
+  auto-leveling label test (with its catalog check) never ran.
+
 ## [1.13.0] - 2026-12-08
 
 Cloud safety net: back up and restore the configuration (including the printer keys the
