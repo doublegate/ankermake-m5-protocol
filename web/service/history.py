@@ -143,11 +143,15 @@ class PrintHistory:
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.commit()
-        except BaseException:
-            # A corrupt file fails here. Close this connection only after the files are
-            # quarantined: closing it first lets SQLite delete the -wal file the quarantine
-            # must keep (see _recreate_db_after_corruption).
-            self._failed_conn = conn
+        except BaseException as exc:
+            # A half-opened connection must not leak on a transient error ("database is
+            # locked"). On corruption, close it only after the files are quarantined: closing
+            # it first lets SQLite delete the -wal file the quarantine must keep (see
+            # _recreate_db_after_corruption).
+            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
+                self._failed_conn = conn
+            else:
+                conn.close()
             raise
         return conn
 
@@ -159,6 +163,29 @@ class PrintHistory:
                 conn.close()
             except Exception:
                 pass
+
+    def reinit_schema(self, migrate=True):
+        """Re-run schema creation and migrations on a fresh connection, then swap it in.
+
+        A backup restore can replace the database contents (possibly an older schema) under
+        the running service. The new connection is opened and initialised first; only then is
+        the old one closed, so a failure (raised to the caller) leaves the old one working.
+        ``migrate=False`` only reconnects: for a second store on an already migrated file.
+        """
+        with self._lock:
+            new = self._open_connection()
+            try:
+                if migrate:
+                    new.executescript(_SCHEMA)
+                    self._migrate_schema(new)
+                    new.commit()
+            except BaseException:
+                new.close()
+                raise
+            old, self._conn = self._conn, new
+            if old is not None:
+                with contextlib.suppress(Exception):
+                    old.close()
 
     def _init_db(self):
         try:

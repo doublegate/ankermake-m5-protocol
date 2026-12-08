@@ -1,7 +1,9 @@
 import logging as log
 import contextlib
+import copy
 import json
 import os
+import tempfile
 import re
 from datetime import datetime
 
@@ -20,11 +22,16 @@ from libflagship.util import unhex
 from libflagship import logincache
 
 from .model import (
+    printer_model_name,
     Serialize,
     Account,
     Printer,
     Config,
+    default_camera_config,
+    default_filament_service_config,
+    default_home_assistant_config,
     default_notifications_config,
+    default_timelapse_config,
     merge_dict_defaults,
 )
 
@@ -91,11 +98,23 @@ class BaseConfigManager:
             return default
 
     def save(self, name, value):
+        """Write atomically with mode 0600 from the first byte (SEC-16).
+
+        NamedTemporaryFile creates a unique file (0600) per call, so concurrent saves from
+        request threads, which share one PID, no longer write the same temporary file.
+        """
         path = self.config_path(name)
-        tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-        tmp_path.write_text(json.dumps(value, default=self._save_json, indent=2) + "\n")
-        tmp_path.chmod(0o600)
-        os.replace(tmp_path, path)
+        data = json.dumps(value, default=self._save_json, indent=2) + "\n"
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as tmp:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        try:
+            os.replace(tmp.name, path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp.name)
+            raise
 
 
 class AnkerConfigManager(BaseConfigManager):
@@ -148,6 +167,10 @@ def resolve_api_key(config):
             raise SystemExit(1)
         return env_key
     return config.get_api_key()
+
+
+class CloudRequiredError(Exception):
+    """A cloud-only operation was asked of a configuration without a cloud account."""
 
 
 def configmgr(profile="default"):
@@ -285,6 +308,43 @@ def update_empty_printer_ips(config, printer_ips):
                 printer.ip_addr = printer_ips[printer.sn]
 
 
+_PREFERENCE_SECTIONS = {
+    "timelapse": default_timelapse_config,
+    "home_assistant": default_home_assistant_config,
+    "filament_service": default_filament_service_config,
+    "camera": default_camera_config,
+}
+
+
+def _same_kind(value, default):
+    """True if a stored value may replace ``default`` (numbers interchange, bools do not)."""
+    if default is None:
+        return True
+    if isinstance(default, bool) or isinstance(value, bool):
+        return isinstance(value, bool) and isinstance(default, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(value, (int, float))
+    return isinstance(value, type(default))
+
+
+def _merge_typed(stored, defaults):
+    """Deep-copied merge of ``stored`` over ``defaults``.
+
+    A stored value whose type does not match the default's falls back to the default, so a
+    malformed preference cannot reach the services; keys without a default are kept.
+    """
+    merged = copy.deepcopy(defaults)
+    for key, value in stored.items():
+        if key not in defaults:
+            merged[key] = copy.deepcopy(value)
+        elif isinstance(defaults[key], dict):
+            if isinstance(value, dict):
+                merged[key] = _merge_typed(value, defaults[key])
+        elif _same_kind(value, defaults[key]):
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
 def merge_config_preferences(existing, new_config):
     if new_config is None:
         return new_config
@@ -303,6 +363,20 @@ def merge_config_preferences(existing, new_config):
             default_notifications_config(),
         )
 
+    # The other local sections too: a new login or manual setup replaces the account and
+    # printers, not timelapse, Home Assistant, filament (incl. per-printer All-Metal Hotend)
+    # or camera settings.
+    printer_sns = {p.sn for p in getattr(new_config, "printers", None) or []}
+    for section, defaults in _PREFERENCE_SECTIONS.items():
+        stored = getattr(existing, section, None) if existing is not None else None
+        if isinstance(stored, dict):
+            merged = _merge_typed(stored, defaults())
+            per_printer = merged.get("per_printer")
+            if isinstance(per_printer, dict):
+                # Settings of printers no longer in the config would only linger.
+                merged["per_printer"] = {sn: v for sn, v in per_printer.items() if sn in printer_sns}
+            setattr(new_config, section, merged)
+
     return new_config
 
 
@@ -310,6 +384,12 @@ def attempt_config_upgrade(config, profile, insecure):
     path = config.config_path("default")
     with path.open() as f:
         data = json.load(f)
+    account = data.get("account") or {}
+    if not account.get("auth_token"):
+        raise CloudRequiredError(
+            "Refreshing this configuration requires the AnkerMake cloud, and it has no cloud "
+            "account (manual setup). Restore a backup or run 'config manual' again instead."
+        )
     cfg = load_config_from_api(
         data["account"]["auth_token"],
         data["account"]["region"],
@@ -321,3 +401,114 @@ def attempt_config_upgrade(config, profile, insecure):
     cfg = merge_config_preferences(existing, cfg)
     config.save("default", cfg)
     log.info("Finished import")
+
+
+# --- Manual configuration, no cloud call (T-03.3-01) ---------------------------------------
+#
+# After bigminer's `config manual` (fork commit 3546ef9), reimplemented with strict per-field
+# validation. Error messages name the field and the expected format, never the value given.
+
+MANUAL_SN_RE = re.compile(r"^[A-Z0-9]{8,32}$")
+# Duid: prefix of up to 7 characters, 6-digit serial, check code of up to 5 (libflagship.pppp).
+MANUAL_DUID_RE = re.compile(r"^[A-Z0-9]{1,7}-[0-9]{6}-[A-Z0-9]{1,5}$")
+MANUAL_MQTT_KEY_RE = re.compile(r"^(?:[0-9a-f]{32}|[0-9a-f]{48}|[0-9a-f]{64})$")  # AES-128/192/256
+MANUAL_P2P_KEY_RE = re.compile(r"^[A-Za-z0-9+/=_.-]{8,128}$")
+MANUAL_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+MANUAL_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}$")
+MANUAL_NAME_MAX = 64
+MANUAL_MODELS = {"M5": "V8111", "M5C": "V8110", "V8111": "V8111", "V8110": "V8110"}
+
+
+from cli.backup import ConfirmationRequired as ConfigExistsError  # noqa: E402
+
+
+class ManualConfigError(ValueError):
+    """An invalid manual-config field. ``field`` names it; the message never holds the value."""
+
+    def __init__(self, field, message):
+        super().__init__(f"{field}: {message}")
+        self.field = field
+
+
+def _manual_ip(value):
+    import ipaddress
+    if not value:
+        return ""
+    try:
+        ip = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise ManualConfigError("ip_addr", "must be the printer's IPv4 address, for example 192.168.1.50") from None
+    if ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_reserved or ip.is_link_local:
+        raise ManualConfigError("ip_addr", "must be a usable unicast LAN address")
+    return str(ip)
+
+
+def build_manual_config(*, sn, mqtt_key, p2p_duid, p2p_key, ip_addr="", user_id="", email="",
+                        region="us", name="", model="V8111"):
+    """Build a Config from values the user already holds, with no AnkerMake API call.
+
+    ``auth_token`` stays empty: that marks the config as having no cloud account. ``user_id``
+    and ``email`` are optional; Anker's MQTT broker needs both (they are the MQTT username and
+    password) and live video needs ``user_id``. ``ip_addr`` is optional because LAN search
+    finds the printer by its DUID.
+    """
+    sn = (sn or "").strip().upper()
+    if not MANUAL_SN_RE.match(sn):
+        raise ManualConfigError("sn", "must be the printer serial number: 8 to 32 letters and digits")
+    key = (mqtt_key or "").strip().lower()
+    if not MANUAL_MQTT_KEY_RE.match(key):
+        raise ManualConfigError("mqtt_key", "must be the MQTT key as 32, 48 or 64 hexadecimal digits")
+    duid = (p2p_duid or "").strip().upper()
+    if not MANUAL_DUID_RE.match(duid):
+        raise ManualConfigError("p2p_duid", "must look like PREFIX-123456-CHECK (7-6-5 characters)")
+    p2p_key = (p2p_key or "").strip()
+    if not MANUAL_P2P_KEY_RE.match(p2p_key):
+        raise ManualConfigError("p2p_key", "must be the PPPP key: 8 to 128 characters without spaces")
+    ip_addr = _manual_ip((ip_addr or "").strip())
+    user_id = (user_id or "").strip()
+    if user_id and not MANUAL_USER_ID_RE.match(user_id):
+        raise ManualConfigError("user_id", "may only contain letters, digits, '-' and '_'")
+    email = (email or "").strip()
+    if email and not MANUAL_EMAIL_RE.match(email):
+        raise ManualConfigError("email", "must be an email address")
+    region = (region or "").strip().lower()
+    if region not in ("us", "eu"):
+        raise ManualConfigError("region", "must be 'us' or 'eu'")
+    model_code = MANUAL_MODELS.get((model or "").strip().upper())
+    if model_code is None:
+        raise ManualConfigError("model", "must be M5 or M5C")
+    name = (name or "").strip() or printer_model_name(model_code)
+    if len(name) > MANUAL_NAME_MAX or not name.isprintable():
+        raise ManualConfigError("name", f"must be printable and at most {MANUAL_NAME_MAX} characters")
+
+    now = datetime.now()
+    return Config(
+        account=Account(auth_token="", region=region, user_id=user_id, email=email, country=""),
+        printers=[Printer(
+            id="", sn=sn, name=name, model=model_code, create_time=now, update_time=now,
+            wifi_mac="", ip_addr=ip_addr, mqtt_key=unhex(key), api_hosts=[], p2p_hosts=[],
+            p2p_duid=duid, p2p_key=p2p_key, p2p_did=duid,
+        )],
+    )
+
+
+def save_manual_config(config, cfg, overwrite=False):
+    """Save a manual config; keep preferences and the replaced state (see cli.backup).
+
+    Raises ConfigExistsError when a configuration exists and ``overwrite`` is false. Returns the
+    path of the archive holding the replaced state, or None.
+    """
+    from cli import backup
+
+    existing_path = config.config_path("default")
+    previous = None
+    if existing_path.exists():
+        if not overwrite:
+            raise ConfigExistsError("A configuration already exists; confirm to replace it")
+        previous = backup.save_previous_state(config.config_root)
+    try:
+        existing = config.load("default", None)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        existing = None  # an outdated schema: nothing to carry over (it is in the safety copy)
+    config.save("default", merge_config_preferences(existing, cfg))
+    return previous

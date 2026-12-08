@@ -20,9 +20,12 @@ Returns:
 """
 import json
 
+import requests
+
 import libflagship.httpapi
 import libflagship.logincache
 
+import cli.model
 import cli.util
 import cli.config
 import cli.countrycodes
@@ -44,6 +47,10 @@ class ConfigImportError(Exception):
         super().__init__(*args)
 
 
+def _redacted(value, empty):
+    return f"{value[:10]}...[REDACTED]" if value else empty
+
+
 def config_show(config: object):
     """
     Takes a configuration object as input and returns a string representation of the configuration.
@@ -56,8 +63,8 @@ def config_show(config: object):
     """
 
     config_output = f"""Account:
-  user_id:    {config.account.user_id[:10]}...[REDACTED]
-  auth_token: {config.account.auth_token[:10]}...[REDACTED]
+  user_id:    {_redacted(config.account.user_id, '(not set)')}
+  auth_token: {_redacted(config.account.auth_token, '(none: no cloud account)')}
   email:      {config.account.email}
   region:     {config.account.region.upper()}
   country:    {'[REDACTED]' if config.account.country else ''}
@@ -85,6 +92,14 @@ def config_show(config: object):
         for host in printer.p2p_hosts:
             config_output += f"     - {host}\n"
     return config_output
+
+
+# The cloud login and config fetch are the only cloud calls ankerctl makes (T-03.3-03).
+_CLOUD_UNREACHABLE = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+_CLOUD_UNREACHABLE_MESSAGE = (
+    f"This {cli.model.CLOUD_REQUIRED}, which cannot be reached. Without it, use Offline / manual "
+    "setup or restore a backup; the printer works on the LAN without the cloud."
+)
 
 
 MAX_LOGIN_FILE_BYTES = 8 * 1024 * 1024  # real login.json/leveldb caches are tiny; the generic
@@ -122,6 +137,8 @@ def config_import(login_file: object, config: object):
     # load remaining configuration items from the server
     try:
         cli.config.import_config_from_server(config, cache["data"], False)
+    except _CLOUD_UNREACHABLE:
+        raise ConfigImportError(_CLOUD_UNREACHABLE_MESSAGE) from None
     except libflagship.httpapi.APIError as err:
         raise ConfigImportError(
             f"API request failed: {err} "
@@ -142,6 +159,8 @@ def config_login(email: str, password: str, country: str, captcha_id: str, captc
 
     try:
         login = cli.config.fetch_config_by_login(email, password, region, False, captcha_id, captcha_answer)
+    except _CLOUD_UNREACHABLE:
+        raise ConfigImportError(_CLOUD_UNREACHABLE_MESSAGE) from None
     except libflagship.httpapi.APIError as err:
         if err.json and "data" in err.json:
             data = err.json["data"]
@@ -154,4 +173,7 @@ def config_login(email: str, password: str, country: str, captcha_id: str, captc
     except Exception as err:
         raise ConfigImportError(f"Login failed: {err}")
 
-    cli.config.import_config_from_server(config, login, False)
+    try:
+        cli.config.import_config_from_server(config, login, False)
+    except _CLOUD_UNREACHABLE:
+        raise ConfigImportError(_CLOUD_UNREACHABLE_MESSAGE) from None
