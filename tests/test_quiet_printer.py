@@ -189,3 +189,30 @@ def test_http_403_404_410_raise_preview_gone(monkeypatch):
         with pytest.raises(cls) as info:
             web._fetch_remote_image("https://h.example.invalid/p.png")
         assert (type(info.value) is web.PreviewGone) == (code in (403, 404, 410))
+
+
+# --- config saves leave no temporary file behind ----------------------------------------------
+
+
+@pytest.mark.parametrize("failing", ["write", "fsync"])
+def test_a_failed_config_save_removes_its_temporary_file(tmp_path, monkeypatch, failing):
+    """A full disk while saving must not leave a .tmp copy of the configuration behind."""
+    import cli.config
+
+    manager = cli.config.BaseConfigManager(SimpleNamespace(user_config_path=tmp_path))
+    if failing == "fsync":
+        monkeypatch.setattr(cli.config.os, "fsync", lambda fd: (_ for _ in ()).throw(OSError(28, "No space left")))
+    else:
+        import tempfile
+
+        real = tempfile.NamedTemporaryFile
+
+        def failing_tmp(*a, **k):
+            fh = real(*a, **k)
+            fh.write = lambda data: (_ for _ in ()).throw(OSError(28, "No space left"))
+            return fh
+
+        monkeypatch.setattr(cli.config.tempfile, "NamedTemporaryFile", failing_tmp)
+    with pytest.raises(OSError):
+        manager.save("default", {"a": 1})
+    assert [p.name for p in tmp_path.iterdir()] == []

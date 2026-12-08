@@ -31,6 +31,9 @@ Patch release from the reference Pi's console with the printer switched off.
 - **Expired cloud preview images are a cached 404, not a 502 on every page load.** AnkerMake's
   preview links expire (HTTP 403); a 403, 404 or 410 is now remembered while ankerctl runs, so
   the history page stops fetching them again, and the browser may cache the answer for a day.
+- **A failed configuration save leaves no temporary file.** If writing or syncing the
+  temporary copy of `default.json` failed (a full disk, for example), the copy, holding the
+  configuration and its keys, stayed in the config directory; it is now removed.
 - A test name was defined twice in `tests/test_static_data_guards.py`, so the original
   auto-leveling label test (with its catalog check) never ran.
 

@@ -105,13 +105,15 @@ class BaseConfigManager:
         """
         path = self.config_path(name)
         data = json.dumps(value, default=self._save_json, indent=2) + "\n"
-        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as tmp:
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
+        tmp = tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False)
         try:
+            with tmp:
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
             os.replace(tmp.name, path)
         except BaseException:
+            # A failed write (a full disk) or replace must not leave a copy of the config behind.
             with contextlib.suppress(OSError):
                 os.unlink(tmp.name)
             raise
