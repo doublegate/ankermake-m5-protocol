@@ -415,3 +415,14 @@ def test_a_kept_wal_copy_blocks_later_safety_copies_until_recovered(target):
     assert keep.name in str(info.value) and "history.db-wal" in str(info.value)
     keep.unlink()
     assert backup.save_previous_state(target.config_root).exists()
+
+
+def test_a_stale_wal_copy_beside_a_live_wal_is_discarded_not_restored(target):
+    """A spare left by a process that died after a good copy: the live WAL wins."""
+    _old_state(target)
+    live_wal = pathlib.Path(f"{target.config_root / 'history.db'}-wal")
+    live_wal.write_bytes(b"")  # present (SQLite keeps it); its contents are the live state
+    keep = target.config_root / ".history.db-wal.old999.keep"
+    keep.write_bytes(b"stale frames")
+    assert backup.save_previous_state(target.config_root).exists()
+    assert not keep.exists()  # discarded, and never renamed over the live WAL

@@ -191,11 +191,18 @@ def build_archive(config_root, require_config=True, best_effort=False):
             # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
             # cannot open, and the WAL holds the newest commits.
             if best_effort:
-                pending = sorted(Path(config_root).glob(f".{name}-wal.*.keep"))
-                if pending:
+                for spare in sorted(Path(config_root).glob(f".{name}-wal.*.keep")):
+                    if os.path.lexists(wal):
+                        # The live WAL is authoritative; a spare beside it is a leftover from a
+                        # process that stopped before cleaning up, never something to restore.
+                        log.warning("Removing stale write-ahead log copy %s (the live %s-wal is present)",
+                                    spare.name, name)
+                        with contextlib.suppress(OSError):
+                            os.unlink(spare)
+                        continue
                     raise BackupError(
-                        f"A write-ahead log copy of {name} awaits recovery ({pending[0].name}); rename "
-                        f"it to {name}-wal (or delete it if it is no longer needed) and try again"
+                        f"A write-ahead log copy of {name} awaits recovery ({spare.name}) and {name}-wal "
+                        f"is missing: rename the copy to {name}-wal before starting ankerctl, then try again"
                     )
             wal_copy = _keep_wal_copy(wal) if best_effort else None
             keep_copy = False
