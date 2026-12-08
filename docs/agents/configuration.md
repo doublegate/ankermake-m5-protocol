@@ -69,6 +69,9 @@ ANKERCTL_CAMERA_TOKEN  # Camera-only credential (?camera_token=) for clients tha
 ANKERCTL_TRUST_PROXY=0 # 1/true: trust one reverse-proxy hop (X-Forwarded-For/Proto/Host). Set it only
                        # when ankerctl is reachable solely through that proxy; the session cookie
                        # then defaults to Secure and the wrong-key lockout sees each client
+ANKERCTL_ALLOWED_HOSTS= # Without an API key, only IP addresses and local names (.local, .lan, .ts.net, ...)
+                        # are accepted as Host (DNS rebinding protection); comma-separated extra names.
+                        # Ignored once an API key is set
 
 # --- Feature Flags ---
 ANKERCTL_ENV_OVERRIDES_CONFIG=0  # 1/true/yes: a set TIMELAPSE_*, HA_MQTT_* or FILAMENT_* (config-backed)

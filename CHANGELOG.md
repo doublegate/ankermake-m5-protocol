@@ -48,6 +48,20 @@ everything in upstream's 1.13.0.
   cloud cannot be reached. The Setup tab and `config show` mark the missing account, and
   MQTT and live video log which account value is missing.
 
+- **OctoPrint-compatible `GET /api/printer` and `GET /api/job`** (state, temperatures, job
+  progress) for print-farm dashboards; authenticated like the rest of `/api/`. `/api/printer`
+  answers 409 while the printer is silent (upstream 91330ed by Django1982).
+- **Five AnkerMake PLA+ filament profiles**, added once to existing filament stores (upstream
+  #115 by mateusz).
+
+### Security
+
+- **DNS rebinding protection without an API key.** With no key set, requests whose `Host` is a
+  public name are refused; IP addresses and local names (`.local`, `.lan`, `.fritz.box`,
+  `.ts.net`, ...) keep working, and `ANKERCTL_ALLOWED_HOSTS` lists further names. Setting an
+  API key, as every deployment reachable by other devices should, makes this moot (upstream
+  dfc5816 by Django1982).
+
 ### Fixed
 
 - A cloud login or config import no longer resets the timelapse, Home Assistant, filament
