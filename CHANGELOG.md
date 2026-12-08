@@ -179,6 +179,9 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   `(; x) G28` can no longer hide a blocked command; a comment is dropped without a gap
   (`G(x)28` is `G28`), spaces after the letter are skipped (`G 28`), and whatever follows the
   number (a subcode such as `G28.1`, a bare `G28.`) no longer hides the base command.
+- **`GET /api/snapshot?save=1` is origin-checked like a write.** It archives a frame and prunes
+  old ones, so a same-site host's `<img>` could trigger it with the operator's cookie; it now
+  needs the same origin (or an `X-Api-Key` header), like other writes.
 - **Tracebacks in the console log are redacted.** The console formatter formatted exceptions
   again instead of reusing the redacted text, so a secret inside a traceback could reach
   `/api/console/logs`; it now reuses it and redacts the whole entry.
