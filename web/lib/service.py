@@ -124,6 +124,7 @@ class Service(Thread):
             return
         log.info(f"{self.name}: Requesting stop")
         self.wanted = False
+        self._restart_delay = 0.0  # a later deliberate start must not inherit a back-off
         self._event.set()
 
     def wake(self):
@@ -133,6 +134,7 @@ class Service(Thread):
         service should stop waiting (e.g. a new WebSocket client connected).
         """
         self._holdoff.reset()
+        self._restart_delay = 0.0
         self._event.set()
 
     def restart(self):
@@ -287,7 +289,9 @@ class Service(Thread):
         while self.running:
             if self.state == RunState.Starting:
                 if not self.wanted:
-                    # stop() called during retry holdoff — don't wait, go directly to Stopped
+                    # stop() called during retry holdoff — don't wait, go directly to Stopped.
+                    # The worker may have kept something across its own restart.
+                    self._abandon_worker()
                     self.state = RunState.Stopped
                     self._ready_event.clear()
                     self._stopped_event.set()
@@ -331,10 +335,22 @@ class Service(Thread):
                 self._handlers_snapshot = ()
                 self._handlers_dirty = False
             self.worker_stop()
+        elif self.state == RunState.Starting:
+            self._abandon_worker()
         log.debug(f"{self.name}: Thread exit")
+
+    def _abandon_worker(self):
+        try:
+            self.worker_abandon()
+        except Exception:
+            log.exception(f"{self.name}: worker_abandon() failed")
 
     def worker_init(self):
         pass
+
+    def worker_abandon(self):
+        """A start that was pending (a restart's delay, or a retry) is cancelled: release
+        anything worker_stop() kept for the restart. worker_start() has not run again."""
 
     def worker_start(self):
         pass

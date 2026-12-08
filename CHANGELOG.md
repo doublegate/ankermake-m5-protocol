@@ -35,6 +35,11 @@ it to stop".
   again. With the stale ready flag, that borrower's stream also started and ended at once, which
   is what made the page reconnect every second.
 
+- A restart cancelled during its delay (by a stop or shutdown) now releases what the worker
+  kept for it: the MQTT service keeps the Home Assistant bridge connected across its own
+  restart, and that bridge is now stopped too. A stop or the Reconnect button also forgets any
+  pending back-off, so the next start is immediate.
+
 The 1.13.1 entry below said its back-off change also removed that warning; it did not. This
 release does.
 

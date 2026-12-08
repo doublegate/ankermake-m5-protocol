@@ -136,3 +136,72 @@ def test_a_real_stop_still_ends_the_stream():
     finally:
         s.shutdown()
         s.join(2.0)
+
+
+# --- review of #29: a cancelled restart delay ------------------------------------------------
+
+
+class AbandoningService(RestartingService):
+    def __init__(self):
+        self.abandoned = 0
+        super().__init__()
+
+    def worker_abandon(self):
+        self.abandoned += 1
+
+
+def test_a_stop_during_the_restart_delay_forgets_the_delay(svc):
+    svc.restart_with = 5.0
+    assert _wait(lambda: len(svc.times("stop")) == 1)
+    svc.stop()
+    assert _wait(lambda: svc.state == RunState.Stopped)
+    svc.start()
+    assert _wait(lambda: len(svc.times("start")) == 2, 2.0)  # a deliberate start: no old back-off
+
+
+def test_wake_cancels_a_pending_restart_delay(svc):
+    svc.restart_with = 5.0
+    assert _wait(lambda: len(svc.times("stop")) == 1)
+    svc.wake()  # the Reconnect button
+    assert _wait(lambda: len(svc.times("start")) == 2, 2.0)
+
+
+def test_cancelling_a_pending_restart_lets_the_service_clean_up():
+    """A worker that keeps something across its own restart (MqttQueue keeps the Home Assistant
+    bridge) must be told when the restart is cancelled during the delay."""
+    s = AbandoningService()
+    try:
+        s.start()
+        assert _wait(lambda: s.state == RunState.Running)
+        s.restart_with = 5.0
+        assert _wait(lambda: len(s.times("stop")) == 1)
+        s.stop()
+        assert _wait(lambda: s.state == RunState.Stopped)
+        assert s.abandoned == 1
+    finally:
+        s.shutdown()
+        s.join(2.0)
+
+
+def test_shutdown_during_the_restart_delay_also_cleans_up():
+    s = AbandoningService()
+    s.start()
+    assert _wait(lambda: s.state == RunState.Running)
+    s.restart_with = 5.0
+    assert _wait(lambda: len(s.times("stop")) == 1)
+    s.running = False
+    s._event.set()
+    s.join(3.0)
+    assert s.abandoned == 1
+
+
+def test_mqttqueue_abandon_stops_a_kept_home_assistant_bridge():
+    from types import SimpleNamespace
+
+    from web.service.mqtt import MqttQueue
+
+    stopped = []
+    fake = SimpleNamespace(_ha=SimpleNamespace(stop=lambda: stopped.append(1)))
+    MqttQueue.worker_abandon(fake)
+    assert stopped == [1]
+    MqttQueue.worker_abandon(SimpleNamespace(_ha=None))  # nothing kept: nothing to do
