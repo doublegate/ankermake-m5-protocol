@@ -75,6 +75,10 @@ def test_auth_hooks_run_first():
     "(hi) G28", "N 10 G28", "G1.0 X10", "M420 S.0", "M420 S-0", "M420 S+0",
     # Marlin ends a comment at the first ")", so nothing nested can hide the command after it.
     "((x) G28", "(a (b) M112", "N10 ((x) G28", "(open G28) G28",
+    # ";" inside a ( ) comment does not start a comment in Marlin; subcodes run the base command.
+    "(; x) G28", "(a;b) M112", "N10 (;) G1 X5", "G28.1", "G1.5 X10", "M112.1",
+    # Marlin skips spaces after the letter and drops ( ) comments without a gap.
+    "G 28", "G  1 X10", "M 112", "M 502", "N10 G 28", "G(x)28", "M(a)1(b)12", "M 420 S0",
 ])
 def test_motion_and_reset_commands_blocked_while_printing(line):
     assert web._gcode_unsafe_while_printing(line)
@@ -82,6 +86,8 @@ def test_motion_and_reset_commands_blocked_while_printing(line):
 
 @pytest.mark.parametrize("line", ["M105", "M114", "M420 V", "M420 S1", "M117 G1 in a message",
                                   "; G1 comment", "", "   ", "M106 S255", "G4 P100", "M220 S90",
-                                  "(unterminated G28", "(( G1 X10", "M117 (x (y) G28"])
+                                  "(unterminated G28", "(( G1 X10", "M117 (x (y) G28",
+                                  "M105 ; (x) G28", "M114 *12 G28", "M420.1 V",
+                                  "M 105", "G 4 P100", "M 420 V"])
 def test_harmless_commands_allowed_while_printing(line):
     assert not web._gcode_unsafe_while_printing(line)
