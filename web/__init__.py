@@ -4342,9 +4342,10 @@ def app_api_settings_filament_service_advanced_open():
 _UNSAFE_GCODES = {("G", n) for n in (0, 1, 2, 3, 28, 29, 90, 91, 92)} | {("M", n) for n in (18, 84, 112, 502)}
 # Optional line number, then the command letter and number; Marlin accepts zero padding
 # (G01) and no space before the first parameter (G1X10), so match on the parsed code (SEC-13).
-# A subcode (G28.1, G1.5) still runs the base command, so it is read and ignored.
-# Marlin skips spaces between the letter and the number (G 28).
-_GCODE_COMMAND_RE = re.compile(r"^\s*(?:N\s*\d+\s*)?([GM])\s*(\d+)(?:\.\d+)?(?![\d.])(.*)$", re.IGNORECASE)
+# Fail closed: Marlin skips spaces between the letter and the number (G 28), and whatever
+# follows the number (a subcode such as G28.1, a bare "G28.", junk) still runs the base
+# command. \d+ is greedy, so G280 stays G280; only the first command on a line runs.
+_GCODE_COMMAND_RE = re.compile(r"^\s*(?:N\s*\d+\s*)?([GM])\s*(\d+)(?:\.\d*)?(.*)$", re.IGNORECASE)
 _M420_DISABLE_RE = re.compile(r"S\s*[+-]?(?:0+(?:\.0*)?|\.0+)(?![\d.])", re.IGNORECASE)
 
 
