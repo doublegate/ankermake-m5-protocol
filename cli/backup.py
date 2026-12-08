@@ -87,6 +87,47 @@ class TargetExistsError(BackupError):
 _LOCK_WAIT_SEC = 10  # how long to wait for another connection's lock before giving up
 
 
+def _keep_wal_copy(wal):
+    """A private, fsynced copy of a non-empty WAL next to it (never in memory), or None."""
+    try:
+        if not wal.is_file() or wal.is_symlink() or wal.stat().st_size == 0:
+            return None
+    except OSError:
+        return None
+    fd, name = tempfile.mkstemp(dir=wal.parent, prefix=f".{wal.name}.", suffix=".keep")  # 0600
+    try:
+        with os.fdopen(fd, "wb") as dst, open(wal, "rb") as src:
+            shutil.copyfileobj(src, dst, 1024 * 1024)
+            dst.flush()
+            os.fsync(dst.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
+    return Path(name)
+
+
+def _put_wal_back(copy, wal):
+    """Restore ``wal`` from ``copy`` if it is gone; return the copy's path if it must be kept.
+
+    os.link is atomic, never replaces an existing name and does not follow a symlink there.
+    """
+    if not os.path.lexists(wal):
+        try:
+            os.link(copy, wal)
+        except OSError:
+            return copy  # keep the only complete copy and say where it is
+        with contextlib.suppress(OSError):
+            dir_fd = os.open(wal.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+    with contextlib.suppress(OSError):
+        os.unlink(copy)
+    return None
+
+
 def _is_busy(err):
     """True for a lock or busy error: transient, never a sign of corruption."""
     if getattr(err, "sqlite_errorcode", None) in (5, 6):  # SQLITE_BUSY, SQLITE_LOCKED (3.11+)
@@ -149,34 +190,43 @@ def build_archive(config_root, require_config=True, best_effort=False):
             wal = Path(f"{path}-wal")
             # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
             # cannot open, and the WAL holds the newest commits.
-            wal_copy = None
-            if best_effort and wal.is_file() and wal.stat().st_size > 0:
-                wal_copy = Path(tmp) / f"{name}-wal.keep"
-                shutil.copyfile(wal, wal_copy)
+            wal_copy = _keep_wal_copy(wal) if best_effort else None
+            keep_copy = False
             try:
-                _snapshot_database(path, snapshot)
-                # The snapshot includes uncheckpointed WAL pages, so check its own size too.
-                if total + snapshot.stat().st_size > MAX_UNPACKED_BYTES:
-                    raise _too_large(name)
-                data = snapshot.read_bytes()
-            except sqlite3.Error as err:
-                if _is_busy(err):
-                    raise _busy_error(name) from err
-                if not best_effort:
-                    raise BackupError(f"Could not read {name}: {err}") from err
-                if wal_copy is not None:
-                    # The newest commits are in the WAL; the main file alone would be an
-                    # incomplete safety copy. Put the WAL back if SQLite removed it.
-                    if not wal.exists():
-                        shutil.copyfile(wal_copy, wal)
-                        os.chmod(wal, 0o600)
-                    raise BackupError(
-                        f"{name} could not be read and has a write-ahead log the safety copy cannot "
-                        "hold; nothing was changed. Stop ankerctl and try again."
-                    ) from err
-                log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy",
-                            name, err)
-                data = path.read_bytes()
+                try:
+                    _snapshot_database(path, snapshot)
+                    # The snapshot includes uncheckpointed WAL pages, so check its own size too.
+                    if total + snapshot.stat().st_size > MAX_UNPACKED_BYTES:
+                        raise _too_large(name)
+                    data = snapshot.read_bytes()
+                except sqlite3.Error as err:
+                    if _is_busy(err):
+                        raise _busy_error(name) from err
+                    if not best_effort:
+                        raise BackupError(f"Could not read {name}: {err}") from err
+                    if wal_copy is not None:
+                        # The newest commits are in the WAL; the main file alone would be an
+                        # incomplete safety copy. Put the WAL back if SQLite removed it.
+                        kept = _put_wal_back(wal_copy, wal)
+                        if kept is not None:
+                            keep_copy = True
+                            raise BackupError(
+                                f"{name} could not be read, and its write-ahead log could not be put back: "
+                                f"a copy is kept as {kept.name} in the config directory; nothing else was changed"
+                            ) from err
+                        raise BackupError(
+                            f"{name} could not be read and has a write-ahead log the safety copy cannot "
+                            "hold; nothing was changed. Stop ankerctl and try again."
+                        ) from err
+                    log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy",
+                                name, err)
+                    data = path.read_bytes()
+            finally:
+                # Only delete here: after a good snapshot SQLite may have checkpointed and
+                # removed the WAL, and putting a stale one back would be harmful.
+                if wal_copy is not None and not keep_copy:
+                    with contextlib.suppress(OSError):
+                        os.unlink(wal_copy)
             total += len(data)
             if total > MAX_UNPACKED_BYTES:
                 raise _too_large(name)

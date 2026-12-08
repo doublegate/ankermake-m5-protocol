@@ -344,3 +344,61 @@ def test_the_safety_copy_never_reads_a_wal_into_memory(target, monkeypatch):
         backup.save_previous_state(target.config_root)
     monkeypatch.undo()
     assert pathlib.Path(f"{live}-wal").read_bytes() == b"wal frames" * 100
+
+
+def test_a_failed_wal_put_back_keeps_the_copy_and_names_it(target, monkeypatch):
+    """If the WAL cannot be put back, its copy must survive (not vanish with a temp dir)."""
+    _old_state(target)
+    live = target.config_root / "history.db"
+    live.write_bytes(b"damaged. " * 600)
+    wal = pathlib.Path(f"{live}-wal")
+    wal.write_bytes(b"wal frames")
+
+    def sqlite_drops_the_wal(src, dst):
+        if str(src).endswith("history.db"):
+            os.unlink(f"{src}-wal")
+            raise sqlite3.DatabaseError("file is not a database")
+        return real_snapshot(src, dst)
+
+    def no_link(src, dst, *a, **k):
+        raise OSError("link refused")
+
+    real_snapshot = backup._snapshot_database
+    monkeypatch.setattr(backup, "_snapshot_database", sqlite_drops_the_wal)
+    monkeypatch.setattr(backup.os, "link", no_link)
+    with pytest.raises(backup.BackupError) as info:
+        backup.save_previous_state(target.config_root)
+    kept = [p for p in target.config_root.iterdir() if p.name.endswith(".keep")]
+    assert not wal.exists()
+    assert len(kept) == 1 and kept[0].read_bytes() == b"wal frames"
+    assert kept[0].name in str(info.value)
+    assert stat.S_IMODE(kept[0].stat().st_mode) == 0o600
+
+
+def test_a_dropped_wal_is_put_back_atomically(target, monkeypatch):
+    _old_state(target)
+    live = target.config_root / "history.db"
+    live.write_bytes(b"damaged. " * 600)
+    wal = pathlib.Path(f"{live}-wal")
+    wal.write_bytes(b"wal frames")
+    real_snapshot = backup._snapshot_database
+
+    def sqlite_drops_the_wal(src, dst):
+        if str(src).endswith("history.db"):
+            os.unlink(f"{src}-wal")
+            raise sqlite3.DatabaseError("file is not a database")
+        return real_snapshot(src, dst)
+
+    monkeypatch.setattr(backup, "_snapshot_database", sqlite_drops_the_wal)
+    with pytest.raises(backup.BackupError, match="write-ahead log"):
+        backup.save_previous_state(target.config_root)
+    assert wal.read_bytes() == b"wal frames"
+    assert stat.S_IMODE(wal.stat().st_mode) == 0o600
+    assert not [p for p in target.config_root.iterdir() if p.name.endswith(".keep")]
+
+
+def test_no_wal_copy_is_left_behind_after_a_normal_safety_copy(target):
+    _old_state(target)
+    pathlib.Path(f"{target.config_root / 'history.db'}-wal").write_bytes(b"")
+    backup.save_previous_state(target.config_root)
+    assert not [p for p in target.config_root.iterdir() if p.name.endswith(".keep")]
