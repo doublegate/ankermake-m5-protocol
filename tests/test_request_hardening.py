@@ -73,12 +73,15 @@ def test_auth_hooks_run_first():
     "G2 X1 Y1 I1", "G3", "G28", "G29", "G90", "G91", "G92 E0", "M18", "M84",
     "M112", "M502", "M420 S0", "M420 S0.0", "M420 S00", "M420S0", "  G1 X1",
     "(hi) G28", "N 10 G28", "G1.0 X10", "M420 S.0", "M420 S-0", "M420 S+0",
+    # Marlin ends a comment at the first ")", so nothing nested can hide the command after it.
+    "((x) G28", "(a (b) M112", "N10 ((x) G28", "(open G28) G28",
 ])
 def test_motion_and_reset_commands_blocked_while_printing(line):
     assert web._gcode_unsafe_while_printing(line)
 
 
 @pytest.mark.parametrize("line", ["M105", "M114", "M420 V", "M420 S1", "M117 G1 in a message",
-                                  "; G1 comment", "", "   ", "M106 S255", "G4 P100", "M220 S90"])
+                                  "; G1 comment", "", "   ", "M106 S255", "G4 P100", "M220 S90",
+                                  "(unterminated G28", "(( G1 X10", "M117 (x (y) G28"])
 def test_harmless_commands_allowed_while_printing(line):
     assert not web._gcode_unsafe_while_printing(line)

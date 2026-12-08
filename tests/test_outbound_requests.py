@@ -68,13 +68,15 @@ def test_untrusted_redirect_to_internal_is_blocked(monkeypatch):
 # --- operator-configured URLs ---------------------------------------------------------------
 
 @pytest.mark.parametrize("url", ["rtsp://192.168.1.50/live", "http://10.0.0.2:8080/mjpg", "http://camera.lan/x",
-                                 "http://127.0.0.1:8123", "https://ha.example.com"])
+                                 "http://127.0.0.1:8123", "https://ha.example.com", "http://[::1]:8123",
+                                 "http://[::ffff:127.0.0.1]:8123"])
 def test_configured_urls_allow_lan_and_localhost(url):
     assert outbound.check_configured_url(url, schemes={"http", "https", "rtsp", "rtmp"}) == url
 
 
 @pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://x/y", "http://169.254.169.254/latest",
-                                 "http://[fe80::1]/", "http://224.0.0.1/", "http://0.0.0.0/"])
+                                 "http://[fe80::1]/", "http://224.0.0.1/", "http://0.0.0.0/",
+                                 "http://[::2]/", "http://240.0.0.1/"])
 def test_configured_urls_reject_dangerous(url):
     with pytest.raises(outbound.BlockedURL):
         outbound.check_configured_url(url, schemes={"http", "https", "rtsp", "rtmp"})

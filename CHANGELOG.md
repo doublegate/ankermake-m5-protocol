@@ -174,6 +174,10 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
   same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
   device model as M5 or M5C instead of always M5.
+- **The mid-print G-code guard reads comments as Marlin does.** A `(` comment ends at the first
+  `)`, so a nested comment such as `((x) G28` can no longer hide a blocked command from it.
+- **Operator-configured URLs may use IPv6 loopback** (`http://[::1]:8123`), as IPv4 loopback
+  already could; Python counts `::1` as reserved too. Untrusted URLs still refuse loopback.
 - **G-code uploads no longer risk quadratic regex time.** Two patterns that scan uploaded
   G-code could backtrack quadratically on crafted lines (CodeQL); they are now linear
   (upstream b0b6d9b by Django1982).
