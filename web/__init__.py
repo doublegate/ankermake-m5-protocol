@@ -6884,7 +6884,10 @@ def _check_request_host():
 def _check_request_origin():
     """Refuse cross-origin browser writes and WebSocket handshakes; authenticate WS pre-upgrade."""
     is_ws = request.path.startswith("/ws/")
-    if request.method in _SAFE_METHODS and not is_ws:
+    # GET /api/snapshot?save=1 archives a frame and prunes old ones: a write, so a sibling
+    # host's <img> or prefetch must not trigger it with the operator's cookie.
+    is_write_get = request.path == "/api/snapshot" and _truthy_query_flag(request.args.get("save"))
+    if request.method in _SAFE_METHODS and not is_ws and not is_write_get:
         return None
     if request.headers.get("X-Api-Key") and not is_ws:
         # A web page cannot add a custom header cross-origin without a CORS preflight, which
