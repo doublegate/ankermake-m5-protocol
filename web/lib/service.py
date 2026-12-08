@@ -84,6 +84,8 @@ class Service(Thread):
         self._event = Event()
         self.handlers = []
         self._holdoff = Holdoff()
+        # A ServiceRestartSignal's delay, spent between the stop and the next start.
+        self._restart_delay = 0.0
         self._start_failure_signature = None
         self._start_failure_count = 0
         self._start_failure_last_notice_at = 0.0
@@ -247,7 +249,12 @@ class Service(Thread):
             self.worker_run(timeout=0.1)
         except ServiceRestartSignal as sig:
             log.info(f"{self.name}: Service requested restart.")
-            self._holdoff.reset(delay=getattr(sig, 'delay', 1.0))
+            # Disconnect now and spend the delay before the next start, disconnected: the
+            # delay used to be spent before the stop, still on the dead connection, and the
+            # start then followed at once. Not ready from here until the worker starts again.
+            self._restart_delay = max(0.0, float(getattr(sig, "delay", 1.0) or 0.0))
+            self._ready_event.clear()
+            self._holdoff.reset()
             self.state = RunState.Stopping
             return
         except Exception:
@@ -306,7 +313,8 @@ class Service(Thread):
             elif self.state == RunState.Stopped:
                 if self.wanted:
                     log.debug(f"{self.name}: Starting worker")
-                    self._holdoff.reset()
+                    delay, self._restart_delay = self._restart_delay, 0.0
+                    self._holdoff.reset(delay=delay or None)
                     self.state = RunState.Starting
                     self._stopped_event.clear()  # service is no longer stopped once it starts trying
                 else:
@@ -606,8 +614,10 @@ class ServiceManager:
             self.refs[name] += 1
 
             # Never request a fresh start while the old worker is still stopping.
-            # Let it finish that transition first, then start cleanly.
-            stopping = svc.state == RunState.Stopping
+            # Let it finish that transition first, then start cleanly. A stop the service
+            # asked for itself (a restart: still wanted) needs no wait; await_ready below
+            # waits for the worker to come back.
+            stopping = svc.state == RunState.Stopping and not svc.wanted
 
         if stopping:
             svc.await_stopped()
@@ -700,7 +710,9 @@ class ServiceManager:
                 q = Queue(maxsize=max(0, int(maxsize or 0)))
 
                 with svc.tap(lambda data: self._enqueue_stream_item(q, data)):
-                    while svc.state == RunState.Running:
+                    # Through the service's own restarts (still wanted), so a consumer such as
+                    # the page's /ws/mqtt socket is not dropped and reconnected each time.
+                    while svc.state == RunState.Running or (svc.wanted and svc.running):
                         try:
                             data = q.get(timeout=_STREAM_POLL_SEC)
                         except queue.Empty:

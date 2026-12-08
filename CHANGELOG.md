@@ -13,6 +13,31 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-08
+
+Fixes a regression 1.13.1 made visible on the reference Pi: once the MQTT watchdog entered its
+back-off with the printer switched off, the web page reconnected its live socket about once a
+second for the whole back-off, each time with the warning "Service started while waiting for
+it to stop".
+
+### Fixed
+
+- **A service restart waits disconnected.** When a service asks for a restart with a delay
+  (the MQTT watchdog's "reconnecting in 60 s"), the delay was spent before the stop, still on
+  the dead connection, and the new connection followed at once. It now disconnects at once and
+  waits the delay before reconnecting, and it is not "ready" meanwhile.
+- **Live streams survive a service's own restart.** A stream such as the page's `/ws/mqtt`
+  socket ended whenever its service left the Running state, so every watchdog restart closed
+  the page's socket. Streams now continue through a restart and end only when the service is
+  really stopped.
+- **No false "Service started while waiting for it to stop".** A new borrower during a restart
+  waited for a stop that was never meant to last; it now waits for the service to be ready
+  again. With the stale ready flag, that borrower's stream also started and ended at once, which
+  is what made the page reconnect every second.
+
+The 1.13.1 entry below said its back-off change also removed that warning; it did not. This
+release does.
+
 ## [1.13.1] - 2026-12-08
 
 Patch release from the reference Pi's console with the printer switched off.
