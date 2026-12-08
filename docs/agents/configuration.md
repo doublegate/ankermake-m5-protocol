@@ -33,6 +33,13 @@ UPLOAD_MAX_FORM_PARTS        # Max multipart form parts (default: 20)
 ANKERCTL_API_KEY       # API key for write-operation auth (unset = no auth)
                        # Takes precedence over key stored in config file
 ANKERCTL_MQTT_CA_CERT  # CA cert path for local MQTT broker TLS verification (same as --mqtt-ca-cert)
+ANKERCTL_CAMERA_TOKEN  # Camera-only credential (?camera_token=) for clients that can only authenticate
+                       # through a URL, such as Home Assistant's MJPEG camera. Opens the camera
+                       # stream, frame, unsaved snapshot and /video, nothing else. Default: generated
+                       # once into <config dir>/camera_token.key (mode 0600)
+ANKERCTL_TRUST_PROXY=0 # 1/true: trust one reverse-proxy hop (X-Forwarded-For/Proto/Host). Set it only
+                       # when ankerctl is reachable solely through that proxy; the session cookie
+                       # then defaults to Secure and the wrong-key lockout sees each client
 
 # --- Feature Flags ---
 ANKERCTL_ENV_OVERRIDES_CONFIG=0  # 1/true/yes: a set TIMELAPSE_*, HA_MQTT_* or FILAMENT_* (config-backed)
