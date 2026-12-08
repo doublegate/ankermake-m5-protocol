@@ -176,8 +176,12 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   device model as M5 or M5C instead of always M5.
 - **The mid-print G-code guard reads a line as Marlin does.** A `(` comment ends at the first
   `)` (or the line's end), and `;` or `*` end the line only outside one, so `((x) G28` and
-  `(; x) G28` can no longer hide a blocked command; a subcode (`G28.1`, `G1.5`) is blocked like
-  its base command.
+  `(; x) G28` can no longer hide a blocked command; a comment is dropped without a gap
+  (`G(x)28` is `G28`), spaces after the letter are skipped (`G 28`), and a subcode (`G28.1`,
+  `G1.5`) is blocked like its base command.
+- **Tracebacks in the console log are redacted.** The console formatter formatted exceptions
+  again instead of reusing the redacted text, so a secret inside a traceback could reach
+  `/api/console/logs`; it now reuses it and redacts the whole entry.
 - **Operator-configured URLs may use IPv6 loopback** (`http://[::1]:8123`), as IPv4 loopback
   already could; Python counts `::1` as reserved too. Untrusted URLs still refuse loopback.
 - **G-code uploads no longer risk quadratic regex time.** Two patterns that scan uploaded
