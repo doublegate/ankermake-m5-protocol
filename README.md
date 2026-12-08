@@ -33,7 +33,7 @@ needed for timelapse.
 
 | | |
 |---|---|
-| **Latest release** | [v1.11.2](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.11.2): upload memory, database safety, PPPP sockets; verified on an M5 |
+| **Latest release** | [v1.12.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.12.0): security fixes for 17 issues (GHSA-x4qf-467w-vfcp) and correctness fixes |
 | **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
@@ -43,6 +43,10 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | Release | Theme |
 |---|---|
 | v1.12.0 | Security and correctness, with coordinated disclosure to upstream |
+
+Version numbers match upstream's on purpose: each release here contains everything in upstream's
+release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
+the cloud safety net).
 | v1.13.0 | Cloud safety net: export, restore and manual configuration |
 | v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
 | v1.15.0 to v1.21.0 | Performance, code quality, operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |

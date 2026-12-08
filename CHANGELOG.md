@@ -13,6 +13,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-08
+
+Security release. It carries the same fixes as upstream's 1.12.0
+([Django1982 1.12.0](https://github.com/Django1982/ankermake-m5-protocol/releases/tag/v1.12.0)),
+plus this fork's own work listed below; see SECURITY.md for supported versions.
+
 ### Security
 
 Fixes for 17 issues from an audit of this fork, reported privately to the upstream maintainer
@@ -168,11 +174,21 @@ first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
   or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
   same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
   device model as M5 or M5C instead of always M5.
+- **G-code uploads no longer risk quadratic regex time.** Two patterns that scan uploaded
+  G-code could backtrack quadratically on crafted lines (CodeQL); they are now linear
+  (upstream b0b6d9b by Django1982).
+- Tests: the history tests hold the store lock like production code, and the wall-clock test
+  no longer depends on timing (upstream d55e8a2 by Django1982).
 - **Truncated or malformed PPPP and MQTT packets are rejected cleanly.** The protocol parsers
   accepted some short input (a truncated XZYH payload, missing padding) and failed on other
   short input with `IndexError`, `struct.error` or `OSError`; they now raise `ValueError`,
   which the receive loops log and skip. Valid packets encode and decode exactly as before.
   Fixed-size string fields with non-ASCII text are now packed to their exact byte size.
+
+### Dependencies
+
+- paho-mqtt 2.2.0, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.12.4, pip 26.3,
+  setuptools 84.2.1, docker/login-action 4.8.0 (the same pins as upstream 1.12.0).
 
 ## [1.11.2] - 2026-11-28
 
