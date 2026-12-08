@@ -395,6 +395,9 @@ def test_timelapse_archived_media_listing_is_scoped_per_printer(tmp_path):
     (tmp_path / "printer_SN1_zero.mp4").write_bytes(b"zero")
     (tmp_path / "printer_SN2_one.mp4").write_bytes(b"one")
     (tmp_path / "legacy.mp4").write_bytes(b"legacy")
+    # list_videos() is newest first by modification time (BUG-19): make the order explicit.
+    os.utime(tmp_path / "printer_SN1_zero.mp4", (1_800_000_000, 1_800_000_000))
+    os.utime(tmp_path / "legacy.mp4", (1_700_000_000, 1_700_000_000))
 
     snapshots = tmp_path / "snapshots"
     zero_snapshots = snapshots / "printer_SN1_zero"

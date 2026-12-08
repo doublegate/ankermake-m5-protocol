@@ -948,6 +948,10 @@ def borrow_mqtt(printer_index=None, timeout=_REQUEST_DEFAULT):
         except (AssertionError, KeyError, AttributeError) as err:
             last_error = err
             continue
+    if has_request_context():
+        # A request has nothing to do without the service: a clean 503 instead of a 500
+        # from the many routes that use the yielded object without a None check (BUG-21).
+        raise ServiceUnavailableError("The printer's MQTT service is not available") from last_error
     if last_error is not None:
         raise last_error
     yield None
@@ -3022,6 +3026,10 @@ def ctrl(sock):
         except Exception as exc:
             log.warning(f"/ws/ctrl: unexpected error, ignoring: {exc}")
             continue
+        if not isinstance(msg, dict):
+            # JSON 123, null or "light" parsed fine and then crashed the handler (BUG-21).
+            log.warning(f"/ws/ctrl: expected a JSON object, ignoring: {type(msg).__name__}")
+            continue
 
         if "light" in msg:
             if isinstance(msg["light"], bool):
@@ -4035,6 +4043,21 @@ def app_api_notifications_test():
     return {"error": message}, 400
 
 
+def _add_camera_source_urls(integration, camera_config, base, suffix):
+    """Per-source stream URLs when the printer camera and an external one both exist.
+
+    resolve_camera_settings() keeps the flag at external.configured; the old check read a
+    top-level "external_configured" key that never exists, so these URLs were never offered
+    (BUG-21). Returns True when it added them.
+    """
+    external = camera_config.get("external") or {}
+    if not (camera_config.get("printer_supported") and external.get("configured")):
+        return False
+    integration["printer_stream_url"] = f"{base}/api/camera/stream{suffix}&source=printer"
+    integration["external_stream_url"] = f"{base}/api/camera/stream{suffix}&source=external"
+    return True
+
+
 def _enrich_camera_integration(camera_config, printer_index):
     integration = dict(camera_config.get("integration") or {})
     ffmpeg_path = _ffmpeg_path()
@@ -4050,10 +4073,7 @@ def _enrich_camera_integration(camera_config, printer_index):
         suffix += "&apikey=YOUR_API_KEY"
     integration["stream_url"] = f"{base}/api/camera/stream{suffix}"
     integration["snapshot_url"] = f"{base}/api/snapshot{suffix}"
-    if camera_config.get("printer_supported") and camera_config.get("external_configured"):
-        integration["printer_stream_url"] = f"{base}/api/camera/stream{suffix}&source=printer"
-        integration["external_stream_url"] = f"{base}/api/camera/stream{suffix}&source=external"
-    else:
+    if not _add_camera_source_urls(integration, camera_config, base, suffix):
         integration["printer_stream_url"] = None
         integration["external_stream_url"] = None
     return {**camera_config, "integration": integration}

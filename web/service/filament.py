@@ -547,7 +547,12 @@ class FilamentStore:
         self.db_path = db_path
         self._lock = threading.RLock()
         self._conn = None
-        self._init_db()
+        self.degraded = None
+        try:
+            self._init_db()
+        except (sqlite3.Error, OSError) as exc:
+            # Only at construction; reinit_schema() keeps a working connection on failure.
+            self._run_in_memory(exc)
 
     def _open_connection(self):
         conn = sqlite3.connect(
@@ -660,21 +665,39 @@ class FilamentStore:
         with self._lock:
             try:
                 self._conn = self._open_connection()
-                self._conn.executescript(_SCHEMA)
-                self._migrate_schema(self._conn)
-                count = self._conn.execute("SELECT COUNT(*) FROM filaments").fetchone()[0]
-                if count == 0:
-                    self._seed_defaults(self._conn)
-                self._conn.commit()
+                self._prepare(self._conn)
             except sqlite3.DatabaseError as exc:
                 self._recreate_db_after_corruption(exc)
                 self._conn = self._open_connection()
-                self._conn.executescript(_SCHEMA)
-                self._migrate_schema(self._conn)
-                count = self._conn.execute("SELECT COUNT(*) FROM filaments").fetchone()[0]
-                if count == 0:
-                    self._seed_defaults(self._conn)
-                self._conn.commit()
+                self._prepare(self._conn)
+
+    def _run_in_memory(self, exc):
+        """A read-only or full disk used to stop the web server at startup (BUG-21): keep the
+        profiles in memory instead and leave the file untouched."""
+        with self._lock:
+            self._close_failed_connection()
+            if self._conn is not None:
+                with contextlib.suppress(Exception):
+                    self._conn.close()
+            self.degraded = str(exc)
+            log.error(
+                "Filament store %s cannot be opened (%s): profile changes are not being saved "
+                "until ankerctl restarts with a working database",
+                os.fspath(self.db_path),
+                exc,
+            )
+            conn = sqlite3.connect(":memory:", check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            self._prepare(conn)
+            self._conn = conn
+
+    def _prepare(self, conn):
+        conn.executescript(_SCHEMA)
+        self._migrate_schema(conn)
+        count = conn.execute("SELECT COUNT(*) FROM filaments").fetchone()[0]
+        if count == 0:
+            self._seed_defaults(conn)
+        conn.commit()
 
     def _migrate_schema(self, conn):
         """Apply incremental schema migrations using PRAGMA user_version as the version counter.

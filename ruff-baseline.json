@@ -256,8 +256,6 @@
   "web/service/pppp.py::SIM105": 4,
   "web/service/timelapse.py::B007": 1,
   "web/service/timelapse.py::E402": 5,
-  "web/service/timelapse.py::E501": 3,
-  "web/service/timelapse.py::I001": 1,
   "web/service/timelapse.py::S104": 1,
   "web/service/timelapse.py::S603": 1,
   "web/service/timelapse.py::SIM105": 6,
@@ -356,7 +354,6 @@
   "web/service/homeassistant.py",
   "web/service/mqtt.py",
   "web/service/pppp.py",
-  "web/service/timelapse.py",
   "web/service/video.py",
   "web/util.py"
  ]
