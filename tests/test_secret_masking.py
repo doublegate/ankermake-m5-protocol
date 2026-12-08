@@ -69,7 +69,7 @@ def test_mqtt_settings_are_masked(secured):
 def test_posting_the_mask_keeps_the_secret(secured):
     resp = secured.post(
         "/api/settings/mqtt",
-        json={"home_assistant": {"mqtt_password": web._SECRET_MASK, "mqtt_host": "broker.lan"}},
+        json={"home_assistant": {"mqtt_password": web._SECRET_MASK, "enabled": True}},  # host unchanged
         headers=_auth_headers(),
     )
     assert resp.status_code == 200 and "pw-123456" not in resp.get_data(as_text=True)

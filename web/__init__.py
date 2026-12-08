@@ -259,7 +259,7 @@ class _PrinterAlertBuffer:
 
 from secrets import token_urlsafe as token
 
-from flask import Flask, Response, has_request_context, jsonify, render_template, request, session, url_for
+from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
 from simple_websocket.errors import ConnectionClosed
 
@@ -734,15 +734,29 @@ def _mark_session_authenticated():
 _INTERNAL_VIDEO_HEADER = "X-Ankerctl-Internal-Video"
 
 
-def _internal_video_header():
-    """Header line internal ffmpeg readers send to /video (SEC-08).
+# Tokens for internal ffmpeg readers of /video: one per ffmpeg process, spent by its single
+# connection, and unused ones expire (T-02.9-02).
+_INTERNAL_VIDEO_TOKEN_TTL_S = 60.0
+_INTERNAL_VIDEO_TOKENS_MAX = 256
+_INTERNAL_VIDEO_TOKENS = {}
+_INTERNAL_VIDEO_TOKENS_LOCK = threading.Lock()
 
-    A random per-process token, accepted only by /video, so internal processes never carry the
-    API key in their argv (readable by any local user in /proc/<pid>/cmdline).
+
+def _internal_video_header():
+    """Header line an internal ffmpeg reader sends to /video (SEC-08, T-02.9-02).
+
+    The token still reaches ffmpeg's argv (``-headers``), readable by any local user in
+    /proc/<pid>/cmdline, but it is single-use and short-lived: ffmpeg spends it on its one
+    connection, so by the time it can be read it opens nothing. It never is the API key.
     """
-    token = app.config.get("internal_video_token")
-    if not token:
-        token = app.config.setdefault("internal_video_token", secrets.token_urlsafe(32))
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+    with _INTERNAL_VIDEO_TOKENS_LOCK:
+        for stale in [t for t, expiry in _INTERNAL_VIDEO_TOKENS.items() if expiry <= now]:
+            del _INTERNAL_VIDEO_TOKENS[stale]
+        while len(_INTERNAL_VIDEO_TOKENS) >= _INTERNAL_VIDEO_TOKENS_MAX:
+            del _INTERNAL_VIDEO_TOKENS[next(iter(_INTERNAL_VIDEO_TOKENS))]
+        _INTERNAL_VIDEO_TOKENS[token] = now + _INTERNAL_VIDEO_TOKEN_TTL_S
     return f"{_INTERNAL_VIDEO_HEADER}: {token}\r\n"  # ffmpeg -headers lines end in CRLF
 
 
@@ -765,9 +779,21 @@ def _camera_token_allows(req):
 
 
 def _is_internal_video_request():
-    token = app.config.get("internal_video_token")
+    """True for a request carrying an unspent, unexpired internal video token (spends it).
+
+    The answer is kept for the rest of the request, since several checks may ask.
+    """
+    cached = g.get("_internal_video_ok")
+    if cached is not None:
+        return cached
     supplied = request.headers.get(_INTERNAL_VIDEO_HEADER, "")
-    return bool(token and supplied and secrets.compare_digest(supplied, token))
+    ok = False
+    if supplied:
+        with _INTERNAL_VIDEO_TOKENS_LOCK:
+            expiry = _INTERNAL_VIDEO_TOKENS.pop(supplied, None)
+        ok = expiry is not None and expiry > time.monotonic()
+    g._internal_video_ok = ok
+    return ok
 
 
 def _internal_error(exc, context="Internal error"):
@@ -3970,6 +3996,30 @@ def _drop_masked_secrets(payload, fields):
     return {k: v for k, v in payload.items() if not (k in fields and v == _SECRET_MASK)}
 
 
+# Where each secret is sent. Keeping a secret (posting the mask) while changing its destination
+# would let a key holder send the stored secret to a host of their choice (T-02.9-01).
+_SECRET_DESTINATIONS = {
+    "key": ("server_url",),
+    "mqtt_password": ("mqtt_host", "mqtt_port"),
+    "ha_token": ("ha_base_url",),
+}
+
+
+def _masked_secret_redirect(payload, current, fields):
+    """An error response when ``payload`` keeps a masked secret but changes where it goes."""
+    for field in fields:
+        if payload.get(field) != _SECRET_MASK:
+            continue
+        for destination in _SECRET_DESTINATIONS.get(field, ()):
+            new = str(payload.get(destination, "")).strip()
+            if destination in payload and new != str(current.get(destination, "")).strip():
+                return {
+                    "error": f"Changing {destination} needs the {field} entered again (the stored one is not "
+                    f"sent to a new destination)"
+                }, 400
+    return None
+
+
 @app.get("/api/notifications/settings")
 def app_api_notifications_settings():
     config = app.config["config"]
@@ -3991,6 +4041,7 @@ def app_api_notifications_settings_update():
     apprise_payload = payload.get("apprise") if "apprise" in payload else payload
     if not isinstance(apprise_payload, dict):
         return {"error": "Invalid apprise payload"}, 400
+    raw_apprise_payload = apprise_payload
     apprise_payload = _drop_masked_secrets(apprise_payload, _APPRISE_SECRET_FIELDS)
 
     with config.modify() as cfg:
@@ -3998,6 +4049,9 @@ def app_api_notifications_settings_update():
             return {"error": "No printers configured"}, 400
         notifications = _resolve_notifications(cfg)
         apprise_config = _resolve_apprise(cfg)
+        refused = _masked_secret_redirect(raw_apprise_payload, apprise_config, _APPRISE_SECRET_FIELDS)
+        if refused:
+            return refused
         apprise_config = _deep_update(apprise_config, apprise_payload)
         apprise_config = merge_dict_defaults(apprise_config, default_apprise_config())
         notifications["apprise"] = apprise_config
@@ -4015,13 +4069,18 @@ def app_api_notifications_test():
         apprise_payload = payload.get("apprise") if "apprise" in payload else payload
         if apprise_payload is not None and not isinstance(apprise_payload, dict):
             return {"error": "Invalid apprise payload"}, 400
-        if isinstance(apprise_payload, dict):
-            apprise_payload = _drop_masked_secrets(apprise_payload, _APPRISE_SECRET_FIELDS)
+    raw_apprise_payload = apprise_payload
+    if isinstance(apprise_payload, dict):
+        apprise_payload = _drop_masked_secrets(apprise_payload, _APPRISE_SECRET_FIELDS)
 
     with config.open() as cfg:
         if not cfg:
             return {"error": "No printers configured"}, 400
         apprise_config = _resolve_apprise(cfg)
+    if isinstance(raw_apprise_payload, dict):
+        refused = _masked_secret_redirect(raw_apprise_payload, apprise_config, _APPRISE_SECRET_FIELDS)
+        if refused:
+            return refused
 
     if apprise_payload is not None:
         apprise_config = _deep_update(apprise_config, apprise_payload)
@@ -4204,6 +4263,7 @@ def app_api_settings_mqtt_update():
     ha_payload = payload.get("home_assistant") if "home_assistant" in payload else payload
     if not isinstance(ha_payload, dict):
         return {"error": "Invalid home_assistant payload"}, 400
+    raw_ha_payload = ha_payload
     ha_payload = _drop_masked_secrets(ha_payload, _HA_SECRET_FIELDS)
 
     if "mqtt_port" in ha_payload:
@@ -4223,6 +4283,9 @@ def app_api_settings_mqtt_update():
             getattr(cfg, "home_assistant", {}),
             cli.model.default_home_assistant_config()
         )
+        refused = _masked_secret_redirect(raw_ha_payload, current, _HA_SECRET_FIELDS)
+        if refused:
+            return refused
         new_config = _deep_update(current, ha_payload)
         cfg.home_assistant = new_config
 
