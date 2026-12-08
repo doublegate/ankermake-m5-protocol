@@ -13,6 +13,47 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-08
+
+Cloud safety net: back up and restore the configuration (including the printer keys the
+AnkerMake cloud issued), and set ankerctl up with no cloud account at all. It also carries
+everything in upstream's 1.13.0.
+
+### Added
+
+- **`ankerctl config export --output <file> [--encrypt]`** backs up the configuration (with the
+  printer keys the AnkerMake cloud issued), the print history and the filament profiles to one
+  archive, created with mode 0600. The databases are copied with SQLite's online backup API, so
+  an export while printing is consistent. `--encrypt` uses AES-256-GCM with a scrypt-derived
+  key; the passphrase is prompted for or read from `ANKERCTL_BACKUP_PASSPHRASE`.
+- **`ankerctl config import --input <file> [--yes]`** restores such an archive with no cloud
+  call. It refuses to replace an existing configuration without confirmation and keeps the
+  replaced config and databases as `backups/pre-import-<time>.zip` in the config directory.
+- **Backup and Restore in Setup -> Account**, backed by `POST /api/ankerctl/config/export` and
+  `POST /api/ankerctl/config/import` (authenticated, same-origin only). The web export is always
+  encrypted and is refused until an API key is set, since the archive holds the printer keys.
+  Restoring over an existing configuration needs an explicit tick and keeps the old one in
+  `backups/`. Neither endpoint echoes key values or the passphrase.
+- **`ankerctl config manual`** creates the configuration from the printer's serial number, MQTT
+  key, PPPP DUID and key, LAN IP and (optionally) account user ID and email, with no cloud
+  call. Every field is format-checked; secrets are prompted for with hidden input. After
+  bigminer's `config manual` (fork commit `3546ef9`), reimplemented.
+- **Setup -> Account -> Offline / manual**: the same manual configuration in the web UI, next to
+  the cloud login and the slicer import (`POST /api/ankerctl/config/manual`, authenticated).
+  Invalid fields are named without echoing the value; replacing a config needs a tick and
+  keeps the old one in `backups/`.
+- **Working without a cloud account.** A configuration without a cloud login (`config manual`)
+  runs every LAN feature; the cloud-only ones say "requires the AnkerMake cloud" instead of
+  failing: the outdated-config refresh, and the cloud login and login-file import when the
+  cloud cannot be reached. The Setup tab and `config show` mark the missing account, and
+  MQTT and live video log which account value is missing.
+
+### Fixed
+
+- A cloud login or config import no longer resets the timelapse, Home Assistant, filament
+  service (including per-printer All-Metal Hotend) and camera settings; only the account and
+  printers are replaced. Before, only the upload rate and notifications were kept.
+
 ## [1.12.0] - 2026-12-08
 
 Security release. It carries the same fixes as upstream's 1.12.0

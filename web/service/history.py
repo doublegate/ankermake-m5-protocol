@@ -125,12 +125,43 @@ class PrintHistory:
             check_same_thread=False,
             timeout=10,  # wait up to 10s for write lock (covers async prune contention)
         )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.commit()
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.commit()
+        except BaseException as exc:
+            # A half-opened connection must not leak on a transient error ("database is
+            # locked"). On corruption it stays open until quarantine: closing it would let
+            # SQLite discard the -wal file the quarantine preserves.
+            if not (isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc)):
+                conn.close()
+            raise
         return conn
+
+    def reinit_schema(self, migrate=True):
+        """Re-run schema creation and migrations on a fresh connection, then swap it in.
+
+        A backup restore can replace the database contents (possibly an older schema) under
+        the running service. The new connection is opened and initialised first; only then is
+        the old one closed, so a failure (raised to the caller) leaves the old one working.
+        ``migrate=False`` only reconnects: for a second store on an already migrated file.
+        """
+        with self._lock:
+            new = self._open_connection()
+            try:
+                if migrate:
+                    new.executescript(_SCHEMA)
+                    self._migrate_schema(new)
+                    new.commit()
+            except BaseException:
+                new.close()
+                raise
+            old, self._conn = self._conn, new
+            if old is not None:
+                with contextlib.suppress(Exception):
+                    old.close()
 
     def _init_db(self):
         try:

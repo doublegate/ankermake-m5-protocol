@@ -560,7 +560,12 @@ class ServiceManager:
             self.svcs[name] = svc
             self.refs[name] = 0
 
-    def restart_all(self, await_ready=True):
+    def restart_all(self, await_ready=True, before_start=None):
+        """Stop every service, then start the wanted ones again.
+
+        ``before_start`` runs once while all workers are stopped (used to re-open databases a
+        backup restore replaced).
+        """
         wanted = {}
 
         for name, svc in self.svcs.items():
@@ -569,6 +574,9 @@ class ServiceManager:
 
         for name, svc in self.svcs.items():
             svc.await_stopped()
+
+        if before_start is not None:
+            before_start()
 
         for name, svc in self.svcs.items():
             if not wanted[name]:
