@@ -147,9 +147,12 @@ def build_archive(config_root, require_config=True, best_effort=False):
                 raise _too_large(name)
             snapshot = Path(tmp) / name
             wal = Path(f"{path}-wal")
-            # Read first: SQLite may delete the WAL of a file it cannot open, and the WAL holds
-            # the newest commits.
-            wal_bytes = wal.read_bytes() if best_effort and wal.is_file() else b""
+            # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
+            # cannot open, and the WAL holds the newest commits.
+            wal_copy = None
+            if best_effort and wal.is_file() and wal.stat().st_size > 0:
+                wal_copy = Path(tmp) / f"{name}-wal.keep"
+                shutil.copyfile(wal, wal_copy)
             try:
                 _snapshot_database(path, snapshot)
                 # The snapshot includes uncheckpointed WAL pages, so check its own size too.
@@ -161,11 +164,12 @@ def build_archive(config_root, require_config=True, best_effort=False):
                     raise _busy_error(name) from err
                 if not best_effort:
                     raise BackupError(f"Could not read {name}: {err}") from err
-                if wal_bytes:
+                if wal_copy is not None:
                     # The newest commits are in the WAL; the main file alone would be an
                     # incomplete safety copy. Put the WAL back if SQLite removed it.
                     if not wal.exists():
-                        write_private_file(wal, wal_bytes)
+                        shutil.copyfile(wal_copy, wal)
+                        os.chmod(wal, 0o600)
                     raise BackupError(
                         f"{name} could not be read and has a write-ahead log the safety copy cannot "
                         "hold; nothing was changed. Stop ankerctl and try again."

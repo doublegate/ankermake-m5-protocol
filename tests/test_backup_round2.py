@@ -324,3 +324,23 @@ def test_the_safety_copy_still_keeps_a_damaged_database_without_a_wal(target):
     previous = backup.save_previous_state(target.config_root)
     with zipfile.ZipFile(previous) as zf:
         assert zf.read("history.db") == b"damaged"
+
+
+def test_the_safety_copy_never_reads_a_wal_into_memory(target, monkeypatch):
+    """A large history WAL must not be loaded into RAM just to protect it (#25 review)."""
+    _old_state(target)
+    live = target.config_root / "history.db"
+    live.write_bytes(b"damaged. " * 600)
+    pathlib.Path(f"{live}-wal").write_bytes(b"wal frames" * 100)
+    real = pathlib.Path.read_bytes
+
+    def guarded(self):
+        if self.name.endswith("-wal"):
+            raise AssertionError("read the WAL into memory")
+        return real(self)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", guarded)
+    with pytest.raises(backup.BackupError, match="write-ahead log"):
+        backup.save_previous_state(target.config_root)
+    monkeypatch.undo()
+    assert pathlib.Path(f"{live}-wal").read_bytes() == b"wal frames" * 100
