@@ -84,10 +84,28 @@ class TargetExistsError(BackupError):
 # --- export ----------------------------------------------------------------------------------
 
 
+_LOCK_WAIT_SEC = 10  # how long to wait for another connection's lock before giving up
+
+
+def _is_busy(err):
+    """True for a lock or busy error: transient, never a sign of corruption."""
+    if getattr(err, "sqlite_errorcode", None) in (5, 6):  # SQLITE_BUSY, SQLITE_LOCKED (3.11+)
+        return True
+    text = str(err).lower()
+    return "locked" in text or "busy" in text
+
+
+def _busy_error(name):
+    return BackupError(f"{name} is busy (another connection holds a lock); nothing was changed, try again")
+
+
 def _snapshot_database(src_path, dst_path):
     """Copy a live SQLite database consistently with the online backup API."""
-    src = sqlite3.connect(src_path, timeout=10)
+    src = sqlite3.connect(src_path, timeout=_LOCK_WAIT_SEC)
     try:
+        # The backup API retries a locked source forever; a plain read waits at most
+        # _LOCK_WAIT_SEC and raises "database is locked" instead.
+        src.execute("SELECT count(*) FROM sqlite_master").fetchone()
         dst = sqlite3.connect(dst_path)
         try:
             src.backup(dst)
@@ -128,6 +146,10 @@ def build_archive(config_root, require_config=True, best_effort=False):
             if total + path.stat().st_size > MAX_UNPACKED_BYTES:
                 raise _too_large(name)
             snapshot = Path(tmp) / name
+            wal = Path(f"{path}-wal")
+            # Read first: SQLite may delete the WAL of a file it cannot open, and the WAL holds
+            # the newest commits.
+            wal_bytes = wal.read_bytes() if best_effort and wal.is_file() else b""
             try:
                 _snapshot_database(path, snapshot)
                 # The snapshot includes uncheckpointed WAL pages, so check its own size too.
@@ -135,8 +157,19 @@ def build_archive(config_root, require_config=True, best_effort=False):
                     raise _too_large(name)
                 data = snapshot.read_bytes()
             except sqlite3.Error as err:
+                if _is_busy(err):
+                    raise _busy_error(name) from err
                 if not best_effort:
                     raise BackupError(f"Could not read {name}: {err}") from err
+                if wal_bytes:
+                    # The newest commits are in the WAL; the main file alone would be an
+                    # incomplete safety copy. Put the WAL back if SQLite removed it.
+                    if not wal.exists():
+                        write_private_file(wal, wal_bytes)
+                    raise BackupError(
+                        f"{name} could not be read and has a write-ahead log the safety copy cannot "
+                        "hold; nothing was changed. Stop ankerctl and try again."
+                    ) from err
                 log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy",
                             name, err)
                 data = path.read_bytes()
@@ -414,12 +447,20 @@ def _parse_config(config, data):
     return cfg
 
 
-def _sqlite_ok(path, table=None):
+def _sqlite_state(path, table=None):
+    """"ok", "corrupt" (empty, damaged, not SQLite, or without ``table``) or "busy" (locked)."""
+    try:
+        return "ok" if _sqlite_ok(path, table, raise_busy=True) else "corrupt"
+    except sqlite3.OperationalError:
+        return "busy"
+
+
+def _sqlite_ok(path, table=None, raise_busy=False):
     """True if ``path`` is a non-empty, intact SQLite database (holding ``table``)."""
     try:
         if Path(path).stat().st_size == 0:
             return False
-        conn = sqlite3.connect(path)
+        conn = sqlite3.connect(path, timeout=_LOCK_WAIT_SEC)
         try:
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 return False
@@ -430,7 +471,11 @@ def _sqlite_ok(path, table=None):
             return True
         finally:
             conn.close()
-    except (sqlite3.Error, OSError):
+    except sqlite3.Error as err:
+        if raise_busy and isinstance(err, sqlite3.OperationalError) and _is_busy(err):
+            raise
+        return False
+    except OSError:
         return False
 
 
@@ -441,11 +486,18 @@ def _check_database(path, name):
 
 
 def _restore_database(snapshot, live):
-    """Copy ``snapshot`` into ``live`` with the backup API, so open connections see the result."""
+    """Copy ``snapshot`` into ``live`` with the backup API, so open connections see the result.
+
+    The backup API retries a locked destination forever, so first wait (bounded) for the write
+    lock; a writer that keeps it longer than _LOCK_WAIT_SEC makes this raise "database is
+    locked" instead of hanging.
+    """
     src = sqlite3.connect(snapshot)
     try:
-        dst = sqlite3.connect(live, timeout=10)
+        dst = sqlite3.connect(live, timeout=_LOCK_WAIT_SEC, isolation_level=None)
         try:
+            dst.execute("BEGIN IMMEDIATE")
+            dst.execute("ROLLBACK")
             src.backup(dst)
         finally:
             dst.close()
@@ -495,10 +547,22 @@ def _replace_database(snapshot, live):
     never followed) or something SQLite cannot open.
     """
     live = Path(live)
-    if live.is_symlink() or not live.exists() or not _sqlite_ok(live):
+    if live.is_symlink() or not live.exists():
         _replace_file(snapshot, live)
-    else:
+        return
+    state = _sqlite_state(live)
+    if state == "busy":
+        # Locked is not damaged: swapping the file under the lock holder would lose its commits.
+        raise _busy_error(live.name)
+    if state == "corrupt":
+        _replace_file(snapshot, live)
+        return
+    try:
         _restore_database(snapshot, live)
+    except sqlite3.OperationalError as err:
+        if _is_busy(err):
+            raise _busy_error(live.name) from err
+        raise
 
 
 def save_previous_state(config_root):

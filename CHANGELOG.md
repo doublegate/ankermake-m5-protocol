@@ -64,6 +64,14 @@ everything in upstream's 1.13.0.
 
 ### Fixed
 
+- **A restore never replaces a busy database.** A database locked by another connection was
+  treated as damaged and replaced underneath it, losing that connection's commits; the restore
+  now waits up to 10 s for the lock and otherwise stops with "busy, nothing was changed". The
+  copy into a live database no longer waits forever on a lock.
+- **The pre-import safety copy is complete or refused.** A database SQLite cannot read but
+  with a write-ahead log is refused (the main file alone would miss the newest commits), and
+  its WAL is read first and put back if SQLite removed it. A web import keeps its lock until
+  the databases are re-opened, so a second import cannot interleave.
 - A cloud login or config import no longer resets the timelapse, Home Assistant, filament
   service (including per-printer All-Metal Hotend) and camera settings; only the account and
   printers are replaced. Before, only the upload rate and notifications were kept.

@@ -3579,16 +3579,17 @@ def app_api_ankerctl_config_import():
         passphrase = request.form.get("passphrase") or None
         confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
         summary = cli.backup.restore(app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+        log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
+        # Open connections must see the restored schema now, not only after a reload (which a
+        # cookie-less API client never follows). Still under the lock, so another import or a
+        # manual save cannot rewrite the files while they are re-opened.
+        failures = _reinit_databases()
     except cli.backup.ConfirmationRequired as err:
         return {"error": str(err), "confirm_required": True}, 409
     except cli.backup.BackupError as err:
         return {"error": str(err)}, 400
     finally:
         _backup_crypto_lock.release()
-    log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
-    # Open connections must see the restored schema now, not only after a reload (which a
-    # cookie-less API client never follows).
-    failures = _reinit_databases()
     _mint_session_for_browser()
     result = {"redirect": _reload_url()}
     if failures:

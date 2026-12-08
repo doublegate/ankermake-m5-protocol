@@ -1,5 +1,6 @@
 """Restore file safety, rollback robustness and size accounting (round-2 review)."""
 
+import contextlib
 import io
 import os
 import pathlib
@@ -243,3 +244,83 @@ def test_temp_file_is_removed_when_writing_fails(tmp_path, monkeypatch):
     with pytest.raises(backup.BackupError):
         backup.write_private_file(tmp_path / "b.zip", b"secret archive")
     assert list(tmp_path.iterdir()) == []
+
+
+# --- release review (#25): busy is not corrupt; the safety copy must be complete ---------------
+
+
+def _hold_exclusive(path):
+    conn = sqlite3.connect(path, timeout=0, isolation_level=None)
+    conn.execute("BEGIN EXCLUSIVE")
+    return conn
+
+
+def test_a_locked_live_database_is_not_replaced_as_corrupt(src, target, tmp_path, monkeypatch):
+    """A lock is a transient state: replacing the file under the writer loses its commits."""
+    monkeypatch.setattr(backup, "_LOCK_WAIT_SEC", 0.1)
+    _old_state(target)
+    live = target.config_root / "history.db"
+    snapshot = tmp_path / "snap.db"
+    _real_db(snapshot, HISTORY_SCHEMA, rows=3).close()
+    inode = live.stat().st_ino
+    holder = _hold_exclusive(live)
+    try:
+        with pytest.raises(backup.BackupError, match="busy"):
+            backup._replace_database(snapshot, live)
+        assert live.stat().st_ino == inode
+        holder.execute("INSERT INTO print_history (id) VALUES (99)")
+        holder.execute("COMMIT")  # the writer's commit still lands
+    finally:
+        holder.close()
+    assert _count(live, "print_history") == 8
+
+
+def test_the_safety_copy_refuses_a_locked_database(target, monkeypatch):
+    """A rollback-journal database under an exclusive lock cannot be read (WAL readers can)."""
+    monkeypatch.setattr(backup, "_LOCK_WAIT_SEC", 0.1)
+    _old_state(target)
+    live = target.config_root / "history.db"
+    conn = sqlite3.connect(live)
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.close()
+    holder = _hold_exclusive(live)
+    try:
+        with pytest.raises(backup.BackupError, match="busy"):
+            backup.save_previous_state(target.config_root)
+    finally:
+        holder.close()
+    assert not (target.config_root / backup.PREVIOUS_BACKUP_DIR).exists() or not any(
+        (target.config_root / backup.PREVIOUS_BACKUP_DIR).iterdir()
+    )
+
+
+def test_the_safety_copy_reads_a_wal_database_past_a_writer(target):
+    _old_state(target)
+    holder = _hold_exclusive(target.config_root / "history.db")
+    try:
+        previous = backup.save_previous_state(target.config_root)
+    finally:
+        holder.close()
+    assert zipfile.ZipFile(previous).read("history.db")
+
+
+def test_the_safety_copy_refuses_raw_bytes_that_miss_a_live_wal(target):
+    _old_state(target)
+    live = target.config_root / "history.db"
+    live.write_bytes(b"not a database, but recent rows are in the WAL. " * 100)
+    pathlib.Path(f"{live}-wal").write_bytes(b"wal frames")
+    with pytest.raises(backup.BackupError, match="write-ahead log"):
+        backup.save_previous_state(target.config_root)
+    assert pathlib.Path(f"{live}-wal").read_bytes() == b"wal frames"  # never lost
+
+
+def test_the_safety_copy_still_keeps_a_damaged_database_without_a_wal(target):
+    _old_state(target)
+    live = target.config_root / "history.db"
+    live.write_bytes(b"damaged")
+    for suffix in ("-wal", "-shm"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(f"{live}{suffix}")
+    previous = backup.save_previous_state(target.config_root)
+    with zipfile.ZipFile(previous) as zf:
+        assert zf.read("history.db") == b"damaged"

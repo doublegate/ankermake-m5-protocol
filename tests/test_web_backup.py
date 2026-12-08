@@ -84,6 +84,19 @@ def _post_import(web, blob, **form):
     return web.client.post(IMPORT, data=data, headers=_auth(), content_type="multipart/form-data")
 
 
+def test_import_holds_the_restore_lock_until_the_databases_are_reopened(web, monkeypatch):
+    """Another import or manual save must not rewrite the files while they are re-opened."""
+    import web as web_module
+
+    seen = []
+    monkeypatch.setattr(web_module, "_reinit_databases", lambda: seen.append(web_module._backup_crypto_lock.locked()) or [])
+    blob = _export(web).data
+    resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
+    assert resp.status_code == 200, resp.get_json()
+    assert seen == [True]
+    assert not web_module._backup_crypto_lock.locked()
+
+
 def test_import_requires_authentication(web):
     data = {"backup_file": (io.BytesIO(b"x"), "b")}
     assert web.client.post(IMPORT, data=data, content_type="multipart/form-data").status_code == 401
