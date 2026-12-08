@@ -13,7 +13,10 @@ def test_countrycodes_snapshot_guard():
     assert by_code["DE"] == "Germany"
     assert by_code["US"] == "United States"
     assert by_code["JP"] == "Japan"
-    assert hashlib.sha256(normalized.encode()).hexdigest() == "efe89ec0eb41a86eeb0b1254ccc5c8f3868f1194120984d8b306584a7d11a037"
+    assert (
+        hashlib.sha256(normalized.encode()).hexdigest()
+        == "efe89ec0eb41a86eeb0b1254ccc5c8f3868f1194120984d8b306584a7d11a037"
+    )
 
 
 _STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -64,7 +67,9 @@ def test_http_error_message_prefers_server_error_and_falls_back_to_status():
     js = _ankersrv_js()
     match = re.search(r"^    function httpErrorMessage\(resp, data\) \{\n.*?^    \}\n", js, re.M | re.S)
     assert match, "httpErrorMessage() not found at closure level"
-    script = match.group(0) + """
+    script = (
+        match.group(0)
+        + """
 const cases = [
   [{status: 401, statusText: ""}, {error: "Unauthorized: valid API key required"}],
   [{status: 502, statusText: ""}, {}],
@@ -74,6 +79,7 @@ const cases = [
 ];
 console.log(JSON.stringify(cases.map(([r, d]) => httpErrorMessage(r, d))));
 """
+    )
     assert json.loads(_run_node(script)) == [
         "Unauthorized: valid API key required",
         "HTTP 502",
@@ -81,3 +87,15 @@ console.log(JSON.stringify(cases.map(([r, d]) => httpErrorMessage(r, d))));
         "HTTP 404",
         "HTTP 400",
     ]
+
+
+def test_every_asset_a_template_loads_exists():
+    """A front-end library upgrade must update every page (locked.html kept 5.3.0-alpha3)."""
+    import re
+
+    referenced = set()
+    for page in _STATIC.glob("*.html"):
+        referenced |= set(re.findall(r"static_(?:css|script)\(\s*\"([^\"]+)\"", page.read_text(encoding="utf-8")))
+    assert referenced
+    missing = sorted(p for p in referenced if not (_STATIC / p).is_file())
+    assert missing == []
