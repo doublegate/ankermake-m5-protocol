@@ -119,7 +119,8 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     seen = []
 
     def fake_run(ffmpeg_path, input_url, output_path, **kw):
-        seen.append((input_url, kw.get("input_args")))
+        args = kw.get("input_args")
+        seen.append((input_url, args() if callable(args) else args))  # a factory: fresh token per run
         with open(output_path, "wb") as fh:
             fh.write(b"\xff\xd8jpeg")
 
@@ -131,7 +132,9 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     )
     assert seen, "ffmpeg was not invoked"
     assert API_KEY not in repr(seen)
-    assert any(web._internal_video_header() in (args or []) for _url, args in seen)
+    # A fresh single-use internal token, never the key (T-02.9-02: each reader gets its own).
+    prefix = f"{web._INTERNAL_VIDEO_HEADER}: "
+    assert any(isinstance(a, str) and a.startswith(prefix) for _url, args in seen for a in (args or []))
     import os
 
     os.remove(path)
