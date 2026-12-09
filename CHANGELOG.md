@@ -13,7 +13,13 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
-Performance (OctoPrint-RPi phase 5, v1.15.0), on top of 1.14.0-rc.1.
+## [1.15.0-rc.1] - 2026-12-09
+
+First release candidate of 1.15.0, the performance release (OctoPrint-RPi phase 5), on top of
+1.14.0-rc.1. Measured on the reference Raspberry Pi 3B against 1.14.0-rc.1: PPPP packet handling
+about 2x cheaper (a 50 MiB backlog drains 4.4x faster), history pages 8 to 10x faster at 5,000
+rows and no longer growing with the history, and no configuration file read per web request.
+A pre-release: 1.15.0 follows 1.14.0.
 
 ### Changed
 
@@ -55,6 +61,15 @@ Performance (OctoPrint-RPi phase 5, v1.15.0), on top of 1.14.0-rc.1.
 
 ### Fixed
 
+- **A restore can no longer hang.** Restoring a backup into a database another connection is
+  reading (rollback-journal mode) made SQLite's backup retry forever, holding the backup lock
+  so that later exports, restores and manual saves waited too. The copy now gives up after the
+  same 10 s as the lock check before it, with "database is locked", and leaves the database
+  as it was.
+- **A redirected Apprise notification is not reported as sent.** Redirects are not followed
+  (SSRF hardening, 1.12.0), but the HTTP library counts a 3xx as success: such notifications
+  were reported as delivered, and a redirected attachment was attached as its redirect page.
+  Both now fail with "redirect not followed".
 - A directory whose name matches a history entry's archive no longer counts as a reprintable
   archive; only a regular file does.
 - **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
