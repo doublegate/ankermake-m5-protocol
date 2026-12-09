@@ -43,6 +43,9 @@ Performance (OctoPrint-RPi phase 5, v1.15.0), on top of 1.14.0-rc.1.
   ffmpeg is looked up again after a minute). CLI commands no longer import Flask (about 44 ms).
   In the browser, background tabs stop polling the Pi (about one request a second each) and
   refresh as soon as they are shown again; the temperature chart redraws only for new samples.
+  While the printer connection waits out a reconnect back-off, the page polls printer state only
+  when the server's `Retry-After` says to (a 5-minute back-off cost about 60 polls); the
+  Reconnect button polls again at once.
 - **PPPP packet handling costs half the CPU** (T-05.1-01, T-05.1-02). Sending no longer
   re-parses every outgoing packet, and packets are formatted for the log only when DEBUG is
   on. Idle channels skip their lock and clock on every poll. Channel queues use a deque and a

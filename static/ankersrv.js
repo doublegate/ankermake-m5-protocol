@@ -274,6 +274,8 @@ $(function () {
     let _printerAlertLastId = 0;
     let _printerAlertPollStarted = false;
     let _printerRuntimeLoading = false;
+    // During a reconnect back-off the server answers 503 with Retry-After: no polls until then.
+    let _printerRuntimeRetryAt = 0;
     let _printerRuntimePollInterval = null;
     const _activeStickyAlerts = new Set();
 
@@ -1122,13 +1124,24 @@ $(function () {
         renderTimelapseControls();
     }
 
+    /**
+     * Milliseconds a 503's Retry-After header asks the page to wait (capped at 5 minutes), or 0.
+     */
+    function retryAfterMs(status, header) {
+        if (status !== 503 || !header) return 0;
+        const seconds = Number(header);
+        return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 300) * 1000 : 0;
+    }
+
     async function loadPrinterRuntimeState() {
-        if (_printerRuntimeLoading) {
+        if (_printerRuntimeLoading || Date.now() < _printerRuntimeRetryAt) {
             return;
         }
         _printerRuntimeLoading = true;
         try {
             const resp = await fetch(withActivePrinterQuery("/api/printer/runtime-state"));
+            const wait = retryAfterMs(resp.status, resp.headers.get("Retry-After"));
+            _printerRuntimeRetryAt = wait ? Date.now() + wait : 0;
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) {
                 throw new Error(data.error || `HTTP ${resp.status}`);
@@ -1552,6 +1565,7 @@ $(function () {
 
     function triggerMqttReconnect(e) {
         if (e) e.preventDefault();
+        _printerRuntimeRetryAt = 0; // the back-off ends now; poll again at once
         fetch(withActivePrinterQuery("/api/mqtt/reconnect"), { method: "POST" }).catch(function (err) {
             console.warn("mqtt reconnect failed", err);
         });
