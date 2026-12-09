@@ -81,3 +81,34 @@ def test_the_temperature_chart_uses_the_redraw_check():
     refresh = re.search(r'\["tempChartRefresh"\] = setInterval\(.*?\}\), 2000\);', JS, re.S).group(0)
     assert "tempChartNeedsRedraw(" in refresh
     assert "tempChartRenderedLength" not in refresh  # the length-based gate missed samples once full
+
+
+def _fn(name):
+    return re.search(rf"function {name}\([^)]*\) \{{.*?\n    \}}", JS, re.S).group(0)
+
+
+def test_retry_after_is_read_from_a_503_only():
+    out = _run_node(
+        _fn("retryAfterMs") + "\nprocess.stdout.write(JSON.stringify(["
+        "retryAfterMs(503, '48'), retryAfterMs(503, '900'), retryAfterMs(503, null),"
+        "retryAfterMs(503, 'soon'), retryAfterMs(503, '-3'), retryAfterMs(200, '48'), retryAfterMs(502, '48')]));"
+    )
+    assert out == "[48000,300000,0,0,0,0,0]"
+
+
+def test_runtime_polling_honours_retry_after():
+    """During a reconnect back-off the page polled runtime-state every 5 s although each answer
+    said when to come back: about 60 requests in a 5-minute back-off."""
+    body = _fn("loadPrinterRuntimeState")
+    assert "Date.now() < _printerRuntimeRetryAt" in body
+    assert 'retryAfterMs(resp.status, resp.headers.get("Retry-After"))' in body
+    reconnect = JS[JS.index('"/api/mqtt/reconnect"') - 400 : JS.index('"/api/mqtt/reconnect"')]
+    assert "_printerRuntimeRetryAt = 0" in reconnect  # the Reconnect button polls again at once
+
+
+def test_live_mqtt_messages_end_the_polling_wait():
+    """Another tab's reconnect can bring the printer back before this tab's Retry-After ends; a
+    message on /ws/mqtt shows it is talking again (review of #40)."""
+    handler = JS[JS.index("sockets.mqtt = new AutoWebSocket(") :]
+    message = handler[handler.index("message: function (ev) {") :][:400]
+    assert "_printerRuntimeRetryAt = 0" in message
