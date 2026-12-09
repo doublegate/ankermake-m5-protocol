@@ -114,4 +114,6 @@ def test_the_token_header_is_redacted_from_logs():
     text = f"ffmpeg -headers '{header.strip()}' -i http://127.0.0.1:4470/video failed"
     assert token not in redact(text)
     assert "X-Ankerctl-Internal-Video: REDACTED" in redact(text)
-    assert token not in redact(header.lower())
+    # Header names are case-insensitive: lower only the name, so the token is unchanged.
+    lowered = header.replace(H, H.lower())
+    assert token in lowered and token not in redact(lowered)
