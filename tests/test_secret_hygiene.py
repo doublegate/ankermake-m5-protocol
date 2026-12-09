@@ -119,7 +119,8 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     seen = []
 
     def fake_run(ffmpeg_path, input_url, output_path, **kw):
-        seen.append((input_url, kw.get("input_args")))
+        args = kw.get("input_args")
+        seen.append((input_url, args() if callable(args) else args))  # a factory: fresh token per run
         with open(output_path, "wb") as fh:
             fh.write(b"\xff\xd8jpeg")
 

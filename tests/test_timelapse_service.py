@@ -648,7 +648,9 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
     assert "api_key" not in captures[0]
     assert "secret-key" not in repr(captures[0])
     # A fresh single-use internal token per ffmpeg reader (T-02.9-02), never the API key.
-    assert captures[0]["extra_headers"].startswith(__import__("web")._INTERNAL_VIDEO_HEADER + ": ")
+    header = captures[0]["extra_headers"]
+    header = header() if callable(header) else header  # a factory: a fresh token per ffmpeg run
+    assert header.startswith(__import__("web")._INTERNAL_VIDEO_HEADER + ": ")
     assert captures[0]["for_timelapse"] is True
     assert captures[0]["camera_settings"]["effective_source"] == "printer"
     assert light_calls == [True, False]

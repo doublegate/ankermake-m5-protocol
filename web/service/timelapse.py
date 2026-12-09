@@ -867,7 +867,7 @@ class TimelapseService:
             host = "127.0.0.1"
         port = os.getenv("FLASK_PORT") or "4470"
         # Authenticate to /video with the internal token, never the API key (SEC-08).
-        extra_headers = web._internal_video_header()
+        extra_headers = web._internal_video_header  # a fresh single-use token per ffmpeg run
 
         # Snapshot the session: finish_capture() may end it while ffmpeg runs.
         with self._lock:

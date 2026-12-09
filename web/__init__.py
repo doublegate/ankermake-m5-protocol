@@ -5320,7 +5320,7 @@ def _capture_selected_camera_snapshot_temp(camera_settings, *, scale=None, for_t
 
     temp_path = web.camera.create_temp_snapshot_file()
     host, port = _local_web_host_port()
-    extra_headers = _internal_video_header()
+    extra_headers = _internal_video_header  # a fresh single-use token per ffmpeg run
     web.camera.capture_camera_snapshot_to_file(
         camera_settings,
         ffmpeg_path,

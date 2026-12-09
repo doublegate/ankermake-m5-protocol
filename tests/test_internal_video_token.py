@@ -72,3 +72,34 @@ def test_unused_tokens_do_not_pile_up(monkeypatch):
     for _ in range(web._INTERNAL_VIDEO_TOKENS_MAX + 20):
         _token()
     assert len(web._INTERNAL_VIDEO_TOKENS) <= web._INTERNAL_VIDEO_TOKENS_MAX
+
+
+def test_each_ffmpeg_snapshot_attempt_gets_its_own_token(tmp_path, monkeypatch):
+    """_run_ffmpeg_snapshot() tries twice (with and without "-f h264"); a single-use token reused
+    for the second attempt was already spent, so that attempt got a 401."""
+    import subprocess
+
+    import web.camera
+
+    seen = []
+
+    def fake_run(cmd, **kw):
+        token = cmd[cmd.index("-headers") + 1].split(": ", 1)[1].strip()
+        with app.test_request_context(headers={H: token}):
+            seen.append(web._is_internal_video_request())
+        if len(seen) == 2:
+            (tmp_path / "out.jpg").write_bytes(b"jpeg")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+        return subprocess.CompletedProcess(cmd, 1, b"", b"first attempt fails")
+
+    monkeypatch.setattr(web.camera.subprocess, "run", fake_run)
+    web.camera.capture_camera_snapshot_to_file(
+        {"source": "printer", "effective_source": "printer", "printer_index": 0},
+        "ffmpeg",
+        str(tmp_path / "out.jpg"),
+        host="127.0.0.1",
+        port=4470,
+        timeout=5,
+        extra_headers=web._internal_video_header,
+    )
+    assert seen == [True, True]
