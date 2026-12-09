@@ -34,7 +34,8 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 |---|---|
 | **Latest release** | [v1.13.3](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.3): no socket leak on reconnects, immediate 503s during a reconnect back-off; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
 | **Pre-release** | [v1.14.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0-rc.1): **Python 3.13+**, locked dependencies, armv7 CI, BUG-19/BUG-21 fixes, single-use internal video tokens; staged on the reference Pi |
-| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 release candidates (Python 3.13+); it merges into `main` at v1.14.0 |
+| **Pre-release (next)** | [v1.15.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.15.0-rc.1): performance (PPPP packets 2x cheaper on a Pi 3B, history pages flat, one camera transcode for every viewer, no config reads per request) on top of v1.14.0-rc.1 |
+| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 release candidates (Python 3.13+); it merges into `main` at v1.14.0. `dev/v1.15`: v1.15.0 release candidates, on top of `dev/v1.14` |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
 

@@ -13,7 +13,13 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
-Performance (OctoPrint-RPi phase 5, v1.15.0), on top of 1.14.0-rc.1.
+## [1.15.0-rc.1] - 2026-12-09
+
+First release candidate of 1.15.0, the performance release (OctoPrint-RPi phase 5), on top of
+1.14.0-rc.1. Measured on the reference Raspberry Pi 3B against 1.14.0-rc.1: PPPP packet handling
+about 2x cheaper (a 50 MiB backlog drains 4.4x faster), history pages 8 to 10x faster at 5,000
+rows and no longer growing with the history, and no configuration file read per web request.
+A pre-release: 1.15.0 follows 1.14.0.
 
 ### Changed
 
