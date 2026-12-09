@@ -267,3 +267,34 @@ def test_await_stopped_returns_only_after_the_cleanup():
     finally:
         s.shutdown()
         s.join(2.0)
+
+
+def test_the_stopped_signal_never_precedes_the_cleanup():
+    """A stop() landing between the restart's worker_stop() and the next loop iteration must not
+    let await_stopped() return before worker_abandon() (Cursor Bugbot on #31)."""
+    s = AbandoningService()
+    try:
+        s.start()
+        assert _wait(lambda: s.state == RunState.Running)
+        abandoned_when_signalled = []
+        real_set, real_clear = s._stopped_event.set, s._ready_event.clear
+
+        def recording_set():
+            abandoned_when_signalled.append(s.abandoned)
+            real_set()
+
+        def clear_then_stop():
+            real_clear()
+            if s._restart_pending and s.wanted and s.state == RunState.Stopping:  # in _attempt_stop
+                s.stop()  # deterministically inside the window
+
+        s._stopped_event.set = recording_set
+        s._ready_event.clear = clear_then_stop
+        s.restart_with = 5.0
+        assert _wait(lambda: s.state == RunState.Stopped and s.abandoned == 1)
+        assert s._stopped_event.is_set()
+        assert abandoned_when_signalled and all(n == 1 for n in abandoned_when_signalled)
+        assert s.await_stopped(timeout=1.0) and s.abandoned == 1
+    finally:
+        s.shutdown()
+        s.join(2.0)

@@ -285,12 +285,19 @@ class Service(Thread):
             self._holdoff.reset(delay=1)
         else:
             log.info(f"{self.name}: Worker stopped")
-            if not self.wanted:
-                # Stopped for good while a restart was pending: release what it kept before
-                # await_stopped() can return (replace_service, restart_all wait on it).
-                self._abandon_worker()
-            self.state = RunState.Stopped
             self._ready_event.clear()
+            if self._restart_pending and self.wanted:
+                # Restarting itself: straight to Starting, never Stopped, because
+                # await_stopped() returns on the Stopped state as well as the event. A stop()
+                # from here on is handled in Starting, which cleans up before Stopped.
+                delay, self._restart_delay = self._restart_delay, 0.0
+                self._holdoff.reset(delay=delay or None)
+                self.state = RunState.Starting
+                return
+            # Stopped for good: release what a pending restart kept before the service reads
+            # as stopped (replace_service and restart_all wait on it).
+            self._abandon_worker()
+            self.state = RunState.Stopped
             self._stopped_event.set()
 
     def run(self):
@@ -329,6 +336,7 @@ class Service(Thread):
                     # Stopped for good while a restart was still disconnecting (or between
                     # its stop and its next start).
                     self._abandon_worker()
+                    self._stopped_event.set()
                 if self.wanted:
                     log.debug(f"{self.name}: Starting worker")
                     delay, self._restart_delay = self._restart_delay, 0.0
