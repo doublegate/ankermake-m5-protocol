@@ -178,6 +178,21 @@ class AnkerMQTTBaseClient:
         self._connected = False
         self._mqtt.disconnect()
 
+    def close(self):
+        """Disconnect and release the paho client's sockets now.
+
+        paho closes its TLS socket and its loopback wake-up socket pair only in __del__, and the
+        callbacks tie the paho client and this wrapper into a reference cycle, so a dropped
+        client waits for the cyclic garbage collector, which an idle process rarely runs. Every
+        reconnect then left two sockets open. reinitialise() is paho's public way to close them
+        (it also resets the client, which is discarded after this). Safe to call twice.
+        """
+        try:
+            self.disconnect()
+        except Exception:
+            pass
+        self._mqtt.reinitialise()
+
     def loop(self):
         self._mqtt.loop_forever()
 

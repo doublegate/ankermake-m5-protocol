@@ -1,6 +1,7 @@
 import atexit
 import logging as log
 import contextlib
+import math
 import threading
 import time
 
@@ -51,7 +52,15 @@ class ServiceStoppedError(ServiceError):
 
 
 class ServiceUnavailableError(ServiceError):
-    """The service did not become ready within the caller's deadline (it keeps retrying)."""
+    """The service did not become ready within the caller's deadline (it keeps retrying).
+
+    ``retry_after`` (seconds) is set when the service is in a known back-off that outlasts the
+    deadline: the answer is immediate and expected, not a timeout.
+    """
+
+    def __init__(self, msg="", retry_after=None):
+        super().__init__(msg)
+        self.retry_after = retry_after
 
 
 class ServiceSignal(Exception):
@@ -285,12 +294,19 @@ class Service(Thread):
             self._holdoff.reset(delay=1)
         else:
             log.info(f"{self.name}: Worker stopped")
-            if not self.wanted:
-                # Stopped for good while a restart was pending: release what it kept before
-                # await_stopped() can return (replace_service, restart_all wait on it).
-                self._abandon_worker()
-            self.state = RunState.Stopped
             self._ready_event.clear()
+            if self._restart_pending and self.wanted:
+                # Restarting itself: straight to Starting, never Stopped, because
+                # await_stopped() returns on the Stopped state as well as the event. A stop()
+                # from here on is handled in Starting, which cleans up before Stopped.
+                delay, self._restart_delay = self._restart_delay, 0.0
+                self._holdoff.reset(delay=delay or None)
+                self.state = RunState.Starting
+                return
+            # Stopped for good: release what a pending restart kept before the service reads
+            # as stopped (replace_service and restart_all wait on it).
+            self._abandon_worker()
+            self.state = RunState.Stopped
             self._stopped_event.set()
 
     def run(self):
@@ -325,10 +341,6 @@ class Service(Thread):
                     self.idle(timeout=0.1)
 
             elif self.state == RunState.Stopped:
-                if not self.wanted and self._restart_pending:
-                    # Stopped for good while a restart was still disconnecting (or between
-                    # its stop and its next start).
-                    self._abandon_worker()
                 if self.wanted:
                     log.debug(f"{self.name}: Starting worker")
                     delay, self._restart_delay = self._restart_delay, 0.0
@@ -407,6 +419,14 @@ class Service(Thread):
                 else:
                     self._handlers_dirty = True
 
+    def backoff_remaining(self):
+        """Seconds until a pending (re)start may run: a restart's delay or a failed start's
+        retry. 0 when none is pending."""
+        deadline = self._holdoff.deadline
+        if self.state != RunState.Starting or not self.wanted or deadline is None:
+            return 0.0
+        return max(0.0, deadline - time.monotonic())
+
     def await_ready(self, timeout=None):
         """Block until the worker started. With ``timeout`` (seconds), raise
         ServiceUnavailableError instead of waiting longer: a request must not hang while a
@@ -419,6 +439,13 @@ class Service(Thread):
                 raise ServiceStoppedError(f"{self.name}: Waiting for stopped thread")
             if deadline is not None and time.monotonic() >= deadline:
                 raise ServiceUnavailableError(f"{self.name}: not ready after {timeout:g} s")
+            if deadline is not None:
+                backoff = self.backoff_remaining()
+                if backoff > 0 and backoff >= deadline - time.monotonic():
+                    # Cannot be ready before the deadline: answer now instead of waiting it out.
+                    raise ServiceUnavailableError(
+                        f"{self.name}: reconnecting in {math.ceil(backoff)} s", retry_after=backoff
+                    )
 
             if self._ready_event.wait(timeout=0.4):
                 log.debug(f"{self.name}: Ready")
