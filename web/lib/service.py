@@ -341,11 +341,6 @@ class Service(Thread):
                     self.idle(timeout=0.1)
 
             elif self.state == RunState.Stopped:
-                if not self.wanted and self._restart_pending:
-                    # Stopped for good while a restart was still disconnecting (or between
-                    # its stop and its next start).
-                    self._abandon_worker()
-                    self._stopped_event.set()
                 if self.wanted:
                     log.debug(f"{self.name}: Starting worker")
                     delay, self._restart_delay = self._restart_delay, 0.0
