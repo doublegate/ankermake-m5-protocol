@@ -26,6 +26,34 @@ came from endpoints silently falling back to the global active index instead of 
 - **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
 - **All WebSocket routes** (`/ws/*`) enforce auth inline via `_validate_ws_auth()` when a key is configured — Flask's `before_request` does not gate WebSocket upgrade requests, so every `@sock.route` handler checks explicitly. This applies to all five WS routes, not just `/ws/ctrl`.
 
+- **Backup endpoints** (`POST /api/ankerctl/config/export`, `POST /api/ankerctl/config/import`)
+  follow the same rules (auth + same-origin check from the `before_request` hooks). Export is
+  additionally refused (403) while no API key is configured, always encrypts (form field
+  `passphrase`, 12+ characters) and returns the archive as an attachment with
+  `Cache-Control: no-store`. Import takes multipart `backup_file`, optional `passphrase` and
+  `confirm_overwrite`; it answers 409 `{"confirm_required": true}` when a config exists and
+  the confirmation is missing, 413 above 64 MB, and on success `{"redirect": <reload URL>}`.
+  One export, restore or manual save runs at a time (scrypt costs 32 MiB; saves would race on
+  `default.json`); a concurrent request gets 429 before its body is parsed. Export and manual
+  bodies above 64 KiB or without `Content-Length` (chunked) get 413 before the form is read,
+  and the per-request `max_content_length` is set so Werkzeug stops reading at the limit; an
+  import above 64 MB or without `Content-Length` gets 413 the same way.
+  Import and manual sign the browser in afterwards only when the request did not carry the
+  key itself (`X-Api-Key` or `?apikey=`), matching SEC-10: key clients never get a session.
+  After a restore, `_reinit_databases()` re-opens `PrintHistory` and `FilamentStore`
+  (`reinit_schema()`): right after the import succeeds, and again on the service reload while
+  all workers are stopped (`ServiceManager.restart_all(before_start=...)`). Schema creation and
+  migrations run once per database file; other stores on the same file only reconnect. The new
+  connection is set up before the old one is closed, so a failure leaves the old one working;
+  failures are logged and reported to the user (`warning` in the import response, a warning
+  flash on reload).
+- **`POST /api/ankerctl/config/manual`** (Setup "Offline / manual") takes form fields
+  `manual_sn`, `manual_mqtt_key`, `manual_p2p_duid`, `manual_p2p_key`, `manual_ip_addr`,
+  `manual_user_id`, `manual_email`, `manual_region`, `manual_model`, `manual_name` and
+  `confirm_overwrite`, validated by `cli.config.build_manual_config`. 400 carries `field`, never
+  the value; 409 `confirm_required` before replacing a config; success returns the reload URL.
+  Neither echoes or logs key values or the passphrase. Format: `cli/backup.py`.
+
 ### Endpoint list
 
 The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:

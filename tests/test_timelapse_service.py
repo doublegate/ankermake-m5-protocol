@@ -395,6 +395,9 @@ def test_timelapse_archived_media_listing_is_scoped_per_printer(tmp_path):
     (tmp_path / "printer_SN1_zero.mp4").write_bytes(b"zero")
     (tmp_path / "printer_SN2_one.mp4").write_bytes(b"one")
     (tmp_path / "legacy.mp4").write_bytes(b"legacy")
+    # list_videos() is newest first by modification time (BUG-19): make the order explicit.
+    os.utime(tmp_path / "printer_SN1_zero.mp4", (1_800_000_000, 1_800_000_000))
+    os.utime(tmp_path / "legacy.mp4", (1_700_000_000, 1_700_000_000))
 
     snapshots = tmp_path / "snapshots"
     zero_snapshots = snapshots / "printer_SN1_zero"
@@ -641,8 +644,13 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
 
     assert len(captures) == 1
     assert captures[0]["ffmpeg_path"] == "resolved-ffmpeg"
-    assert captures[0]["api_key"] == "secret-key"
-    assert captures[0]["extra_headers"] == "X-Api-Key: secret-key\r\n"
+    # The API key is never handed to ffmpeg (SEC-08): it authenticates with the internal token.
+    assert "api_key" not in captures[0]
+    assert "secret-key" not in repr(captures[0])
+    # A fresh single-use internal token per ffmpeg reader (T-02.9-02), never the API key.
+    header = captures[0]["extra_headers"]
+    header = header() if callable(header) else header  # a factory: a fresh token per ffmpeg run
+    assert header.startswith(__import__("web")._INTERNAL_VIDEO_HEADER + ": ")
     assert captures[0]["for_timelapse"] is True
     assert captures[0]["camera_settings"]["effective_source"] == "printer"
     assert light_calls == [True, False]
@@ -985,8 +993,9 @@ def test_timelapse_service_uses_per_printer_settings_when_present(tmp_path):
 
 def test_timelapse_reload_config_applies_saved_output_dir(tmp_path):
     cfg = FakeConfigManager(tmp_path)
-    initial_dir = tmp_path / "captures-initial"
-    updated_dir = tmp_path / "captures-updated"
+    # Inside <config root>/captures: output directories outside it are refused (SEC-04).
+    initial_dir = tmp_path / "captures" / "initial"
+    updated_dir = tmp_path / "captures" / "updated"
     cfg._cfg.timelapse["output_dir"] = str(initial_dir)
 
     svc = TimelapseService(cfg)

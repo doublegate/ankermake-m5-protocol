@@ -3,7 +3,6 @@ import queue
 import subprocess
 import tempfile
 import threading
-from urllib.parse import quote
 
 import cli.model
 
@@ -20,6 +19,9 @@ DEFAULT_EXTERNAL_REFRESH_SEC = 3
 PRINTERS_WITHOUT_CAMERA = {"V8110"}
 RTSP_LOW_LATENCY_INPUT_ARGS = ["-fflags", "nobuffer", "-probesize", "32768", "-analyzeduration", "0"]
 _ALLOWED_CAMERA_URL_SCHEMES = {"http", "https", "rtsp", "rtmp"}
+# ffmpeg protocols allowed for camera inputs: never "file", so a playlist or manifest served by a
+# camera URL cannot make ffmpeg read local files (SEC-03).
+FFMPEG_NETWORK_PROTOCOLS = "http,https,tcp,tls,rtsp,rtmp,udp,rtp"
 _MJPEG_STALE_READ_TIMEOUT_SEC = 10.0
 _MJPEG_READER_QUEUE_SIZE = 4
 _MJPEG_READ_DONE = object()
@@ -39,6 +41,12 @@ def _validate_camera_url(url: str, field_name: str) -> None:
         raise ValueError(
             f"{field_name} uses disallowed scheme '{scheme}'. Allowed: {', '.join(sorted(_ALLOWED_CAMERA_URL_SCHEMES))}"
         )
+    from web.lib.outbound import BlockedURL, check_configured_url
+
+    try:
+        check_configured_url(url, schemes=_ALLOWED_CAMERA_URL_SCHEMES)
+    except BlockedURL as exc:
+        raise ValueError(f"{field_name}: {exc}") from exc
 
 
 def default_camera_settings():
@@ -225,15 +233,18 @@ def create_temp_snapshot_file():
     return temp_path
 
 
-def build_printer_video_url(host, port, api_key=None, *, for_timelapse=False, printer_index=None):
+def build_printer_video_url(host, port, *, for_timelapse=False, printer_index=None):
+    """URL of the local /video stream for internal ffmpeg readers.
+
+    It never carries the API key: callers authenticate with ``web._internal_video_header()``
+    in ffmpeg's ``-headers``, so the key cannot appear in a process's argv (SEC-08).
+    """
     url = f"http://{host}:{port}/video"
     query = []
     if for_timelapse:
         query.append("for_timelapse=1")
     if printer_index is not None:
         query.append(f"printer_index={int(printer_index)}")
-    if api_key:
-        query.append(f"apikey={quote(api_key, safe='')}")
     if query:
         url = f"{url}?{'&'.join(query)}"
     return url
@@ -258,9 +269,12 @@ def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_
     last_stderr = ""
     scale_filter = _scale_filter(scale)
     for hint_args in attempts:
-        cmd = [ffmpeg_path, "-loglevel", "error", "-nostdin", "-y"]
-        if input_args:
-            cmd.extend(input_args)
+        # A callable gives fresh arguments per ffmpeg process: the internal /video token in
+        # them is single-use (T-02.9-02), so a retry cannot reuse the first attempt's.
+        attempt_input_args = input_args() if callable(input_args) else input_args
+        cmd = [ffmpeg_path, "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", FFMPEG_NETWORK_PROTOCOLS]
+        if attempt_input_args:
+            cmd.extend(attempt_input_args)
         cmd.extend(hint_args)
         cmd.extend(["-i", input_url, "-frames:v", "1"])
         if scale_filter:
@@ -281,6 +295,13 @@ def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_
     except OSError:
         pass
     raise CameraCaptureError(_scrub_url_credentials(last_stderr) or "Snapshot capture failed")
+
+
+def _header_args(extra_headers):
+    """ffmpeg ``-headers`` arguments; for a callable (a token factory), new ones per process."""
+    if callable(extra_headers):
+        return lambda: ["-headers", extra_headers()]
+    return ["-headers", extra_headers] if extra_headers else None
 
 
 def _external_input_url(camera_settings):
@@ -319,6 +340,8 @@ def open_external_mjpeg_stream(ffmpeg_path, input_url, *, scale=None):
         "error",
         "-nostdin",
     ]
+    _validate_camera_url(input_url, "stream_url")  # again, right before use
+    cmd.extend(["-protocol_whitelist", FFMPEG_NETWORK_PROTOCOLS])
     if input_url.lower().startswith("rtsp://"):
         cmd.extend(["-rtsp_transport", "tcp", *RTSP_LOW_LATENCY_INPUT_ARGS])
     cmd.extend(["-i", input_url, "-an", "-sn", "-dn"])
@@ -625,18 +648,16 @@ def _capture_camera_snapshot_to_file(
     *,
     host,
     port,
-    api_key=None,
     timeout=30,
     for_timelapse=False,
     scale=None,
-    extra_headers: str | None = None,
+    extra_headers=None,  # str, or a callable giving a fresh header per ffmpeg run
 ):
     effective_source = (camera_settings or {}).get("effective_source")
     if effective_source == CAMERA_SOURCE_PRINTER:
         input_url = build_printer_video_url(
             host,
             port,
-            None if extra_headers else api_key,
             for_timelapse=for_timelapse,
             printer_index=(camera_settings or {}).get("printer_index"),
         )
@@ -645,7 +666,7 @@ def _capture_camera_snapshot_to_file(
             input_url,
             output_path,
             timeout=timeout,
-            input_args=["-headers", extra_headers] if extra_headers else None,
+            input_args=_header_args(extra_headers),
             format_hint="h264",
             scale=scale,
         )
@@ -655,6 +676,10 @@ def _capture_camera_snapshot_to_file(
         input_url = _external_input_url(camera_settings)
         if not input_url:
             raise CameraCaptureError("External camera is selected, but no stream or snapshot URL is configured.")
+        try:
+            _validate_camera_url(input_url, "snapshot_url")  # saved settings may predate the check
+        except ValueError as exc:
+            raise CameraCaptureError(str(exc)) from exc
         rtsp_url = input_url.lower().startswith("rtsp://")
         attempt_input_args = _rtsp_snapshot_input_arg_attempts() if rtsp_url else [[]]
         last_error = None

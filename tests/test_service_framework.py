@@ -45,10 +45,16 @@ class FakeManagedService:
     def shutdown(self):
         self.shutdown_calls += 1
 
+    def _stopped(self):
+        self.wanted = False
+        self.state = RunState.Stopped
+
     @contextmanager
     def tap(self, handler):
         handler({"status": "frame"})
-        Timer(0.01, lambda: setattr(self, "state", RunState.Stopped)).start()
+        # A real stop: no longer wanted (a wanted service that is not Running is restarting,
+        # and streams continue through that).
+        Timer(0.01, self._stopped).start()
         yield self
 
 

@@ -32,9 +32,10 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.11.2](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.11.2): upload memory, database safety, PPPP sockets; verified on an M5 |
-| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
-| **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
+| **Latest release** | [v1.13.3](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.3): no socket leak on reconnects, immediate 503s during a reconnect back-off; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
+| **Pre-release** | [v1.14.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0-rc.1): **Python 3.13+**, locked dependencies, armv7 CI, BUG-19/BUG-21 fixes, single-use internal video tokens; staged on the reference Pi |
+| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 release candidates (Python 3.13+); it merges into `main` at v1.14.0 |
+| **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
 
 Each release is paired with an OctoPrint-RPi deployment and follows that roadmap:
@@ -42,6 +43,10 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | Release | Theme |
 |---|---|
 | v1.12.0 | Security and correctness, with coordinated disclosure to upstream |
+
+Version numbers match upstream's on purpose: each release here contains everything in upstream's
+release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
+the cloud safety net).
 | v1.13.0 | Cloud safety net: export, restore and manual configuration |
 | v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
 | v1.15.0 to v1.21.0 | Performance, code quality, operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
@@ -171,6 +176,49 @@ Check what landed with `./ankerctl.py config show`.
 > Your cached login is **credential material**. The `user_id` field authenticates to the
 > MQTT broker and effectively works as a password — which is why `config show` redacts it
 > on screen. Never commit `login.json` or paste `config show` output into an issue.
+
+### Back up the keys the cloud issued
+
+Anker has stopped making 3D printers, and the cloud login is the only way ankerctl gets a
+printer's MQTT and PPPP keys. Keep a backup:
+
+```sh
+./ankerctl.py config export --output ankerctl-backup.ankerctl --encrypt
+```
+
+The archive holds `default.json`, the print history and the filament profiles (copied with
+SQLite's online backup API, so it is safe while the web server runs). It is created with mode
+0600 and never overwrites an existing file. `--encrypt` asks for a passphrase (or reads
+`ANKERCTL_BACKUP_PASSPHRASE`); without it the keys are stored in clear. Field-by-field
+background: `docs/agents/cloud-issued-credentials.md`.
+
+Restore it on a fresh install, or after a mistake, with no cloud call:
+
+```sh
+./ankerctl.py config import --input ankerctl-backup.ankerctl
+```
+
+It asks before replacing an existing configuration (`--yes` skips the question) and first
+saves the current config and databases as an archive in the config directory's `backups/`
+folder.
+
+The same is in the web UI under **Setup -> Account -> Backup and Restore**. The web export is
+always encrypted and needs an API key to be set first (`config set-password`).
+
+### Set up without the cloud
+
+If you hold the printer's keys (from a backup, or an earlier `config show`/export) but the
+cloud login is not available, enter them directly. Nothing is sent anywhere:
+
+```sh
+./ankerctl.py config manual --sn <SERIAL> --p2p-duid <PREFIX-123456-CHECK> --ip <printer IP> --region eu
+```
+
+The MQTT key, PPPP key, account user ID and email are then prompted for with hidden input. The
+user ID and email are optional: Anker's MQTT broker needs both, and live video needs the user
+ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is checked
+against its format, and an existing configuration is replaced only after confirmation.
+The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
 ---
 
@@ -374,8 +422,8 @@ and the work below is overwhelmingly other people's.
 ```text
 Ankermgmt/ankermake-m5-protocol          original — Christian Iversen (@chrivers) et al.
 ├── anselor/ankermake-m5-protocol        "exiles" fork — Eric Lin (@anselor)
-│   └── doublegate/...                   this fork started here
-└── Django1982/ankermake-m5-protocol     Daniel Heinen — baseline this fork now tracks
+│   └── doublegate/...                   this fork started here (re-parented 2026-12-08)
+└── Django1982/ankermake-m5-protocol     Daniel Heinen — upstream and GitHub fork parent
     └── doublegate/ankermake-m5-protocol  <- you are here
 ```
 
@@ -383,7 +431,7 @@ Ankermgmt/ankermake-m5-protocol          original — Christian Iversen (@chrive
 |---|---|---|
 | [Ankermgmt](https://github.com/Ankermgmt/ankermake-m5-protocol) | Christian Iversen ([@chrivers](https://github.com/chrivers)) and contributors | **The original.** Reverse-engineered the PPPP, MQTT and HTTP protocols and wrote `ankerctl` and `libflagship` — the foundation everything here rests on. |
 | [Django1982](https://github.com/Django1982/ankermake-m5-protocol) | Daniel Heinen ([@Django1982](https://github.com/Django1982)) and contributors | **The baseline this fork tracks.** Timelapse, snapshot gallery, print history, external cameras, guided filament swap, Apprise and Home Assistant integration, API-key auth, the Home Assistant add-on, the test suite, and the CI that runs it. Nearly every feature documented above. |
-| [anselor](https://github.com/anselor/ankermake-m5-protocol) | Eric Lin ([@anselor](https://github.com/anselor)) and contributors | The "exiles" continuation, and this fork's original parent — carrying M5C support, web login, printer IP updating and Docker packaging through a quiet period upstream. |
+| [anselor](https://github.com/anselor/ankermake-m5-protocol) | Eric Lin ([@anselor](https://github.com/anselor)) and contributors | The "exiles" continuation, and this fork's original parent until GitHub re-parented it to Django1982 on 2026-12-08 — carrying M5C support, web login, printer IP updating and Docker packaging through a quiet period upstream. |
 | [doublegate](https://github.com/doublegate/ankermake-m5-protocol) | [@doublegate](https://github.com/doublegate) | **This fork.** Maintenance and the release train in [This fork: status and roadmap](#this-fork-status-and-roadmap): fixes contributed back upstream, Python 3.13 modernization, and the Raspberry Pi deployment in [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi). |
 
 Individual contributors across the inherited history include Christian Iversen, Daniel

@@ -80,6 +80,12 @@ STOP_CONFIRMATION_COMMAND_TYPES = {
 
 G28_DEDUPE_WINDOW_SEC = 10.0
 MQTT_NO_RESPONSE_TIMEOUT_SEC = 90.0
+
+
+def _silent_log_level(count):
+    """WARNING for the first silent restarts and the one that starts the back-off, then INFO:
+    a switched-off printer is a normal state, not a stream of warnings."""
+    return logging.WARNING if count <= 4 else logging.INFO
 STORED_FILE_SELECTION_TIMEOUT_SEC = 2.0
 STORED_FILE_START_CONFIRM_TIMEOUT_SEC = 12.0
 STORED_FILE_ONBOARD_START_CONFIRM_TIMEOUT_SEC = 20.0
@@ -285,6 +291,8 @@ class MqttQueue(Service):
         self._last_progress = None
         self._last_progress_bucket = None
         self._last_interval = None
+        self._last_elapsed = None
+        self._last_remaining = None
         self._last_filename = None
         self._last_task_id = None
         self._failure_sent = False
@@ -1013,7 +1021,8 @@ class MqttQueue(Service):
                 holdoff = 1.0
             else:
                 holdoff = min(60.0 * (2 ** (count - 4)), 300.0)
-            log.warning(
+            log.log(
+                _silent_log_level(count),
                 "MQTT: No messages for %.0f s (connection age %.0f s, silent_count=%d) "
                 "— reconnecting in %.0f s",
                 silence, connection_age, count, holdoff,
@@ -1049,6 +1058,7 @@ class MqttQueue(Service):
 
             for obj in body:
                 self._handle_z_offset_update(obj)
+                self._track_print_times(obj)
                 # Override total_layer with GCode header value when available
                 if (
                     isinstance(obj, dict)
@@ -1061,6 +1071,13 @@ class MqttQueue(Service):
                 with self._state_lock:
                     self._handle_notification(obj)
                 self._print_state_event.set()
+
+    def worker_abandon(self):
+        """A watchdog restart was cancelled during its delay: worker_stop() kept the Home
+        Assistant bridge for the restart, and no start will follow, so stop it now."""
+        ha = getattr(self, "_ha", None)
+        if ha is not None:
+            ha.stop()
 
     def worker_stop(self):
         if getattr(self, "_timelapse", None):
@@ -1078,8 +1095,11 @@ class MqttQueue(Service):
         if not keep_ha and getattr(self, "_ha", None) is not None:
             self._ha.stop()
         if hasattr(self, "client"):
+            # close(), not only disconnect(): it also releases the paho client's sockets, which
+            # otherwise stay open until garbage collection, two per reconnect.
             try:
-                self.client.disconnect()
+                close = getattr(self.client, "close", None) or self.client.disconnect
+                close()
             except Exception as exc:
                 log.debug(f"MQTT disconnect failed: {exc}")
             del self.client
@@ -1163,6 +1183,17 @@ class MqttQueue(Service):
             if isinstance(value, str) and value.strip():
                 return value.strip()
         return None
+
+    def _track_print_times(self, payload):
+        """Keep elapsed/remaining seconds from print status messages (ct=1001)."""
+        if not isinstance(payload, dict) or payload.get("commandType") != 1001:
+            return
+        elapsed = self._extract_time(payload, ("totalTime", "elapsed", "elapsedTime"))
+        remaining = self._extract_time(payload, ("time", "remainTime", "remaining", "remainingTime"))
+        if elapsed is not None:
+            self._last_elapsed = elapsed
+        if remaining is not None:
+            self._last_remaining = remaining
 
     @staticmethod
     def _extract_time(payload, keys):
@@ -1972,6 +2003,8 @@ class MqttQueue(Service):
                 "preparing": self.is_preparing_print,
                 "started_at": self._print_started_at,
                 "last_progress": self._last_progress,
+                "elapsed": getattr(self, "_last_elapsed", None),
+                "remaining": getattr(self, "_last_remaining", None),
                 "last_filename": self._last_filename,
                 "last_task_id": self._last_task_id,
                 "failure_sent": self._failure_sent,

@@ -55,8 +55,13 @@ def test_transient_error_leaves_database_intact(tmp_path, monkeypatch, make, nam
 
     monkeypatch.setattr(cls, "_open_connection", failing_open)
 
-    with pytest.raises(sqlite3.OperationalError):
-        make(path)
+    # Since BUG-21 the store starts in memory instead of stopping ankerctl; the file on disk
+    # stays exactly as it was.
+    store = make(path)
+    try:
+        assert store.degraded
+    finally:
+        store.close()
 
     assert path.read_bytes() == before, "a transient error must not touch the database"
     assert not list(tmp_path.glob(f"{name}.corrupt-*")), "a transient error is not corruption"

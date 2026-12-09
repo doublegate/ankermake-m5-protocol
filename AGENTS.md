@@ -47,7 +47,8 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 This repository is `doublegate/ankermake-m5-protocol`. On 2026-09-12 it **adopted the
 `Django1982/ankermake-m5-protocol` tree as its baseline**, replacing its previous descent
 from `anselor/ankermake-m5-protocol` (the "exiles" line). Both are forks of the original
-`Ankermgmt/ankermake-m5-protocol` by Christian Iversen. GPL-3.0 throughout — upstream
+`Ankermgmt/ankermake-m5-protocol` by Christian Iversen. On 2026-12-08 GitHub re-parented this
+repository to `Django1982/ankermake-m5-protocol`, so it is listed as Django1982's fork. GPL-3.0 throughout — upstream
 copyright notices must be preserved. Full credits: README "Lineage and attribution".
 
 Remotes: `origin` = doublegate · `django` = Django1982 (tracked upstream) · `upstream` =
@@ -92,6 +93,7 @@ The project follows a three-tier architecture:
 - `docs/agents/configuration.md` — config storage paths, sensitive data, every environment variable (server, security, feature flags, Apprise, history, timelapse, Home Assistant, filament service), Docker build/networking/volumes/health check.
 - `docs/agents/web-api-and-services.md` — Web API auth rules and protected GET paths, multi-printer routing, per-printer service instances, MqttQueue/PPPP/Video/FileTransfer/History/Timelapse/HA/Filament service notes, Service and ServiceManager framework.
 - `docs/agents/patterns-and-tasks.md` — Click/env/MQTT/GCode-dump/PPPP/WebSocket/logging idioms, MQTT message flow, protocol quick reference (topics, command and notification types), how to add CLI commands, MQTT types, web routes, services, debug endpoints, protocol definitions.
+- `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
 - `docs/agents/features.md` — Apprise, print history, timelapse, Home Assistant, filament profiles (All-Metal Hotend bounds, swap wizard), printer selector, debug tab, bed level map.
 - `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; grep `web/__init__.py` for the live list).
 

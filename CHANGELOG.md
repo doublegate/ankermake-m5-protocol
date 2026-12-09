@@ -13,24 +13,7 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
-### Added
-
-- `SECURITY.md`: report vulnerabilities privately through GitHub private vulnerability reporting
-  (now enabled on this repository); supported versions and safe-operation notes.
-- README: a "This fork: status and roadmap" section (latest release, branches, the active
-  upstream, the paired OctoPrint-RPi deployment and the release roadmap).
-- **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
-  filament-service environment variable win over the value already stored in
-  `default.json`. Off by default; the default changes in v2.0.0.
-- `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
-  range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
-  Unset keeps OS-assigned ports. See README "Networking and firewalls".
-- **Printer ETA and layer count for more slicer profiles.** When an upload has no
-  `; estimated printing time` comment, the `;TIME:` marker now comes from `M73 P0 R<minutes>`,
-  and `;LAYER_COUNT:<n>` is added from a header `; total layer number: <n>` when the file has
-  none before its first `G28`. Files that already carry `;TIME:` are left untouched, and the
-  scan still streams the file block by block (idea from andreasqwerty's
-  `ensmartis-hash/ankermake-m5-protocol-windows-v3` fork).
+Performance (OctoPrint-RPi phase 5, v1.15.0), on top of 1.14.0-rc.1.
 
 ### Changed
 
@@ -66,6 +49,45 @@ point at that repository. 1.11.2 is the first release of this fork
   heap instead of `list.pop(0)` and re-sorting. Measured with `benchmarks/bench_pppp_hotpath.py`
   on a workstation: a simulated 720p stream 35.9 -> 17.7 µs of CPU per packet, `send` 12.9 ->
   5.1 µs, `recv` 8.7 -> 4.8 µs, idle poll 8.1 -> 2.8 µs, draining a 50 MiB backlog 489 -> 201 ms.
+
+### Fixed
+
+- A directory whose name matches a history entry's archive no longer counts as a reprintable
+  archive; only a regular file does.
+- **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
+  not be reached, the upload route kept the error, and through it the whole uploaded file, until
+  the next garbage-collection pass (measured on a Pi: ~45 MB after a 45 MiB upload). The error is
+  now answered outside the exception handler; a 20 MB test upload leaves 0.4 MB behind instead of
+  21 MB.
+- **No retransmission burst after a stall.** When packets were overdue by several intervals,
+  one poll resent each of them repeatedly (about 20 times after a 10 s stall), because a resent
+  packet was rescheduled from its old deadline. Each due packet now goes out once per poll and
+  is due again one interval later.
+
+## [1.14.0-rc.1] - 2026-12-08
+
+First release candidate of 1.14.0, the modernization release (OctoPrint-RPi phase 4): Python
+3.13 or newer, every dependency locked and tested on the Raspberry Pi's armv7, front-end
+libraries on stable releases, a hardened container, and the audit findings BUG-19 and BUG-21.
+It contains everything in 1.13.3. A pre-release: staged on the reference Pi before 1.14.0.
+
+### Security
+
+- **A kept secret stays with its destination.** Changing the Apprise server, the Home
+  Assistant MQTT host or port, or the Home Assistant URL now needs the matching secret entered
+  again; before, posting the masked value kept the stored secret and sent it to the new host.
+- **Internal video tokens are single-use.** The token internal ffmpeg readers send to `/video`
+  is visible in their command line; each reader now gets its own token, spent by its one
+  connection and expiring after 60 s, instead of one token for the life of ankerctl. Each
+  snapshot attempt gets a fresh one, and the log redactor replaces any
+  `X-Ankerctl-Internal-Video` header value.
+
+### Changed
+
+- This line now contains 1.12.0 and 1.13.0 (merged from `main`). The merge keeps the ruff
+  ratchet clean (new files formatted, reasoned `noqa` for deliberate patterns, baseline 612 to
+  609) and pins `docker/login-action` 4.8.0 by commit SHA. A test that upstream's label fix
+  had added under an existing name, hiding the original (and its catalog check), is removed.
 - paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
   clients (the version 1 API is deprecated); connection failures now name the MQTT reason
   (for example "Not authorized") instead of a bare number.
@@ -77,9 +99,6 @@ point at that repository. 1.11.2 is the first release of this fork
 - Dependencies: pip 26.3, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.14.9 (needs
   3.11+, the reason it was held back), setuptools 84.2.1, pytest 9.2.0. `user-agents` is
   removed: nothing used it any more.
-- ankerctl now logs a warning, once per variable, when such an environment variable is set
-  but ignored because the config file holds a different value. Previously the variable was
-  silently ignored.
 - CI (sprint 4.2): an **armv7** job installs `requirements.lock` with prebuilt wheels only
   (piwheels, then PyPI) in `python:3.13-slim-trixie` under QEMU and runs the tests, on pushes,
   pull requests and weekly, so a missing wheel for the Raspberry Pi shows up before deployment.
@@ -115,6 +134,260 @@ point at that repository. 1.11.2 is the first release of this fork
   0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
   which transwarp needs but does not declare). `make install-tools` installs it. Do not
   install `transwarp` from PyPI: that name belongs to an unrelated project.
+
+### Fixed
+
+- **A restart cancelled by a stop never reads as stopped before its cleanup.** A service
+  restarting itself now goes from stopping straight to starting, so `await_stopped()` (used by
+  service replacement and restart-all) cannot return before the Home Assistant bridge kept for
+  the restart is released. (The same window, one loop iteration wide, exists in 1.13.2.)
+- **Odd print names no longer break timelapses** (BUG-19). Capture, snapshot and video names
+  now take the last path component across `/` and `\`, drop `..` (such videos could not be
+  downloaded or deleted) and stay within 120 bytes of UTF-8 (long CJK names hit
+  `ENAMETOOLONG`); the G-code archive name is capped the same way. The video list is newest
+  first by modification time, not by name.
+- **A database that cannot be opened no longer stops ankerctl** (BUG-21). With a read-only or
+  full disk, print history and filament profiles now run in memory, with an error in the log,
+  instead of stopping the MQTT service or the web server at startup; the files on disk are
+  left untouched.
+- **Requests without an MQTT service answer 503, not 500** (BUG-21), `/ws/ctrl` ignores JSON
+  that is not an object instead of crashing, and the camera integration offers per-source
+  stream URLs again when an external camera is configured (it read a key that never exists).
+- **SQLite connections are always closed.** A store opened over a corrupt file left its
+  failed connection to the garbage collector (now closed right after the files are
+  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
+  live connection, and a second `webserver()` call replaced the filament store without
+  closing it. If that reopen fails, the working connection stays in use, and a connection
+  the corruption path already closed is never put back (the store then reports itself
+  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
+  no warnings at all.
+- **The Python version check compares whole versions.** It compared major and minor
+  separately, so a future 4.0 would have been rejected as older than 3.13.
+
+## [1.13.3] - 2026-12-08
+
+From the reference Pi running 1.13.2 overnight with the printer switched off.
+
+### Fixed
+
+- **Two sockets leaked on every MQTT reconnect.** paho-mqtt closes a client's TLS socket and
+  its loopback wake-up socket pair only when the client is garbage-collected, and the
+  callbacks hold the client in a reference cycle, so each dropped client waited for the
+  cyclic collector, which an idle ankerctl rarely runs. With the printer off the watchdog
+  reconnects about every 6.5 minutes: 39 leaked sockets after 18 reconnects, some 440 a day
+  against the 1024 open-file limit, so ankerctl would have run out of files after about two
+  days. The MQTT service now closes the client's sockets when it disconnects
+  (`AnkerMQTTBaseClient.close()`).
+- **Status requests during a reconnect back-off answer at once.** While the watchdog waits
+  60 s to 5 min before reconnecting to a silent printer, each status poll from the web page
+  waited the full 5 s for a connection that could not come back in time, then answered 503
+  with a WARNING, every 10 s. Such a request now answers 503 immediately with a `Retry-After`
+  header, logged at DEBUG (the access log still shows it); other 503s keep their warning.
+- **A stop during a restart is cleaned up before the service reads as stopped.** A service
+  restarting itself went through the Stopped state, so a stop arriving in that moment let
+  `await_stopped()` return before the Home Assistant bridge kept for the restart was released.
+  A self-restart now goes from Stopping straight to Starting. (1.13.2's notes said this
+  cleanup always finished first; this closes the one window where it did not.)
+
+### Notes
+
+- With `-q` (the systemd unit), the watchdog's later reconnects are logged at INFO and so do
+  not appear in the journal: a quiet console during a long back-off is expected, not a hang.
+  The Home tab's Reconnect button ends the back-off at once.
+
+## [1.13.2] - 2026-12-08
+
+Fixes a regression 1.13.1 made visible on the reference Pi: once the MQTT watchdog entered its
+back-off with the printer switched off, the web page reconnected its live socket about once a
+second for the whole back-off, each time with the warning "Service started while waiting for
+it to stop".
+
+### Fixed
+
+- **A service restart waits disconnected.** When a service asks for a restart with a delay
+  (the MQTT watchdog's "reconnecting in 60 s"), the delay was spent before the stop, still on
+  the dead connection, and the new connection followed at once. It now disconnects at once and
+  waits the delay before reconnecting, and it is not "ready" meanwhile.
+- **Live streams survive a service's own restart.** A stream such as the page's `/ws/mqtt`
+  socket ended whenever its service left the Running state, so every watchdog restart closed
+  the page's socket. Streams now continue through a restart and end only when the service is
+  really stopped.
+- **No false "Service started while waiting for it to stop".** A new borrower during a restart
+  waited for a stop that was never meant to last; it now waits for the service to be ready
+  again. With the stale ready flag, that borrower's stream also started and ended at once, which
+  is what made the page reconnect every second.
+
+- A restart cancelled during its delay (by a stop or shutdown) now releases what the worker
+  kept for it: the MQTT service keeps the Home Assistant bridge connected across its own
+  restart, and that bridge is now stopped too. A stop or the Reconnect button also forgets any
+  pending back-off, so the next start is immediate.
+
+The 1.13.1 entry below said its back-off change also removed that warning; it did not. This
+release does.
+
+## [1.13.1] - 2026-12-08
+
+Patch release from the reference Pi's console with the printer switched off.
+
+### Fixed
+
+- **A switched-off printer is no longer retried every 90 s forever.** The MQTT watchdog backs
+  off after three silent periods (60 s, doubling to 5 min), but every watchdog restart made the
+  web page's live socket reconnect, and each reconnect cancelled the back-off again. A new
+  viewer now cancels it at most once every 10 minutes per printer; the Reconnect button still
+  does so at once. After the restart that starts the back-off, further silent restarts are
+  logged at INFO instead of WARNING. This also removes the "Service started while waiting for
+  it to stop" warning those cancellations caused.
+- **Z-offset refresh answers at once when the printer is silent** (503, "the printer is not
+  responding") instead of a 504 after the full timeout.
+- **Expired cloud preview images are a cached 404, not a 502 on every page load.** AnkerMake's
+  preview links expire (HTTP 403); a 403, 404 or 410 is now remembered while ankerctl runs, so
+  the history page stops fetching them again (the browser still asks, and gets the answer
+  from memory, because a stored file can later get a fresh preview link under the same URL).
+- **A failed configuration save leaves no temporary file.** If writing or syncing the
+  temporary copy of `default.json` failed (a full disk, for example), the copy, holding the
+  configuration and its keys, stayed in the config directory; it is now removed.
+- A test name was defined twice in `tests/test_static_data_guards.py`, so the original
+  auto-leveling label test (with its catalog check) never ran.
+
+## [1.13.0] - 2026-12-08
+
+Cloud safety net: back up and restore the configuration (including the printer keys the
+AnkerMake cloud issued), and set ankerctl up with no cloud account at all. It also carries
+everything in upstream's 1.13.0.
+
+### Added
+
+- **`ankerctl config export --output <file> [--encrypt]`** backs up the configuration (with the
+  printer keys the AnkerMake cloud issued), the print history and the filament profiles to one
+  archive, created with mode 0600. The databases are copied with SQLite's online backup API, so
+  an export while printing is consistent. `--encrypt` uses AES-256-GCM with a scrypt-derived
+  key; the passphrase is prompted for or read from `ANKERCTL_BACKUP_PASSPHRASE`.
+- **`ankerctl config import --input <file> [--yes]`** restores such an archive with no cloud
+  call. It refuses to replace an existing configuration without confirmation and keeps the
+  replaced config and databases as `backups/pre-import-<time>.zip` in the config directory.
+- **Backup and Restore in Setup -> Account**, backed by `POST /api/ankerctl/config/export` and
+  `POST /api/ankerctl/config/import` (authenticated, same-origin only). The web export is always
+  encrypted and is refused until an API key is set, since the archive holds the printer keys.
+  Restoring over an existing configuration needs an explicit tick and keeps the old one in
+  `backups/`. Neither endpoint echoes key values or the passphrase.
+- **`ankerctl config manual`** creates the configuration from the printer's serial number, MQTT
+  key, PPPP DUID and key, LAN IP and (optionally) account user ID and email, with no cloud
+  call. Every field is format-checked; secrets are prompted for with hidden input. After
+  bigminer's `config manual` (fork commit `3546ef9`), reimplemented.
+- **Setup -> Account -> Offline / manual**: the same manual configuration in the web UI, next to
+  the cloud login and the slicer import (`POST /api/ankerctl/config/manual`, authenticated).
+  Invalid fields are named without echoing the value; replacing a config needs a tick and
+  keeps the old one in `backups/`.
+- **Working without a cloud account.** A configuration without a cloud login (`config manual`)
+  runs every LAN feature; the cloud-only ones say "requires the AnkerMake cloud" instead of
+  failing: the outdated-config refresh, and the cloud login and login-file import when the
+  cloud cannot be reached. The Setup tab and `config show` mark the missing account, and
+  MQTT and live video log which account value is missing.
+
+- **OctoPrint-compatible `GET /api/printer` and `GET /api/job`** (state, temperatures, job
+  progress) for print-farm dashboards; authenticated like the rest of `/api/`. `/api/printer`
+  answers 409 while the printer is silent (upstream 91330ed by Django1982).
+- **Five AnkerMake PLA+ filament profiles**, added once to existing filament stores (upstream
+  #115 by mateusz).
+
+### Security
+
+- **DNS rebinding protection without an API key.** With no key set, requests whose `Host` is a
+  public name are refused; IP addresses and local names (`.local`, `.lan`, `.fritz.box`,
+  `.ts.net`, ...) keep working, and `ANKERCTL_ALLOWED_HOSTS` lists further names. Setting an
+  API key, as every deployment reachable by other devices should, makes this moot (upstream
+  dfc5816 by Django1982).
+
+### Fixed
+
+- **A restore never replaces a busy database.** A database locked by another connection was
+  treated as damaged and replaced underneath it, losing that connection's commits; the restore
+  now waits up to 10 s for the lock and otherwise stops with "busy, nothing was changed". The
+  copy into a live database no longer waits forever on a lock.
+- **The pre-import safety copy is complete or refused.** A database SQLite cannot read but
+  with a write-ahead log is refused (the main file alone would miss the newest commits), and
+  its WAL is read first and put back if SQLite removed it. A web import keeps its lock until
+  the databases are re-opened, so a second import cannot interleave.
+- A cloud login or config import no longer resets the timelapse, Home Assistant, filament
+  service (including per-printer All-Metal Hotend) and camera settings; only the account and
+  printers are replaced. Before, only the upload rate and notifications were kept.
+
+## [1.12.0] - 2026-12-08
+
+Security release. It carries the same fixes as upstream's 1.12.0
+([Django1982 1.12.0](https://github.com/Django1982/ankermake-m5-protocol/releases/tag/v1.12.0)),
+plus this fork's own work listed below; see SECURITY.md for supported versions.
+
+### Security
+
+Fixes for 17 issues from an audit of this fork, reported privately to the upstream maintainer
+first (GHSA-x4qf-467w-vfcp). Each has regression tests that fail on 1.11.2.
+
+- **Script injection (critical).** All five HTML characters are escaped, inline handlers are
+  gone, filament fields are validated server-side, the CSP drops `'unsafe-inline'` scripts and
+  sets `object-src`, `base-uri`, `frame-ancestors` and `form-action`, and proxied preview images
+  are sniffed, size-capped and sandboxed.
+- **Cross-site writes and WebSocket hijacking from same-site hosts.** Writes and WebSocket
+  handshakes need a matching `Origin` (scheme included); WebSockets authenticate before the
+  upgrade.
+- **Outbound requests.** One validator for preview images, cameras, Home Assistant and Apprise:
+  public addresses only for untrusted URLs, redirects re-checked, no link-local or reserved
+  targets (any IPv4 notation), `-protocol_whitelist` for ffmpeg, no redirects for Home Assistant
+  and Apprise, local attachments only from the temporary directory.
+- **Timelapse output directory** confined to the captures directory.
+- **Unauthenticated reads.** With an API key set, `/api/` reads need it, except `/api/health` and
+  `/api/version`; a signed-out browser gets a page without data.
+- **Request bodies.** Login-file uploads are size-checked before parsing.
+- **Windows launcher.** Strict install-directory validation, UNC server names included.
+- **API key exposure.** Logs (tracebacks too) and the console view are redacted; camera URLs
+  shown to users use a placeholder; internal ffmpeg readers use a per-process header token; Home
+  Assistant's camera uses a new camera-only token (`ANKERCTL_CAMERA_TOKEN`), and older camera
+  entries are replaced once.
+- **Sessions and keys.** `ANKERCTL_TRUST_PROXY` (ProxyFix, one hop) with a `Secure` cookie by
+  default; boolean parsing for the cookie settings; API-URL keys authorize one request and mint
+  no session; 10 wrong keys a minute per client lock that client out (never a signed-in browser,
+  and not at all when clients cannot be told apart); a domain-separated key fingerprint; a
+  sign-in starts a fresh session.
+- **Requests.** The service reload needs a one-time token; authentication runs before
+  printer-state checks; the server-side "open in editor" action is local-only.
+- **Printer safety.** The mid-print motion guard parses G-code (zero padding, no separator, line
+  numbers, comments) and also blocks `M112` and `M502`.
+- **Notifications and Home Assistant.** Templates substitute plain `{name}` fields only;
+  settings responses mask the HA MQTT password, HA token and Apprise key; optional TLS for the
+  HA MQTT broker.
+- **Files and errors.** Secret files are 0600 from creation and config saves are atomic per
+  thread; the offline broker's keys are private; `docker-import.sh` verifies TLS and cleans up;
+  500 responses carry a reference id instead of exception text; the debug log viewer serves only
+  `.log` files; a CRITICAL log record no longer kills request threads; an invalid
+  `FLASK_PERMANENT_SESSION_LIFETIME` falls back to the default.
+- **Containers.** The Docker image sets `FLASK_HOST` as an environment default, so it can be
+  overridden; the Home Assistant add-on shows secrets as password fields.
+
+### Added
+
+- `SECURITY.md`: report vulnerabilities privately through GitHub private vulnerability reporting
+  (now enabled on this repository); supported versions and safe-operation notes.
+- README: a "This fork: status and roadmap" section (latest release, branches, the active
+  upstream, the paired OctoPrint-RPi deployment and the release roadmap).
+- **`ANKERCTL_ENV_OVERRIDES_CONFIG=1`** lets a set timelapse, Home Assistant MQTT or
+  filament-service environment variable win over the value already stored in
+  `default.json`. Off by default; the default changes in v2.0.0.
+- `PPPP_LOCAL_PORT_RANGE` (`LOW-HIGH`, e.g. `32109-32140`): optional dedicated local UDP port
+  range for PPPP LAN sessions, probes and discovery, so a firewall can allow just that range.
+  Unset keeps OS-assigned ports. See README "Networking and firewalls".
+- **Printer ETA and layer count for more slicer profiles.** When an upload has no
+  `; estimated printing time` comment, the `;TIME:` marker now comes from `M73 P0 R<minutes>`,
+  and `;LAYER_COUNT:<n>` is added from a header `; total layer number: <n>` when the file has
+  none before its first `G28`. Files that already carry `;TIME:` are left untouched, and the
+  scan still streams the file block by block (idea from andreasqwerty's
+  `ensmartis-hash/ankermake-m5-protocol-windows-v3` fork).
+
+### Changed
+
+- ankerctl now logs a warning, once per variable, when such an environment variable is set
+  but ignored because the config file holds a different value. Previously the variable was
+  silently ignored.
 - `.gitignore` keeps ankerctl's runtime secrets and data out of commits should a config
   directory land in the working tree: `default.json`, `api_key.json` and their `.tmp-*` /
   `.corrupt-*` copies, key files, databases (including quarantined ones), `config export`
@@ -124,32 +397,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
-- A directory whose name matches a history entry's archive no longer counts as a reprintable
-  archive; only a regular file does.
-- **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
-  not be reached, the upload route kept the error, and through it the whole uploaded file, until
-  the next garbage-collection pass (measured on a Pi: ~45 MB after a 45 MiB upload). The error is
-  now answered outside the exception handler; a 20 MB test upload leaves 0.4 MB behind instead of
-  21 MB.
-- **No retransmission burst after a stall.** When packets were overdue by several intervals,
-  one poll resent each of them repeatedly (about 20 times after a 10 s stall), because a resent
-  packet was rescheduled from its old deadline. Each due packet now goes out once per poll and
-  is due again one interval later.
-- **SQLite connections are always closed.** A store opened over a corrupt file left its
-  failed connection to the garbage collector (now closed right after the files are
-  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
-  live connection, and a second `webserver()` call replaced the filament store without
-  closing it. If that reopen fails, the working connection stays in use, and a connection
-  the corruption path already closed is never put back (the store then reports itself
-  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
-  no warnings at all.
 - **The Home Assistant add-on installs this fork's image.** `hassio-addon/config.yaml` pointed
   at `ghcr.io/django1982/ankermake-m5-protocol-ha`, so the add-on ran upstream's build without
   this fork's fixes; it now uses `ghcr.io/doublegate/ankermake-m5-protocol-ha` (published for
   amd64, arm64 and armv7). The add-on Dockerfile's default base image likewise points here
   (CI already passed the right one).
-- **The Python version check compares whole versions.** It compared major and minor
-  separately, so a future 4.0 would have been rejected as older than 3.13.
 - **Requests that need MQTT no longer hang when the MQTT service cannot start** (for example,
   the AnkerMake broker is unreachable). They answer 503 after 5 seconds instead of holding a
   server thread until the broker returns. An upload with "print" is refused with a message
@@ -222,11 +474,34 @@ point at that repository. 1.11.2 is the first release of this fork
   or with All-Metal Hotend, otherwise 260°C), follows the setting when it is saved, and the
   same 300°C ceiling applies server-side to M5C filament preheats. Home Assistant reports the
   device model as M5 or M5C instead of always M5.
+- **The mid-print G-code guard reads a line as Marlin does.** A `(` comment ends at the first
+  `)` (or the line's end), and `;` or `*` end the line only outside one, so `((x) G28` and
+  `(; x) G28` can no longer hide a blocked command; a comment is dropped without a gap
+  (`G(x)28` is `G28`), spaces after the letter are skipped (`G 28`), and whatever follows the
+  number (a subcode such as `G28.1`, a bare `G28.`) no longer hides the base command.
+- **`GET /api/snapshot?save=1` is origin-checked like a write.** It archives a frame and prunes
+  old ones, so a same-site host's `<img>` could trigger it with the operator's cookie; it now
+  needs the same origin (or an `X-Api-Key` header), like other writes.
+- **Tracebacks in the console log are redacted.** The console formatter formatted exceptions
+  again instead of reusing the redacted text, so a secret inside a traceback could reach
+  `/api/console/logs`; it now reuses it and redacts the whole entry.
+- **Operator-configured URLs may use IPv6 loopback** (`http://[::1]:8123`), as IPv4 loopback
+  already could; Python counts `::1` as reserved too. Untrusted URLs still refuse loopback.
+- **G-code uploads no longer risk quadratic regex time.** Two patterns that scan uploaded
+  G-code could backtrack quadratically on crafted lines (CodeQL); they are now linear
+  (upstream b0b6d9b by Django1982).
+- Tests: the history tests hold the store lock like production code, and the wall-clock test
+  no longer depends on timing (upstream d55e8a2 by Django1982).
 - **Truncated or malformed PPPP and MQTT packets are rejected cleanly.** The protocol parsers
   accepted some short input (a truncated XZYH payload, missing padding) and failed on other
   short input with `IndexError`, `struct.error` or `OSError`; they now raise `ValueError`,
   which the receive loops log and skip. Valid packets encode and decode exactly as before.
   Fixed-size string fields with non-ASCII text are now packed to their exact byte size.
+
+### Dependencies
+
+- paho-mqtt 2.2.0, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.12.4, pip 26.3,
+  setuptools 84.2.1, docker/login-action 4.8.0 (the same pins as upstream 1.12.0).
 
 ## [1.11.2] - 2026-11-28
 
