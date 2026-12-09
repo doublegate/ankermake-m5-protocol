@@ -47,7 +47,8 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 This repository is `doublegate/ankermake-m5-protocol`. On 2026-09-12 it **adopted the
 `Django1982/ankermake-m5-protocol` tree as its baseline**, replacing its previous descent
 from `anselor/ankermake-m5-protocol` (the "exiles" line). Both are forks of the original
-`Ankermgmt/ankermake-m5-protocol` by Christian Iversen. GPL-3.0 throughout — upstream
+`Ankermgmt/ankermake-m5-protocol` by Christian Iversen. On 2026-12-08 GitHub re-parented this
+repository to `Django1982/ankermake-m5-protocol`, so it is listed as Django1982's fork. GPL-3.0 throughout — upstream
 copyright notices must be preserved. Full credits: README "Lineage and attribution".
 
 Remotes: `origin` = doublegate · `django` = Django1982 (tracked upstream) · `upstream` =

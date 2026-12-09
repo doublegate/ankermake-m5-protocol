@@ -1,5 +1,5 @@
 name: ankerctl
-version: "1.13.2"
+version: "1.14.0-rc.1"
 slug: ankerctl
 description: Web UI and control interface for AnkerMake M5 3D printers
 url: https://github.com/doublegate/ankermake-m5-protocol

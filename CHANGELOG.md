@@ -13,6 +13,13 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.14.0-rc.1] - 2026-12-08
+
+First release candidate of 1.14.0, the modernization release (OctoPrint-RPi phase 4): Python
+3.13 or newer, every dependency locked and tested on the Raspberry Pi's armv7, front-end
+libraries on stable releases, a hardened container, and the audit findings BUG-19 and BUG-21.
+It contains everything in 1.13.2. A pre-release: staged on the reference Pi before 1.14.0.
+
 ### Security
 
 - **A kept secret stays with its destination.** Changing the Apprise server, the Home
@@ -20,7 +27,9 @@ point at that repository. 1.11.2 is the first release of this fork
   again; before, posting the masked value kept the stored secret and sent it to the new host.
 - **Internal video tokens are single-use.** The token internal ffmpeg readers send to `/video`
   is visible in their command line; each reader now gets its own token, spent by its one
-  connection and expiring after 60 s, instead of one token for the life of ankerctl.
+  connection and expiring after 60 s, instead of one token for the life of ankerctl. Each
+  snapshot attempt gets a fresh one, and the log redactor replaces any
+  `X-Ankerctl-Internal-Video` header value.
 
 ### Changed
 
@@ -77,6 +86,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- **A restart cancelled by a stop never reads as stopped before its cleanup.** A service
+  restarting itself now goes from stopping straight to starting, so `await_stopped()` (used by
+  service replacement and restart-all) cannot return before the Home Assistant bridge kept for
+  the restart is released. (The same window, one loop iteration wide, exists in 1.13.2.)
 - **Odd print names no longer break timelapses** (BUG-19). Capture, snapshot and video names
   now take the last path component across `/` and `\`, drop `..` (such videos could not be
   downloaded or deleted) and stay within 120 bytes of UTF-8 (long CJK names hit
