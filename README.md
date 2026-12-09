@@ -32,7 +32,7 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.13.2](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.2): service restarts that wait disconnected and keep live streams open; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
+| **Latest release** | [v1.13.3](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.3): no socket leak on reconnects, immediate 503s during a reconnect back-off; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
 | **Pre-release** | [v1.14.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0-rc.1): **Python 3.13+**, locked dependencies, armv7 CI, BUG-19/BUG-21 fixes, single-use internal video tokens; staged on the reference Pi |
 | **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 release candidates (Python 3.13+); it merges into `main` at v1.14.0 |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
