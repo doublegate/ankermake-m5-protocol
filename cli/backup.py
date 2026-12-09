@@ -32,6 +32,7 @@ import shutil
 import sqlite3
 import struct
 import tempfile
+import time
 import zipfile
 import zlib
 from datetime import UTC, datetime
@@ -578,15 +579,24 @@ def _restore_database(snapshot, live):
 
     The backup API retries a locked destination forever, so first wait (bounded) for the write
     lock; a writer that keeps it longer than _LOCK_WAIT_SEC makes this raise "database is
-    locked" instead of hanging.
+    locked" instead of hanging. The copy itself is bounded the same way: a reader of a
+    rollback-journal database, or a writer arriving after the check, would otherwise keep
+    backup() retrying forever, holding the caller's backup lock.
     """
+    deadline = time.monotonic() + _LOCK_WAIT_SEC
+
+    def give_up_when_late(_status, _remaining, _total):
+        # Called after every step, including each retry of a busy one; raising ends the copy.
+        if time.monotonic() > deadline:
+            raise sqlite3.OperationalError("database is locked")
+
     src = sqlite3.connect(snapshot)
     try:
         dst = sqlite3.connect(live, timeout=_LOCK_WAIT_SEC, isolation_level=None)
         try:
             dst.execute("BEGIN IMMEDIATE")
             dst.execute("ROLLBACK")
-            src.backup(dst)
+            src.backup(dst, progress=give_up_when_late)
         finally:
             dst.close()
     finally:

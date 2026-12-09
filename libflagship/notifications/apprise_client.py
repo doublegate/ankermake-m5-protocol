@@ -290,6 +290,12 @@ class AppriseClient:
                         check_untrusted_url(item)  # public http(s) only (SEC-03)
                         response = requests.get(item, stream=True, timeout=self._timeout, allow_redirects=False)
                         response.raise_for_status()
+                        if 300 <= getattr(response, "status_code", 200) < 400:
+                            # Not followed (SEC-03), and requests counts a 3xx as ok: attaching
+                            # it would attach the redirect page.
+                            response.close()
+                            log.warning(f"Apprise attachment refused: {item} redirects")
+                            continue
                     except BlockedURL as err:
                         log.warning(f"Apprise attachment refused: {err}")
                         continue
@@ -360,6 +366,10 @@ class AppriseClient:
             data = response.json()
         except ValueError:
             data = None
+
+        if 300 <= response.status_code < 400:
+            # Redirects are not followed (SEC-03), and requests counts a 3xx as ok.
+            return False, f"{response.status_code} redirect not followed (the Apprise URL must not redirect)"
 
         if not response.ok:
             message = None

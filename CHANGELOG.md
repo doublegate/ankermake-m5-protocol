@@ -13,6 +13,18 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+- **A restore can no longer hang.** Restoring a backup into a database another connection is
+  reading (rollback-journal mode) made SQLite's backup retry forever, holding the backup lock
+  so that later exports, restores and manual saves waited too. The copy now gives up after the
+  same 10 s as the lock check before it, with "database is locked", and leaves the database
+  as it was.
+- **A redirected Apprise notification is not reported as sent.** Redirects are not followed
+  (SSRF hardening, 1.12.0), but the HTTP library counts a 3xx as success: such notifications
+  were reported as delivered, and a redirected attachment was attached as its redirect page.
+  Both now fail with "redirect not followed".
+
 ## [1.14.0-rc.1] - 2026-12-08
 
 First release candidate of 1.14.0, the modernization release (OctoPrint-RPi phase 4): Python
