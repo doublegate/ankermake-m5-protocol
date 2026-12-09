@@ -86,6 +86,8 @@ class TargetExistsError(BackupError):
 
 
 _LOCK_WAIT_SEC = 10  # how long to wait for another connection's lock before giving up
+# Step results of a backup that is waiting for another connection's lock (sqlite3 exports both).
+_SQLITE_BUSY_CODES = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 def _keep_wal_copy(wal):
@@ -583,11 +585,14 @@ def _restore_database(snapshot, live):
     rollback-journal database, or a writer arriving after the check, would otherwise keep
     backup() retrying forever, holding the caller's backup lock.
     """
-    deadline = time.monotonic() + _LOCK_WAIT_SEC
+    deadline = None
 
-    def give_up_when_late(_status, _remaining, _total):
+    def give_up_when_late(status, _remaining, _total):
         # Called after every step, including each retry of a busy one; raising ends the copy.
-        if time.monotonic() > deadline:
+        # Only a busy or locked step is abandoned: the call after the last step (SQLITE_DONE)
+        # comes once the copy has committed, and raising then would report a restore that
+        # happened as one that did not (and its caller would skip rolling it back).
+        if status in _SQLITE_BUSY_CODES and time.monotonic() > deadline:
             raise sqlite3.OperationalError("database is locked")
 
     src = sqlite3.connect(snapshot)
@@ -596,6 +601,7 @@ def _restore_database(snapshot, live):
         try:
             dst.execute("BEGIN IMMEDIATE")
             dst.execute("ROLLBACK")
+            deadline = time.monotonic() + _LOCK_WAIT_SEC  # the copy's own budget
             src.backup(dst, progress=give_up_when_late)
         finally:
             dst.close()

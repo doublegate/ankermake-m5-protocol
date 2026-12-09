@@ -102,3 +102,24 @@ def test_a_redirected_attachment_is_skipped(monkeypatch):
     )
     assert result is None  # no attachment left, so nothing is sent with the redirect body
     assert calls == []
+
+
+def test_a_late_but_completed_copy_is_not_reported_as_failed(tmp_path, monkeypatch):
+    """backup() also calls the progress callback with SQLITE_DONE after the copy has committed.
+    Raising then reported a successful restore as failed, and restore() skipped rolling that
+    database back (review of #39)."""
+    snapshot, live = tmp_path / "snap.db", tmp_path / "live.db"
+    _db(snapshot, [1, 2, 3])
+    _db(live, [9])
+    clock = iter([0.0] + [1e9] * 1000)  # the deadline is set, then everything is "late"
+    monkeypatch.setattr(backup.time, "monotonic", lambda: next(clock))
+    backup._restore_database(snapshot, live)  # must not raise
+    assert [r[0] for r in sqlite3.connect(live).execute("SELECT x FROM t")] == [1, 2, 3]
+
+
+def test_the_deadline_starts_after_the_lock_check(tmp_path, monkeypatch):
+    """The lock check may itself wait up to _LOCK_WAIT_SEC; the copy gets its own budget."""
+    import inspect
+
+    src = inspect.getsource(backup._restore_database)
+    assert src.index('dst.execute("ROLLBACK")') < src.index("deadline = time.monotonic()")
