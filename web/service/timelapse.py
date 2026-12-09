@@ -17,7 +17,7 @@ from datetime import datetime
 
 import web.camera
 import web.timelapse_settings
-
+from web.lib.filenames import safe_name  # noqa: E402 -- the module's import block follows its setup, as above
 
 _DEFAULT_INTERVAL_SEC = 30
 _DEFAULT_MAX_VIDEOS = 10
@@ -58,6 +58,7 @@ def _resolve_ffmpeg_path():
     """Find ffmpeg using the same fallback path as the web snapshot route."""
     try:
         from web import _ffmpeg_path as web_ffmpeg_path  # Lazy import avoids circular deps
+
         ffmpeg_path = web_ffmpeg_path()
         if ffmpeg_path:
             return ffmpeg_path
@@ -86,14 +87,14 @@ class TimelapseService:
         default_captures = os.path.join(str(config_manager.config_root), "captures")
         self._captures_dir_explicit = captures_dir is not None
         initial_captures_dir = captures_dir or os.getenv("TIMELAPSE_CAPTURES_DIR", default_captures) or default_captures
-        self._captures_dir = self._normalize_captures_dir(
-            initial_captures_dir
-        )
+        self._captures_dir = self._normalize_captures_dir(initial_captures_dir)
         self._printer_scope = self._resolve_printer_scope()
         try:
             os.makedirs(self._captures_dir, exist_ok=True)
         except PermissionError as err:
-            log.warning(f"Timelapse: cannot create captures dir {self._captures_dir!r}: {err} — falling back to config dir")
+            log.warning(
+                f"Timelapse: cannot create captures dir {self._captures_dir!r}: {err} — falling back to config dir"
+            )
             self._captures_dir = os.path.join(str(config_manager.config_root), "captures")
             os.makedirs(self._captures_dir, exist_ok=True)
 
@@ -149,6 +150,14 @@ class TimelapseService:
         if not target:
             return False
         try:
+            # Applies to values saved before validation existed, too (SEC-04).
+            target = web.timelapse_settings.confine_output_dir(
+                target, getattr(self._config_manager, "config_root", None)
+            )
+        except ValueError as err:
+            log.warning(f"Timelapse: refusing output directory {target!r}: {err}")
+            return False
+        try:
             os.makedirs(target, exist_ok=True)
         except OSError as err:
             log.warning(f"Timelapse: could not use output directory {target!r}: {err}")
@@ -189,7 +198,7 @@ class TimelapseService:
             config = self._config_manager
 
         # If config is a ConfigManager (has .open() method), load the actual config
-        if config and hasattr(config, 'open'):
+        if config and hasattr(config, "open"):
             with config.open() as cfg:
                 config = cfg
 
@@ -229,7 +238,9 @@ class TimelapseService:
             return {
                 "enabled": self._enabled,
                 "capturing": bool(capture_thread and capture_thread.is_alive()),
-                "active_capture": bool(self._current_dir or self._resume_dir or (capture_thread and capture_thread.is_alive())),
+                "active_capture": bool(
+                    self._current_dir or self._resume_dir or (capture_thread and capture_thread.is_alive())
+                ),
                 "paused": pause_reason is not None,
                 "pause_reason": pause_reason,
                 "manual_paused": self._manual_pause_requested,
@@ -282,10 +293,7 @@ class TimelapseService:
     def _set_recovery_state(self, active, reason=None):
         recovery_reason = str(reason or "").strip() or None
         with self._lock:
-            changed = (
-                self._recovery_active != bool(active)
-                or self._recovery_reason != recovery_reason
-            )
+            changed = self._recovery_active != bool(active) or self._recovery_reason != recovery_reason
             self._recovery_active = bool(active)
             self._recovery_reason = recovery_reason if active else None
         if not changed:
@@ -317,15 +325,12 @@ class TimelapseService:
     def has_active_capture(self):
         with self._lock:
             return bool(
-                self._current_dir
-                or self._resume_dir
-                or (self._capture_thread and self._capture_thread.is_alive())
+                self._current_dir or self._resume_dir or (self._capture_thread and self._capture_thread.is_alive())
             )
 
     def _enable_video_for_timelapse(self):
         """Start video streaming for timelapse capture if not already active."""
         import web
-        from web import app
         from web.lib.service import RunState, ServiceStoppedError
 
         vq = web.get_video_service(self._printer_index)
@@ -586,14 +591,9 @@ class TimelapseService:
         with self._lock:
             self._capture_camera = self._resolve_capture_camera()
             if not self._capture_camera.get("effective_source"):
-                log.warning(
-                    "Timelapse: skipping capture because no camera source is ready for this printer"
-                )
+                log.warning("Timelapse: skipping capture because no camera source is ready for this printer")
                 return
-            keep_thread = (
-                self._current_dir is not None
-                and self._current_filename == filename
-            )
+            keep_thread = self._current_dir is not None and self._current_filename == filename
         if not keep_thread:
             # Join outside self._lock: the capture thread takes it.
             self._stop_capture_thread()
@@ -620,10 +620,7 @@ class TimelapseService:
                         f"keeping existing session ({self._frame_count} frames)"
                     )
                     return
-                log.info(
-                    f"Timelapse: restarting capture thread for '{filename}' "
-                    f"({self._frame_count} existing frames)"
-                )
+                log.info(f"Timelapse: restarting capture thread for '{filename}' ({self._frame_count} existing frames)")
             else:
                 # Normally already stopped above; never leave a second
                 # thread running if one appeared in between.
@@ -647,10 +644,7 @@ class TimelapseService:
             if active_same_capture:
                 pass
             elif can_resume:
-                log.info(
-                    f"Timelapse: resuming capture for '{filename}' "
-                    f"({self._resume_frame_count} existing frames)"
-                )
+                log.info(f"Timelapse: resuming capture for '{filename}' ({self._resume_frame_count} existing frames)")
                 self._cancel_finalize_timer()
                 self._current_dir = self._resume_dir
                 self._current_filename = self._resume_filename
@@ -675,7 +669,7 @@ class TimelapseService:
                 self._prepare_capture_services()
                 self._current_filename = filename
                 ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                safe_name = "".join(c if c.isalnum() or c in "-_." else "_" for c in filename)
+                safe_name = self._safe_media_name(filename)
                 self._current_dir = os.path.join(
                     self._in_progress_base(),
                     f"{self._printer_scope}_{safe_name}_{ts}",
@@ -697,8 +691,7 @@ class TimelapseService:
             self._capture_thread.start()
             camera_source = self._capture_camera.get("effective_source") or "none"
             log.info(
-                f"Timelapse: started capture for '{filename}' "
-                f"(interval={self._interval}s, source={camera_source})"
+                f"Timelapse: started capture for '{filename}' (interval={self._interval}s, source={camera_source})"
             )
 
         # Assemble outside the lock — ffmpeg can take up to 120 s
@@ -707,9 +700,7 @@ class TimelapseService:
                 f"Timelapse: previous capture for '{stale_filename}' was never "
                 f"finalized ({stale_frame_count} frames), recovering it"
             )
-            self._spawn_finalize_thread(
-                stale_dir, stale_filename, stale_frame_count, suffix="_recovered"
-            )
+            self._spawn_finalize_thread(stale_dir, stale_filename, stale_frame_count, suffix="_recovered")
 
     def finish_capture(self, final=False):
         """Stop capture and assemble video.
@@ -747,9 +738,7 @@ class TimelapseService:
                 self._current_filename = None
                 self._frame_count = 0
             else:
-                self._schedule_finalize(
-                    self._current_dir, self._current_filename, self._frame_count
-                )
+                self._schedule_finalize(self._current_dir, self._current_filename, self._frame_count)
                 self._current_dir = None
                 self._current_filename = None
                 self._frame_count = 0
@@ -757,9 +746,7 @@ class TimelapseService:
             self._capture_camera = None
         if final and assemble_dir:
             if assemble_frame_count > 0:
-                self._spawn_finalize_thread(
-                    assemble_dir, assemble_filename, assemble_frame_count
-                )
+                self._spawn_finalize_thread(assemble_dir, assemble_filename, assemble_frame_count)
             else:
                 log.info("Timelapse: no frames captured, skipping finalization")
                 self._cleanup_dir(assemble_dir)
@@ -860,11 +847,7 @@ class TimelapseService:
         """
         with self._lock:
             thread = self._detach_capture_thread_locked()
-        if (
-            thread is not None
-            and thread is not threading.current_thread()
-            and thread.is_alive()
-        ):
+        if thread is not None and thread is not threading.current_thread() and thread.is_alive():
             thread.join(timeout=_SNAPSHOT_TIMEOUT + 2)
 
     def _capture_loop(self, stop_event=None):
@@ -893,7 +876,7 @@ class TimelapseService:
     def _take_snapshot(self):
         """Capture a single frame using ffmpeg."""
         import web
-        from web import app  # Lazy import to avoid circular deps
+
         ffmpeg_path = _resolve_ffmpeg_path()
         if not ffmpeg_path:
             log.warning("Timelapse: ffmpeg not available, skipping snapshot")
@@ -909,9 +892,8 @@ class TimelapseService:
         if host in {"0.0.0.0", "::"}:
             host = "127.0.0.1"
         port = os.getenv("FLASK_PORT") or "4470"
-        api_key = app.config.get("api_key")
-        # Pass the key via HTTP header so it never lands in ffmpeg's argv/URL
-        extra_headers = f"X-Api-Key: {api_key}\r\n" if api_key else None
+        # Authenticate to /video with the internal token, never the API key (SEC-08).
+        extra_headers = web._internal_video_header  # a fresh single-use token per ffmpeg run
 
         # Snapshot the session: finish_capture() may end it while ffmpeg runs.
         with self._lock:
@@ -921,11 +903,7 @@ class TimelapseService:
             return
 
         # Per-snapshot light control: turn on, wait for camera to adjust, then shoot
-        vq = (
-            web.get_video_service(self._printer_index)
-            if self._light_mode == "snapshot"
-            else None
-        )
+        vq = web.get_video_service(self._printer_index) if self._light_mode == "snapshot" else None
         snap_original_light = None
         if vq:
             snap_original_light = getattr(vq, "saved_light_state", None)
@@ -946,7 +924,6 @@ class TimelapseService:
                 frame_path,
                 host=host,
                 port=port,
-                api_key=api_key,
                 timeout=_SNAPSHOT_TIMEOUT,
                 for_timelapse=(effective_source == web.camera.CAMERA_SOURCE_PRINTER),
                 extra_headers=extra_headers,
@@ -1027,9 +1004,9 @@ class TimelapseService:
         if not dir_path or not os.path.isdir(dir_path):
             return []
         return sorted(
-            filename for filename in os.listdir(dir_path)
-            if os.path.isfile(os.path.join(dir_path, filename))
-            and filename.lower().endswith(".jpg")
+            filename
+            for filename in os.listdir(dir_path)
+            if os.path.isfile(os.path.join(dir_path, filename)) and filename.lower().endswith(".jpg")
         )
 
     @staticmethod
@@ -1043,12 +1020,14 @@ class TimelapseService:
         """Write a small JSON sidecar so state survives container restarts."""
         try:
             payload = self._read_meta(dir_path) or {}
-            payload.update({
-                "filename": filename,
-                "frame_count": frame_count,
-                "printer_index": self._printer_index,
-                "printer_scope": self._printer_scope,
-            })
+            payload.update(
+                {
+                    "filename": filename,
+                    "frame_count": frame_count,
+                    "printer_index": self._printer_index,
+                    "printer_scope": self._printer_scope,
+                }
+            )
             for key, value in extra.items():
                 if value is not None:
                     payload[key] = value
@@ -1114,11 +1093,7 @@ class TimelapseService:
             return None, None
         with self._lock:
             for dir_path in (self._current_dir, self._resume_dir):
-                if (
-                    dir_path
-                    and os.path.isdir(dir_path)
-                    and os.path.basename(dir_path) == safe_collection
-                ):
+                if dir_path and os.path.isdir(dir_path) and os.path.basename(dir_path) == safe_collection:
                     return dir_path, True
         for root, read_only in (
             (self._snapshot_archive_base(), False),
@@ -1158,11 +1133,13 @@ class TimelapseService:
                 stat = os.stat(frame_path)
             except OSError:
                 continue
-            frame_items.append({
-                "filename": frame_name,
-                "size_bytes": stat.st_size,
-                "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
-            })
+            frame_items.append(
+                {
+                    "filename": frame_name,
+                    "size_bytes": stat.st_size,
+                    "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
+                }
+            )
         if not frame_items:
             return None
 
@@ -1171,7 +1148,8 @@ class TimelapseService:
             "label": meta.get("filename") or os.path.basename(dir_path),
             "video_filename": meta.get("video_filename"),
             "frame_count": len(frame_items),
-            "created_at": _with_utc_offset(meta.get("archived_at")) or datetime.fromtimestamp(dir_stat.st_mtime).astimezone().isoformat(),
+            "created_at": _with_utc_offset(meta.get("archived_at"))
+            or datetime.fromtimestamp(dir_stat.st_mtime).astimezone().isoformat(),
             "state": record_state,
             "source_label": meta.get("source_label"),
             "allow_delete": bool(allow_delete),
@@ -1185,7 +1163,7 @@ class TimelapseService:
         if video_filename:
             collection_id = os.path.splitext(os.path.basename(video_filename))[0]
         else:
-            safe_name = "".join(c if c.isalnum() or c in "-_." else "_" for c in (filename or "print"))
+            safe_name = self._safe_media_name(filename)
             collection_id = f"{self._printer_scope}_{safe_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
         archive_dir = os.path.join(self._snapshot_archive_base(), collection_id)
@@ -1388,7 +1366,7 @@ class TimelapseService:
             return None
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_name = "".join(c if c.isalnum() or c in "-_." else "_" for c in (filename or "print"))
+        safe_name = self._safe_media_name(filename)
         output_name = f"{self._printer_scope}_{safe_name}_{ts}{suffix}.mp4"
         output_path = os.path.join(self._captures_dir, output_name)
 
@@ -1405,12 +1383,25 @@ class TimelapseService:
         try:
             result = subprocess.run(
                 [
-                    ffmpeg_path, "-loglevel", "error", "-nostdin", "-y",
-                    "-framerate", str(fps),
-                    "-i", input_pattern,
-                    "-c:v", "libx264", "-preset", preset, "-threads", str(threads),
-                    "-pix_fmt", "yuv420p",
-                    "-movflags", "+faststart",
+                    ffmpeg_path,
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-y",
+                    "-framerate",
+                    str(fps),
+                    "-i",
+                    input_pattern,
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    preset,
+                    "-threads",
+                    str(threads),
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
                     output_path,
                 ],
                 stdout=subprocess.PIPE,
@@ -1459,9 +1450,9 @@ class TimelapseService:
             try:
                 videos = sorted(
                     [
-                        f for f in os.listdir(self._captures_dir)
-                        if f.endswith(".mp4")
-                        and self._media_name_belongs_to_this_printer(f)
+                        f
+                        for f in os.listdir(self._captures_dir)
+                        if f.endswith(".mp4") and self._media_name_belongs_to_this_printer(f)
                     ],
                     key=lambda f: os.path.getmtime(os.path.join(self._captures_dir, f)),
                 )
@@ -1479,24 +1470,38 @@ class TimelapseService:
             except OSError as err:
                 log.warning(f"Timelapse: prune failed: {err}")
 
+    @staticmethod
+    def _safe_media_name(filename):
+        """The print's name as used in capture, snapshot and video names (BUG-19)."""
+        return safe_name(filename)
+
     def list_videos(self):
-        """Return list of available timelapse videos with metadata."""
+        """Return the timelapse videos with metadata, newest first by modification time.
+
+        Sorting the names put "zebra..." before a newer "apple..." (BUG-19).
+        """
         videos = []
         try:
-            for f in sorted(os.listdir(self._captures_dir), reverse=True):
+            for f in os.listdir(self._captures_dir):
                 if not f.endswith(".mp4"):
                     continue
                 if not self._media_name_belongs_to_this_printer(f):
                     continue
                 path = os.path.join(self._captures_dir, f)
                 stat = os.stat(path)
-                videos.append({
-                    "filename": f,
-                    "size_bytes": stat.st_size,
-                    "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
-                })
+                videos.append(
+                    {
+                        "filename": f,
+                        "size_bytes": stat.st_size,
+                        "created_at": datetime.fromtimestamp(stat.st_mtime).astimezone().isoformat(),
+                        "_mtime": stat.st_mtime,
+                    }
+                )
         except OSError:
             pass
+        videos.sort(key=lambda v: v["_mtime"], reverse=True)
+        for video in videos:
+            del video["_mtime"]
         return videos
 
     def list_snapshots(self):
@@ -1556,11 +1561,7 @@ class TimelapseService:
     def get_video_path(self, filename):
         """Return full path to a video file, or None if not found."""
         path = os.path.join(self._captures_dir, filename)
-        if (
-            os.path.isfile(path)
-            and filename.endswith(".mp4")
-            and self._media_name_belongs_to_this_printer(filename)
-        ):
+        if os.path.isfile(path) and filename.endswith(".mp4") and self._media_name_belongs_to_this_printer(filename):
             return path
         return None
 
@@ -1615,17 +1616,13 @@ class TimelapseService:
 
         with self._lock:
             current_collection = (
-                os.path.basename(self._current_dir)
-                if self._current_dir and os.path.isdir(self._current_dir)
-                else None
+                os.path.basename(self._current_dir) if self._current_dir and os.path.isdir(self._current_dir) else None
             )
             if current_collection == safe_collection:
                 raise RuntimeError("Cannot delete snapshots from an active timelapse capture")
 
             resume_collection = (
-                os.path.basename(self._resume_dir)
-                if self._resume_dir and os.path.isdir(self._resume_dir)
-                else None
+                os.path.basename(self._resume_dir) if self._resume_dir and os.path.isdir(self._resume_dir) else None
             )
             if resume_collection == safe_collection:
                 log.info(f"Timelapse: discarded paused capture collection {safe_collection}")
@@ -1689,10 +1686,7 @@ class TimelapseService:
             os.remove(path)
             removed_collections = self._delete_snapshot_collections_for_video(filename)
             if removed_collections:
-                log.info(
-                    f"Timelapse: deleted {filename} and snapshot collection(s) "
-                    f"{', '.join(removed_collections)}"
-                )
+                log.info(f"Timelapse: deleted {filename} and snapshot collection(s) {', '.join(removed_collections)}")
             else:
                 log.info(f"Timelapse: deleted {filename}")
             return True

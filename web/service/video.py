@@ -203,7 +203,14 @@ class VideoQueue(Service):
                 account = getattr(cfg, "account", None)
                 encryptkey = getattr(printer, "p2p_key", None)
                 account_id = getattr(account, "user_id", None)
-                if not encryptkey or not account_id:
+                if not account_id:
+                    log.warning(
+                        "%s: live video needs the account user ID, which this configuration lacks; "
+                        "add it with 'config manual' or Setup -> Offline / manual", self.name)
+                    return None
+                if not encryptkey:
+                    log.warning("%s: live video needs the printer's PPPP key, which this configuration lacks",
+                                self.name)
                     return None
                 return {
                     "encryptkey": encryptkey,
