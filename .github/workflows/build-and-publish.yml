@@ -72,7 +72,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: |
-            latest=${{ github.event_name == 'push' }}
+            latest=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
           tags: |
             type=semver,pattern={{version}}
 
@@ -122,7 +122,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-ha
           flavor: |
-            latest=${{ github.event_name == 'push' }}
+            latest=${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
           tags: |
             type=semver,pattern={{version}}
 
@@ -144,6 +144,9 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   update-ha-config:
+    # Commits the tag's version into the default branch's add-on manifest, which is what Home
+    # Assistant users on the stable channel install. A pre-release tag (with a hyphen) must not.
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     needs: ha-docker-publish
     permissions:
@@ -313,3 +316,6 @@ jobs:
         with:
           body_path: release_notes.md
           files: release/ankerctl*
+          # A tag with a hyphen (v1.14.0-rc.1) is a pre-release: never Latest, never :latest.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}

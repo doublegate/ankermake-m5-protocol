@@ -33,8 +33,9 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 | | |
 |---|---|
 | **Latest release** | [v1.13.3](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.3): no socket leak on reconnects, immediate 503s during a reconnect back-off; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
-| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
-| **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
+| **Pre-release** | [v1.14.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0-rc.1): **Python 3.13+**, locked dependencies, armv7 CI, BUG-19/BUG-21 fixes, single-use internal video tokens; staged on the reference Pi |
+| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 release candidates (Python 3.13+); it merges into `main` at v1.14.0 |
+| **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
 
 Each release is paired with an OctoPrint-RPi deployment and follows that roadmap:
@@ -421,8 +422,8 @@ and the work below is overwhelmingly other people's.
 ```text
 Ankermgmt/ankermake-m5-protocol          original — Christian Iversen (@chrivers) et al.
 ├── anselor/ankermake-m5-protocol        "exiles" fork — Eric Lin (@anselor)
-│   └── doublegate/...                   this fork started here
-└── Django1982/ankermake-m5-protocol     Daniel Heinen — baseline this fork now tracks
+│   └── doublegate/...                   this fork started here (re-parented 2026-12-08)
+└── Django1982/ankermake-m5-protocol     Daniel Heinen — upstream and GitHub fork parent
     └── doublegate/ankermake-m5-protocol  <- you are here
 ```
 
@@ -430,7 +431,7 @@ Ankermgmt/ankermake-m5-protocol          original — Christian Iversen (@chrive
 |---|---|---|
 | [Ankermgmt](https://github.com/Ankermgmt/ankermake-m5-protocol) | Christian Iversen ([@chrivers](https://github.com/chrivers)) and contributors | **The original.** Reverse-engineered the PPPP, MQTT and HTTP protocols and wrote `ankerctl` and `libflagship` — the foundation everything here rests on. |
 | [Django1982](https://github.com/Django1982/ankermake-m5-protocol) | Daniel Heinen ([@Django1982](https://github.com/Django1982)) and contributors | **The baseline this fork tracks.** Timelapse, snapshot gallery, print history, external cameras, guided filament swap, Apprise and Home Assistant integration, API-key auth, the Home Assistant add-on, the test suite, and the CI that runs it. Nearly every feature documented above. |
-| [anselor](https://github.com/anselor/ankermake-m5-protocol) | Eric Lin ([@anselor](https://github.com/anselor)) and contributors | The "exiles" continuation, and this fork's original parent — carrying M5C support, web login, printer IP updating and Docker packaging through a quiet period upstream. |
+| [anselor](https://github.com/anselor/ankermake-m5-protocol) | Eric Lin ([@anselor](https://github.com/anselor)) and contributors | The "exiles" continuation, and this fork's original parent until GitHub re-parented it to Django1982 on 2026-12-08 — carrying M5C support, web login, printer IP updating and Docker packaging through a quiet period upstream. |
 | [doublegate](https://github.com/doublegate/ankermake-m5-protocol) | [@doublegate](https://github.com/doublegate) | **This fork.** Maintenance and the release train in [This fork: status and roadmap](#this-fork-status-and-roadmap): fixes contributed back upstream, Python 3.13 modernization, and the Raspberry Pi deployment in [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi). |
 
 Individual contributors across the inherited history include Christian Iversen, Daniel
