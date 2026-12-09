@@ -1593,6 +1593,7 @@ $(function () {
 
         message: function (ev) {
             _mqttLastMessageAt = Date.now();
+            _printerRuntimeRetryAt = 0; // the printer is talking: no reconnect back-off to wait out
             let data = null;
             try {
                 data = JSON.parse(ev.data);
