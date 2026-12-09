@@ -244,3 +244,26 @@ def test_a_completed_restart_abandons_nothing():
     finally:
         s.shutdown()
         s.join(2.0)
+
+
+class SlowAbandonService(SlowStopService):
+    def worker_abandon(self):
+        time.sleep(0.3)
+        super().worker_abandon()
+
+
+def test_await_stopped_returns_only_after_the_cleanup():
+    """replace_service() and restart_all() wait with await_stopped(); the cleanup of a cancelled
+    restart must be finished by then."""
+    s = SlowAbandonService()
+    try:
+        s.start()
+        assert _wait(lambda: s.state == RunState.Running)
+        s.restart_with = 5.0
+        assert _wait(lambda: len(s.times("stop-begin")) == 1)
+        s.stop()
+        s.await_stopped(timeout=3.0)
+        assert s.abandoned == 1
+    finally:
+        s.shutdown()
+        s.join(2.0)

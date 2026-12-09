@@ -239,6 +239,7 @@ class Service(Thread):
                 self._holdoff.reset(delay=delay)
             else:
                 self._log_start_failure(E, retrying=False)
+                self._abandon_worker()  # before await_stopped() can return
                 self.state = RunState.Stopped
                 self._stopped_event.set()
         else:
@@ -284,6 +285,10 @@ class Service(Thread):
             self._holdoff.reset(delay=1)
         else:
             log.info(f"{self.name}: Worker stopped")
+            if not self.wanted:
+                # Stopped for good while a restart was pending: release what it kept before
+                # await_stopped() can return (replace_service, restart_all wait on it).
+                self._abandon_worker()
             self.state = RunState.Stopped
             self._ready_event.clear()
             self._stopped_event.set()
