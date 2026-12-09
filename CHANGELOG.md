@@ -100,6 +100,37 @@ point at that repository. 1.11.2 is the first release of this fork
 - **The Python version check compares whole versions.** It compared major and minor
   separately, so a future 4.0 would have been rejected as older than 3.13.
 
+## [1.13.3] - 2026-12-08
+
+From the reference Pi running 1.13.2 overnight with the printer switched off.
+
+### Fixed
+
+- **Two sockets leaked on every MQTT reconnect.** paho-mqtt closes a client's TLS socket and
+  its loopback wake-up socket pair only when the client is garbage-collected, and the
+  callbacks hold the client in a reference cycle, so each dropped client waited for the
+  cyclic collector, which an idle ankerctl rarely runs. With the printer off the watchdog
+  reconnects about every 6.5 minutes: 39 leaked sockets after 18 reconnects, some 440 a day
+  against the 1024 open-file limit, so ankerctl would have run out of files after about two
+  days. The MQTT service now closes the client's sockets when it disconnects
+  (`AnkerMQTTBaseClient.close()`).
+- **Status requests during a reconnect back-off answer at once.** While the watchdog waits
+  60 s to 5 min before reconnecting to a silent printer, each status poll from the web page
+  waited the full 5 s for a connection that could not come back in time, then answered 503
+  with a WARNING, every 10 s. Such a request now answers 503 immediately with a `Retry-After`
+  header, logged at DEBUG (the access log still shows it); other 503s keep their warning.
+- **A stop during a restart is cleaned up before the service reads as stopped.** A service
+  restarting itself went through the Stopped state, so a stop arriving in that moment let
+  `await_stopped()` return before the Home Assistant bridge kept for the restart was released.
+  A self-restart now goes from Stopping straight to Starting. (1.13.2's notes said this
+  cleanup always finished first; this closes the one window where it did not.)
+
+### Notes
+
+- With `-q` (the systemd unit), the watchdog's later reconnects are logged at INFO and so do
+  not appear in the journal: a quiet console during a long back-off is expected, not a hang.
+  The Home tab's Reconnect button ends the back-off at once.
+
 ## [1.13.2] - 2026-12-08
 
 Fixes a regression 1.13.1 made visible on the reference Pi: once the MQTT watchdog entered its

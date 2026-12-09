@@ -985,11 +985,18 @@ def borrow_mqtt(printer_index=None, timeout=_REQUEST_DEFAULT):
 
 @app.errorhandler(ServiceUnavailableError)
 def _service_unavailable(err):
-    log.warning(f"Request needed a service that is not ready: {err}")
-    return {
+    body = {
         "error": "The printer's MQTT connection is not available right now, so status and "
         "controls cannot be used. ankerctl keeps reconnecting; try again shortly."
-    }, 503
+    }
+    retry_after = getattr(err, "retry_after", None)
+    if retry_after:
+        # A known back-off (a silent or switched-off printer): expected, answered at once, and
+        # already visible in the access log, so no warning per poll.
+        log.debug(f"Request answered 503 during a reconnect back-off: {err}")
+        return body, 503, {"Retry-After": str(math.ceil(retry_after))}
+    log.warning(f"Request needed a service that is not ready: {err}")
+    return body, 503
 
 
 @contextmanager

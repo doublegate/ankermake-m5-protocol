@@ -83,7 +83,6 @@
   "libflagship/logincache.py::I001": 1,
   "libflagship/megajank.py::E741": 1,
   "libflagship/mqttapi.py::E501": 1,
-  "libflagship/mqttapi.py::I001": 1,
   "libflagship/mqttapi.py::UP024": 2,
   "libflagship/notifications/__init__.py::I001": 1,
   "libflagship/notifications/__init__.py::RUF022": 1,
