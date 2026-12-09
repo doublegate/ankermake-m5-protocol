@@ -103,3 +103,15 @@ def test_each_ffmpeg_snapshot_attempt_gets_its_own_token(tmp_path, monkeypatch):
         extra_headers=web._internal_video_header,
     )
     assert seen == [True, True]
+
+
+def test_the_token_header_is_redacted_from_logs():
+    """A command line or error that echoes ffmpeg's -headers never shows the token (T-02.9-02)."""
+    from cli.redact import redact
+
+    header = web._internal_video_header()
+    token = header.split(": ", 1)[1].strip()
+    text = f"ffmpeg -headers '{header.strip()}' -i http://127.0.0.1:4470/video failed"
+    assert token not in redact(text)
+    assert "X-Ankerctl-Internal-Video: REDACTED" in redact(text)
+    assert token not in redact(header.lower())
