@@ -16,7 +16,9 @@ from libflagship.mqttapi import AnkerMQTTBaseClient
 
 
 def _client():
-    return AnkerMQTTBaseClient("SN1", mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), b"0" * 16)
+    return AnkerMQTTBaseClient(
+        "SN1", mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), b"0" * 16
+    )
 
 
 def test_close_releases_the_socket_pair_at_once():
@@ -61,6 +63,13 @@ def test_repeated_reconnects_leave_no_descriptors_behind():
     import gc
     import os
 
+    import pytest
+
+    if not os.path.isdir("/proc/self/fd"):
+        pytest.skip(
+            "counts descriptors through /proc (Linux); the socket-pair test covers the rest"
+        )
+
     def open_fds():
         return len(os.listdir("/proc/self/fd"))
 
@@ -70,8 +79,10 @@ def test_repeated_reconnects_leave_no_descriptors_behind():
         for _ in range(20):
             client = _client()
             client._mqtt.loop(timeout=0)  # paho creates its wake-up socket pair here
-            assert client._mqtt._sockpairR is not None
+            pair = (client._mqtt._sockpairR, client._mqtt._sockpairW)
+            assert None not in pair
             client.close()
+            assert all(s.fileno() == -1 for s in pair)
             del client
         assert open_fds() - before <= 1
     finally:
