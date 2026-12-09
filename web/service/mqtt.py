@@ -1095,8 +1095,11 @@ class MqttQueue(Service):
         if not keep_ha and getattr(self, "_ha", None) is not None:
             self._ha.stop()
         if hasattr(self, "client"):
+            # close(), not only disconnect(): it also releases the paho client's sockets, which
+            # otherwise stay open until garbage collection, two per reconnect.
             try:
-                self.client.disconnect()
+                close = getattr(self.client, "close", None) or self.client.disconnect
+                close()
             except Exception as exc:
                 log.debug(f"MQTT disconnect failed: {exc}")
             del self.client
