@@ -1072,6 +1072,13 @@ class MqttQueue(Service):
                     self._handle_notification(obj)
                 self._print_state_event.set()
 
+    def worker_abandon(self):
+        """A watchdog restart was cancelled during its delay: worker_stop() kept the Home
+        Assistant bridge for the restart, and no start will follow, so stop it now."""
+        ha = getattr(self, "_ha", None)
+        if ha is not None:
+            ha.stop()
+
     def worker_stop(self):
         if getattr(self, "_timelapse", None):
             self._timelapse.handle_mqtt_service_stopped()
