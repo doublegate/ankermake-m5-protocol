@@ -33,7 +33,7 @@ needed for timelapse.
 
 | | |
 |---|---|
-| **Latest release** | [v1.13.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.1): quiet handling of a switched-off printer; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
+| **Latest release** | [v1.13.2](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.2): service restarts that wait disconnected and keep live streams open; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
 | **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to. GitHub lists this repository as forked from anselor's, its historical parent |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
