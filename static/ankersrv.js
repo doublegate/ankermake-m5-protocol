@@ -1,10 +1,5 @@
 $(function () {
     /**
-     * Updates the Copywrite year on document ready
-     */
-    $("#copyYear").text(new Date().getFullYear());
-
-    /**
      * Redirect page when modal dialog is shown
      */
     var popupModal = document.getElementById("popupModal");
