@@ -13,6 +13,27 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-11
+
+**1.14.0, the modernization release** (OctoPrint-RPi phase 4). It contains everything in
+1.14.0-rc.1 (below) and 1.13.3, plus the two fixes in this section.
+
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15, and
+  an armv7 job installs the locked dependencies on the Raspberry Pi's architecture.
+- Every dependency is pinned with hashes in `requirements.lock`; paho-mqtt 2.2.0 with its
+  version 2 callback API; front-end libraries on stable releases; the container builds on
+  `python:3.13` over Debian 13 and runs hardened.
+- Security: a kept secret stays with its destination (changing the Apprise, Home Assistant MQTT
+  or Home Assistant URL target needs the secret again), and internal video tokens are single-use.
+- Audit findings BUG-19 (unsafe media file names) and BUG-21 (history and filament stores on an
+  unwritable disk) fixed, with the sprint 2.9 follow-ups.
+
+Validated on the reference Raspberry Pi 3B (Raspberry Pi OS trixie, Python 3.13.5): a soak from
+2026-12-08 with no errors and no restarts, and a print day on 2026-12-11 (live status, camera,
+light, snapshot, 20 and 50 MiB slicer uploads, upload and print, history, timelapse). No code
+change came out of the print day; the one blocker it found was in the deployment's firewall
+rule (OctoPrint-RPi).
+
 ### Fixed
 
 - **A restore can no longer hang.** Restoring a backup into a database another connection is
