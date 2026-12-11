@@ -82,6 +82,39 @@ A pre-release: 1.15.0 follows 1.14.0.
   packet was rescheduled from its old deadline. Each due packet now goes out once per poll and
   is due again one interval later.
 
+## [1.14.0] - 2026-12-11
+
+**1.14.0, the modernization release** (OctoPrint-RPi phase 4). It contains everything in
+1.14.0-rc.1 (below) and 1.13.3, plus the two fixes in this section.
+
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15, and
+  an armv7 job installs the locked dependencies on the Raspberry Pi's architecture.
+- Every dependency is pinned with hashes in `requirements.lock`; paho-mqtt 2.2.0 with its
+  version 2 callback API; front-end libraries on stable releases; the container builds on
+  `python:3.13` over Debian 13 and runs hardened.
+- Security: a kept secret stays with its destination (changing the Apprise, Home Assistant MQTT
+  or Home Assistant URL target needs the secret again), and internal video tokens are single-use.
+- Audit findings BUG-19 (unsafe media file names) and BUG-21 (history and filament stores on an
+  unwritable disk) fixed, with the sprint 2.9 follow-ups.
+
+Validated on the reference Raspberry Pi 3B (Raspberry Pi OS trixie, Python 3.13.5): a soak from
+2026-12-08 with no errors and no restarts, and a print day on 2026-12-11 (live status, camera,
+light, snapshot, 20 and 50 MiB slicer uploads, upload and print, history, timelapse). No code
+change came out of the print day; the one blocker it found was in the deployment's firewall
+rule (OctoPrint-RPi).
+
+### Fixed
+
+- **A restore can no longer hang.** Restoring a backup into a database another connection is
+  reading (rollback-journal mode) made SQLite's backup retry forever, holding the backup lock
+  so that later exports, restores and manual saves waited too. The copy now gives up after the
+  same 10 s as the lock check before it, with "database is locked", and leaves the database
+  as it was.
+- **A redirected Apprise notification is not reported as sent.** Redirects are not followed
+  (SSRF hardening, 1.12.0), but the HTTP library counts a 3xx as success: such notifications
+  were reported as delivered, and a redirected attachment was attached as its redirect page.
+  Both now fail with "redirect not followed".
+
 ## [1.14.0-rc.1] - 2026-12-08
 
 First release candidate of 1.14.0, the modernization release (OctoPrint-RPi phase 4): Python
