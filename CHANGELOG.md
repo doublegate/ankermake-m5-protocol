@@ -13,6 +13,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed
+
+- **The web footer shows the release.** It reads "ankerctl v1.15.0-rc.1 — Copyright ©2026 —
+  DoubleGate" (the version spelled as the release tag), with "ankerctl" linking to this
+  repository, above the credit to the original Ankermgmt team. The version lives in
+  `cli/version.py` as well as `pyproject.toml`, because the Docker image and the native bundles do
+  not ship `pyproject.toml`; a test fails if the two disagree.
+
 ## [1.15.0-rc.1] - 2026-12-09
 
 First release candidate of 1.15.0, the performance release (OctoPrint-RPi phase 5), on top of

@@ -260,6 +260,7 @@ import cli.countrycodes
 import cli.mqtt
 import cli.redact  # noqa: E402 -- the module's late import block (see above)
 import cli.util
+import cli.version  # noqa: E402 -- the module's late import block (see above)
 import libflagship.httpapi
 import libflagship.logincache
 import web.camera
@@ -3707,6 +3708,11 @@ def _reload_url():
 @app.context_processor
 def _inject_reload_url():
     return {"reload_url": _reload_url}
+
+
+@app.context_processor
+def _inject_ankerctl_version():
+    return {"ankerctl_version": cli.version.display_version()}
 
 
 def _reinit_databases():
