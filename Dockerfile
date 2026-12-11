@@ -1,11 +1,12 @@
 # First stage: build environment
-FROM python:3.11-bullseye AS build-env
+# Base images pinned by digest (multi-arch index); Dependabot updates them.
+FROM python:3.13-trixie@sha256:80f8a540be36b8fb1251fea043e42ce01539c45232e5d7b032d79f9b0dcb3efc AS build-env
 
 COPY .docker-os-detect /tmp/docker-os-detect
 RUN sh /tmp/docker-os-detect
 
-# Copy the requirements file
-COPY requirements.txt .
+# Copy the lock file: every runtime package at the version CI tested
+COPY requirements.lock .
 
 # Disable warning about running as "root"
 ENV PIP_ROOT_USER_ACTION=ignore
@@ -13,12 +14,16 @@ ENV PIP_ROOT_USER_ACTION=ignore
 # Disable caching - we just want the output
 ENV PIP_NO_CACHE_DIR=1
 
-# Install the dependencies
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
+# Install the dependencies into a clean virtualenv: the runtime image then gets exactly the
+# locked packages, without the base image's own pip/setuptools left beside them.
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install -r requirements.lock && \
+    /opt/venv/bin/python -m pip uninstall -y -q setuptools pip
+# pip and setuptools are install-time tools (pinned in the lock for CI and the Pi); ankerctl never
+# imports them, so the runtime image ships without them and without the code they vendor.
 
 # Second stage: runtime environment
-FROM python:3.11-slim
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Set the working directory to /app
 WORKDIR /app
@@ -36,7 +41,9 @@ RUN groupadd -g ${GID} ankerctl && \
     mkdir -p /home/ankerctl/.config/ankerctl && \
     chown -R ankerctl:ankerctl /home/ankerctl
 
+# Security updates on top of the pinned base, then the two runtime packages.
 RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends ffmpeg gosu && \
     rm -rf /var/lib/apt/lists/*
 
@@ -51,8 +58,13 @@ COPY --chown=ankerctl:ankerctl static /app/static/
 COPY --chown=ankerctl:ankerctl libflagship /app/libflagship/
 COPY --chown=ankerctl:ankerctl cli /app/cli/
 
-# Copy the installed dependencies from the build environment
-COPY --from=build-env /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
+# The base image's own pip is never used at runtime, and the libraries it vendors (urllib3,
+# msgpack, an old setuptools) only add scanner findings: remove it.
+RUN /usr/local/bin/python3 -m pip uninstall -y -q pip
+
+# The virtualenv from the build stage; its python3 comes first on PATH
+COPY --from=build-env /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 STOPSIGNAL SIGINT
 

@@ -9,11 +9,10 @@ import stat
 import zipfile
 
 import pytest
-
-import cli.backup as backup
-
 from test_backup_hardening import FILAMENT_SCHEMA, HISTORY_SCHEMA, _count, _real_db
 from test_config_backup import _config, _manager
+
+import cli.backup as backup
 
 
 @pytest.fixture

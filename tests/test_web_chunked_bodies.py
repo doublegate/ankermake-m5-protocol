@@ -4,21 +4,28 @@ import io
 
 import pytest
 import werkzeug.wrappers.request
-
-from test_web_backup import EXPORT, IMPORT, _auth, web  # noqa: F401
+from test_web_backup import EXPORT, IMPORT, _auth, backup_web
 from test_web_manual_config import MANUAL
 
 
+@pytest.fixture
+def web(tmp_path):
+    with backup_web(tmp_path) as env:
+        yield env
+
+
 def _chunked(client, url, body, content_type):
-    return client.post(url, input_stream=io.BytesIO(body),
-                       headers={**_auth(), "Content-Type": content_type, "Transfer-Encoding": "chunked"})
+    return client.post(
+        url,
+        input_stream=io.BytesIO(body),
+        headers={**_auth(), "Content-Type": content_type, "Transfer-Encoding": "chunked"},
+    )
 
 
 @pytest.fixture
 def no_parsing(monkeypatch):
     for attr in ("form", "files"):
-        monkeypatch.setattr(werkzeug.wrappers.request.Request, attr,
-                            property(lambda self: pytest.fail("body parsed")))
+        monkeypatch.setattr(werkzeug.wrappers.request.Request, attr, property(lambda self: pytest.fail("body parsed")))
 
 
 @pytest.mark.parametrize("url", [EXPORT, MANUAL])
@@ -36,12 +43,14 @@ def test_chunked_import_is_refused_unparsed(web, no_parsing):
 def test_request_limit_is_set_before_the_form_is_read(web, monkeypatch):
     """Defense in depth: Werkzeug itself enforces the per-request limit while reading."""
     import web as web_module
+
     seen = {}
     real = web_module._small_form_too_large
 
     def spy():
         result = real()
         from flask import request
+
         seen["limit"] = request.max_content_length
         return result
 

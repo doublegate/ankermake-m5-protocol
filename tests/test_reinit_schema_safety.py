@@ -4,8 +4,11 @@ import atexit
 import logging
 import sqlite3
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
+from test_security_validation import _install_security_state, _restore_security_state
+from test_web_backup import PASSPHRASE, _export, _post_import, backup_web
 
 import web
 from web import app
@@ -13,8 +16,11 @@ from web.lib.service import ServiceManager
 from web.service.filament import FilamentStore
 from web.service.history import PrintHistory
 
-from test_security_validation import _install_security_state, _restore_security_state
-from test_web_backup import PASSPHRASE, _export, _post_import, web as web_client  # noqa: F401
+
+@pytest.fixture
+def web_client(tmp_path):
+    with backup_web(tmp_path) as env:
+        yield env
 
 
 @pytest.fixture(params=["history", "filament"])
@@ -35,6 +41,7 @@ def _works(store):
 def test_failed_open_keeps_the_old_connection_and_raises(store, monkeypatch):
     def locked():
         raise sqlite3.OperationalError("database is locked")
+
     monkeypatch.setattr(store, "_open_connection", locked)
     with pytest.raises(sqlite3.OperationalError):
         store.reinit_schema()
@@ -87,8 +94,9 @@ def _with_services(tmp_path, filaments, histories):
 
 def test_shared_history_db_is_migrated_once_and_siblings_reconnect(tmp_path):
     events = []
-    state = _with_services(tmp_path, _Store("f.db", events),
-                           [_Store("h.db", events), _Store("h.db", events), _Store("h.db", events)])
+    state = _with_services(
+        tmp_path, _Store("f.db", events), [_Store("h.db", events), _Store("h.db", events), _Store("h.db", events)]
+    )
     try:
         assert web._reinit_databases() == []
     finally:
@@ -104,7 +112,7 @@ def test_reinit_failures_are_returned_and_logged(tmp_path, caplog):
             failures = web._reinit_databases()
     finally:
         _restore_security_state(*state)
-    assert len(failures) == 1 and "filament" in failures[0].lower() or "f.db" in failures[0]
+    assert (len(failures) == 1 and "filament" in failures[0].lower()) or "f.db" in failures[0]
     assert ("h.db", True) in events  # one failure does not stop the others
     assert "Re-initialising" in caplog.text
 
@@ -156,7 +164,7 @@ def test_reload_re_inits_between_stop_and_start(tmp_path, monkeypatch):
     state = _install_security_state(tmp_path)
 
     class Svc:
-        svcs = {}
+        svcs: ClassVar[dict] = {}
 
         def __contains__(self, name):
             return False
@@ -184,8 +192,9 @@ def test_reload_re_inits_between_stop_and_start(tmp_path, monkeypatch):
 def test_import_re_inits_right_after_the_restore(web_client, monkeypatch):
     blob = _export(web_client).data
     seen = []
-    monkeypatch.setattr(web, "_reinit_databases",
-                        lambda: seen.append(web_client.manager.config_path("default").exists()) or [])
+    monkeypatch.setattr(
+        web, "_reinit_databases", lambda: seen.append(web_client.manager.config_path("default").exists()) or []
+    )
     resp = _post_import(web_client, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     assert resp.status_code == 200
     assert seen == [True]

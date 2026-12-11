@@ -3,7 +3,6 @@ import queue
 import subprocess
 import tempfile
 import threading
-from urllib.parse import quote
 
 import cli.model
 
@@ -270,9 +269,12 @@ def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_
     last_stderr = ""
     scale_filter = _scale_filter(scale)
     for hint_args in attempts:
+        # A callable gives fresh arguments per ffmpeg process: the internal /video token in
+        # them is single-use (T-02.9-02), so a retry cannot reuse the first attempt's.
+        attempt_input_args = input_args() if callable(input_args) else input_args
         cmd = [ffmpeg_path, "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", FFMPEG_NETWORK_PROTOCOLS]
-        if input_args:
-            cmd.extend(input_args)
+        if attempt_input_args:
+            cmd.extend(attempt_input_args)
         cmd.extend(hint_args)
         cmd.extend(["-i", input_url, "-frames:v", "1"])
         if scale_filter:
@@ -293,6 +295,13 @@ def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_
     except OSError:
         pass
     raise CameraCaptureError(_scrub_url_credentials(last_stderr) or "Snapshot capture failed")
+
+
+def _header_args(extra_headers):
+    """ffmpeg ``-headers`` arguments; for a callable (a token factory), new ones per process."""
+    if callable(extra_headers):
+        return lambda: ["-headers", extra_headers()]
+    return ["-headers", extra_headers] if extra_headers else None
 
 
 def _external_input_url(camera_settings):
@@ -500,7 +509,7 @@ def _capture_camera_snapshot_to_file(
     timeout=30,
     for_timelapse=False,
     scale=None,
-    extra_headers: str | None = None,
+    extra_headers=None,  # str, or a callable giving a fresh header per ffmpeg run
 ):
     effective_source = (camera_settings or {}).get("effective_source")
     if effective_source == CAMERA_SOURCE_PRINTER:
@@ -515,7 +524,7 @@ def _capture_camera_snapshot_to_file(
             input_url,
             output_path,
             timeout=timeout,
-            input_args=["-headers", extra_headers] if extra_headers else None,
+            input_args=_header_args(extra_headers),
             format_hint="h264",
             scale=scale,
         )

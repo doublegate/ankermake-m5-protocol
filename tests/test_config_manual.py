@@ -24,8 +24,18 @@ USER_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
 
 def _valid(**overrides):
-    fields = dict(sn=SN, mqtt_key=MQTT_KEY_HEX, p2p_duid=DUID, p2p_key=P2P_KEY, ip_addr="192.168.1.50",
-                  user_id=USER_ID, email="me@example.com", region="eu", name="", model="M5C")
+    fields = dict(
+        sn=SN,
+        mqtt_key=MQTT_KEY_HEX,
+        p2p_duid=DUID,
+        p2p_key=P2P_KEY,
+        ip_addr="192.168.1.50",
+        user_id=USER_ID,
+        email="me@example.com",
+        region="eu",
+        name="",
+        model="M5C",
+    )
     fields.update(overrides)
     return build_manual_config(**fields)
 
@@ -51,8 +61,14 @@ def test_builds_a_complete_config_without_network(monkeypatch):
 
 
 def test_inputs_are_normalised():
-    cfg = _valid(sn=" ak7zrm2a12345678 ", mqtt_key=MQTT_KEY_HEX.upper(), p2p_duid="euprakm-012345-abcde",
-                 model="v8111", region="US", ip_addr="")
+    cfg = _valid(
+        sn=" ak7zrm2a12345678 ",
+        mqtt_key=MQTT_KEY_HEX.upper(),
+        p2p_duid="euprakm-012345-abcde",
+        model="v8111",
+        region="US",
+        ip_addr="",
+    )
     assert cfg.printers[0].sn == SN
     assert cfg.printers[0].p2p_duid == DUID
     assert cfg.printers[0].model == "V8111"
@@ -65,16 +81,36 @@ def test_account_fields_are_optional():
     assert cfg.account.user_id == "" and cfg.account.email == ""
 
 
-@pytest.mark.parametrize("field, value", [
-    ("sn", ""), ("sn", "AK7-ZRM2"), ("sn", "SHORT"),
-    ("mqtt_key", ""), ("mqtt_key", "zz" * 32), ("mqtt_key", "00" * 31), ("mqtt_key", "0" * 63),
-    ("p2p_duid", "EUPRAKM012345ABCDE"), ("p2p_duid", "EUPRAKM-12345-ABCDE"), ("p2p_duid", "TOOLONGX-012345-ABCDE"),
-    ("p2p_key", ""), ("p2p_key", "has space in it"), ("p2p_key", "short"),
-    ("ip_addr", "printer.local"), ("ip_addr", "0.0.0.0"), ("ip_addr", "255.255.255.255"),
-    ("ip_addr", "224.0.0.1"), ("ip_addr", "127.0.0.1"), ("ip_addr", "fe80::1"),
-    ("user_id", "bad id"), ("email", "not-an-email"), ("region", "cn"), ("model", "X1"),
-    ("name", "bad\nname"), ("name", "x" * 65),
-])
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("sn", ""),
+        ("sn", "AK7-ZRM2"),
+        ("sn", "SHORT"),
+        ("mqtt_key", ""),
+        ("mqtt_key", "zz" * 32),
+        ("mqtt_key", "00" * 31),
+        ("mqtt_key", "0" * 63),
+        ("p2p_duid", "EUPRAKM012345ABCDE"),
+        ("p2p_duid", "EUPRAKM-12345-ABCDE"),
+        ("p2p_duid", "TOOLONGX-012345-ABCDE"),
+        ("p2p_key", ""),
+        ("p2p_key", "has space in it"),
+        ("p2p_key", "short"),
+        ("ip_addr", "printer.local"),
+        ("ip_addr", "0.0.0.0"),  # noqa: S104 -- an invalid value the validator must refuse
+        ("ip_addr", "255.255.255.255"),
+        ("ip_addr", "224.0.0.1"),
+        ("ip_addr", "127.0.0.1"),
+        ("ip_addr", "fe80::1"),
+        ("user_id", "bad id"),
+        ("email", "not-an-email"),
+        ("region", "cn"),
+        ("model", "X1"),
+        ("name", "bad\nname"),
+        ("name", "x" * 65),
+    ],
+)
 def test_each_field_is_validated_without_echoing_the_value(field, value):
     with pytest.raises(ManualConfigError) as err:
         _valid(**{field: value})
@@ -134,12 +170,12 @@ def test_cli_manual_confirms_before_replacing_and_keeps_old_state(env):
     with env.manager.modify() as cfg:
         cfg.upload_rate_mbps = 25
 
-    refused = _run(BASE + ["--name", "New"], input=PROMPTS + "n\n")
+    refused = _run([*BASE, "--name", "New"], input=PROMPTS + "n\n")
     assert refused.exit_code != 0
     with env.manager.open() as cfg:
         assert cfg.printers[0].name == "M5"
 
-    result = _run(BASE + ["--name", "New"], input=PROMPTS + "y\n")
+    result = _run([*BASE, "--name", "New"], input=PROMPTS + "y\n")
     assert result.exit_code == 0, result.output
     with env.manager.open() as cfg:
         assert cfg.printers[0].name == "New"

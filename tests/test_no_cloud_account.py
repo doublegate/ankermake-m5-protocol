@@ -11,6 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from test_config_backup import _config as _cloud_config
+from test_config_manual import DUID, MQTT_KEY_HEX, P2P_KEY, SN, USER_ID
+from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 import cli.config
 import cli.model
@@ -21,14 +24,17 @@ from cli.model import Account, Config, Printer
 from web import app
 from web.service.video import VideoQueue
 
-from test_config_manual import DUID, MQTT_KEY_HEX, P2P_KEY, SN, USER_ID
-from test_config_backup import _config as _cloud_config
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
-
 
 def _manual(user_id="", email=""):
-    return cli.config.build_manual_config(sn=SN, mqtt_key=MQTT_KEY_HEX, p2p_duid=DUID, p2p_key=P2P_KEY,
-                                          ip_addr="192.168.1.50", user_id=user_id, email=email)
+    return cli.config.build_manual_config(
+        sn=SN,
+        mqtt_key=MQTT_KEY_HEX,
+        p2p_duid=DUID,
+        p2p_key=P2P_KEY,
+        ip_addr="192.168.1.50",
+        user_id=user_id,
+        email=email,
+    )
 
 
 def _manager(tmp_path, cfg):
@@ -61,6 +67,7 @@ def test_config_show_marks_the_missing_cloud_account():
 def test_unreachable_cloud_is_reported_as_such(monkeypatch, call):
     def offline(*args, **kwargs):
         raise requests.exceptions.ConnectionError("Failed to resolve host")
+
     monkeypatch.setattr(cli.config, "fetch_config_by_login", offline)
     monkeypatch.setattr(cli.config, "import_config_from_server", offline)
     with pytest.raises(web.config.ConfigImportError, match="requires the AnkerMake cloud"):
@@ -89,6 +96,7 @@ def test_mqtt_open_explains_missing_broker_credentials(caplog):
         yield cfg
 
     import unittest.mock
+
     with unittest.mock.patch.object(cli.mqtt, "AnkerMQTTBaseClient", FakeClient), caplog.at_level(logging.WARNING):
         cli.mqtt.mqtt_open(SimpleNamespace(open=open_cfg), 0, insecure=False)
     assert opened
@@ -138,7 +146,9 @@ def test_setup_tab_has_no_cloud_notice_with_a_cloud_account(tmp_path):
 
 def test_cli_config_show_marks_the_missing_cloud_account(tmp_path, monkeypatch):
     from click.testing import CliRunner
+
     import ankerctl
+
     manager = _manager(tmp_path, _manual())
     monkeypatch.setattr("ankerctl.cli.config.configmgr", lambda: manager)
     monkeypatch.setattr("ankerctl.cli.logfmt.setup_logging", lambda level, log_dir=None: None)

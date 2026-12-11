@@ -13,6 +13,139 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-11
+
+**1.14.0, the modernization release** (OctoPrint-RPi phase 4). It contains everything in
+1.14.0-rc.1 (below) and 1.13.3, plus the two fixes in this section.
+
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15, and
+  an armv7 job installs the locked dependencies on the Raspberry Pi's architecture.
+- Every dependency is pinned with hashes in `requirements.lock`; paho-mqtt 2.2.0 with its
+  version 2 callback API; front-end libraries on stable releases; the container builds on
+  `python:3.13` over Debian 13 and runs hardened.
+- Security: a kept secret stays with its destination (changing the Apprise, Home Assistant MQTT
+  or Home Assistant URL target needs the secret again), and internal video tokens are single-use.
+- Audit findings BUG-19 (unsafe media file names) and BUG-21 (history and filament stores on an
+  unwritable disk) fixed, with the sprint 2.9 follow-ups.
+
+Validated on the reference Raspberry Pi 3B (Raspberry Pi OS trixie, Python 3.13.5): a soak from
+2026-12-08 with no errors and no restarts, and a print day on 2026-12-11 (live status, camera,
+light, snapshot, 20 and 50 MiB slicer uploads, upload and print, history, timelapse). No code
+change came out of the print day; the one blocker it found was in the deployment's firewall
+rule (OctoPrint-RPi).
+
+### Fixed
+
+- **A restore can no longer hang.** Restoring a backup into a database another connection is
+  reading (rollback-journal mode) made SQLite's backup retry forever, holding the backup lock
+  so that later exports, restores and manual saves waited too. The copy now gives up after the
+  same 10 s as the lock check before it, with "database is locked", and leaves the database
+  as it was.
+- **A redirected Apprise notification is not reported as sent.** Redirects are not followed
+  (SSRF hardening, 1.12.0), but the HTTP library counts a 3xx as success: such notifications
+  were reported as delivered, and a redirected attachment was attached as its redirect page.
+  Both now fail with "redirect not followed".
+
+## [1.14.0-rc.1] - 2026-12-08
+
+First release candidate of 1.14.0, the modernization release (OctoPrint-RPi phase 4): Python
+3.13 or newer, every dependency locked and tested on the Raspberry Pi's armv7, front-end
+libraries on stable releases, a hardened container, and the audit findings BUG-19 and BUG-21.
+It contains everything in 1.13.3. A pre-release: staged on the reference Pi before 1.14.0.
+
+### Security
+
+- **A kept secret stays with its destination.** Changing the Apprise server, the Home
+  Assistant MQTT host or port, or the Home Assistant URL now needs the matching secret entered
+  again; before, posting the masked value kept the stored secret and sent it to the new host.
+- **Internal video tokens are single-use.** The token internal ffmpeg readers send to `/video`
+  is visible in their command line; each reader now gets its own token, spent by its one
+  connection and expiring after 60 s, instead of one token for the life of ankerctl. Each
+  snapshot attempt gets a fresh one, and the log redactor replaces any
+  `X-Ankerctl-Internal-Video` header value.
+
+### Changed
+
+- This line now contains 1.12.0 and 1.13.0 (merged from `main`). The merge keeps the ruff
+  ratchet clean (new files formatted, reasoned `noqa` for deliberate patterns, baseline 612 to
+  609) and pins `docker/login-action` 4.8.0 by commit SHA. A test that upstream's label fix
+  had added under an existing name, hiding the original (and its catalog check), is removed.
+- paho-mqtt 2.2.0 with its callback API version 2 for the printer and Home Assistant MQTT
+  clients (the version 1 API is deprecated); connection failures now name the MQTT reason
+  (for example "Not authorized") instead of a bare number.
+- **Breaking: Python 3.13 or newer is required** (was 3.10). CI tests 3.13, 3.14 and 3.15;
+  `ankerctl.py` refuses older interpreters with a clear message. Upgrade path: Debian 13
+  (trixie), Ubuntu 25.04 and Fedora 41 ship 3.13; elsewhere install it with uv or pyenv. The
+  Docker image now builds and runs on `python:3.13` over Debian 13 (was 3.11 over Debian 11
+  for the build stage), with ffmpeg 7.1.
+- Dependencies: pip 26.3, pycryptodomex 3.24.2, click 8.5.1, platformdirs 4.14.9 (needs
+  3.11+, the reason it was held back), setuptools 84.2.1, pytest 9.2.0. `user-agents` is
+  removed: nothing used it any more.
+- CI (sprint 4.2): an **armv7** job installs `requirements.lock` with prebuilt wheels only
+  (piwheels, then PyPI) in `python:3.13-slim-trixie` under QEMU and runs the tests, on pushes,
+  pull requests and weekly, so a missing wheel for the Raspberry Pi shows up before deployment.
+  ruff is configured in `pyproject.toml` and enforced by a ratchet (`scripts/ruff_ratchet.py`,
+  `ruff-baseline.json`): no new findings and no newly unformatted files, while the existing ones
+  may only go down. Every GitHub Action is pinned to a commit SHA (version in a comment), and
+  Dependabot also watches the Docker base images. Dependabot cannot regenerate
+  `requirements.lock`: after its pip updates, run `make lock`.
+- Container (sprint 4.3): a `.dockerignore` allowlist keeps everything but the copied sources out
+  of the build context (a local `.env` with secrets included); base images are pinned by digest;
+  the build applies Debian security updates and installs `requirements.lock` into a virtualenv,
+  shipping neither pip nor setuptools; the entrypoint also gives the config volume to the
+  `ankerctl` user (a bind mount owned by another UID could not be written); both compose files
+  build `ankerctl:local` from the checkout (they named upstream's image) and run with
+  `no-new-privileges` and only `DAC_READ_SEARCH`/`CHOWN`/`SETUID`/`SETGID`; CI scans the image with Trivy and
+  fails on any fixable HIGH or CRITICAL vulnerability.
+- `requirements.lock` pins every runtime package, transitive ones included (uv, universal,
+  Python 3.13+). CI, the Docker image and the release bundles install from it, and CI fails when
+  it no longer matches `requirements.txt` (`make lock` regenerates it, `make lock-check`
+  verifies). CI and the release workflow now take pytest's pin from `requirements-dev.txt`
+  (they had a stale 8.4.2) and no longer upgrade pip unpinned.
+- Dependencies: `tinyec` and `crcmod` are gone (both unmaintained, and neither has prebuilt
+  wheels for 64-bit ARM). The login ECDH now uses pycryptodomex's `ECC` and `key_agreement`,
+  and the PPPP CRC-16/XMODEM the standard library's `binascii.crc_hqx`; golden vectors recorded
+  from the old implementations keep both byte-identical (`tests/test_crypto_vectors.py`).
+- Front-end libraries: Bootstrap 5.3.0-alpha3 → 5.3.9 (stable), Bootstrap Icons 1.10.5 →
+  1.13.2, Chart.js 4.4.4 → 4.6.3, cash-dom 8.1.4 → 8.1.5, JMuxer 2.0.5 → 2.1.4 (the cash and
+  JMuxer versions were identified by checksum). `static/vendor/MANIFEST.json` records each
+  package's npm tarball, registry integrity value, licence and the sha256 of every committed
+  file; `tests/test_vendor_manifest.py` enforces it. The layout is unchanged; body text in the
+  dark theme is brighter (Bootstrap's final 5.3 colours, contrast about 12.7:1 instead of 8:1).
+- Development: the code generator is pinned in `requirements-codegen.txt` (transwarp at tag
+  0.12.0 from GitHub, the same commit as the `transwarp/` submodule, plus Mako and lxml,
+  which transwarp needs but does not declare). `make install-tools` installs it. Do not
+  install `transwarp` from PyPI: that name belongs to an unrelated project.
+
+### Fixed
+
+- **A restart cancelled by a stop never reads as stopped before its cleanup.** A service
+  restarting itself now goes from stopping straight to starting, so `await_stopped()` (used by
+  service replacement and restart-all) cannot return before the Home Assistant bridge kept for
+  the restart is released. (The same window, one loop iteration wide, exists in 1.13.2.)
+- **Odd print names no longer break timelapses** (BUG-19). Capture, snapshot and video names
+  now take the last path component across `/` and `\`, drop `..` (such videos could not be
+  downloaded or deleted) and stay within 120 bytes of UTF-8 (long CJK names hit
+  `ENAMETOOLONG`); the G-code archive name is capped the same way. The video list is newest
+  first by modification time, not by name.
+- **A database that cannot be opened no longer stops ankerctl** (BUG-21). With a read-only or
+  full disk, print history and filament profiles now run in memory, with an error in the log,
+  instead of stopping the MQTT service or the web server at startup; the files on disk are
+  left untouched.
+- **Requests without an MQTT service answer 503, not 500** (BUG-21), `/ws/ctrl` ignores JSON
+  that is not an object instead of crashing, and the camera integration offers per-source
+  stream URLs again when an external camera is configured (it read a key that never exists).
+- **SQLite connections are always closed.** A store opened over a corrupt file left its
+  failed connection to the garbage collector (now closed right after the files are
+  quarantined, so the preserved `-wal` file is untouched), `init_schema()` reopened over a
+  live connection, and a second `webserver()` call replaced the filament store without
+  closing it. If that reopen fails, the working connection stays in use, and a connection
+  the corruption path already closed is never put back (the store then reports itself
+  closed). Python 3.13 reports such leaks as `ResourceWarning`; the test suite now runs with
+  no warnings at all.
+- **The Python version check compares whole versions.** It compared major and minor
+  separately, so a future 4.0 would have been rejected as older than 3.13.
+
 ## [1.13.3] - 2026-12-08
 
 From the reference Pi running 1.13.2 overnight with the printer switched off.

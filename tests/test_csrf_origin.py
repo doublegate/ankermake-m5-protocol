@@ -8,10 +8,9 @@ origin; WebSockets are authenticated before the upgrade.  Clients that send ``X-
 """
 
 import pytest
+from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 from web import app
-
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 TARGET = "/api/settings/timelapse"  # 400 for this payload once past the checks
 

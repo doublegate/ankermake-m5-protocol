@@ -1,0 +1,57 @@
+name: armv7
+
+# The reference host is a Raspberry Pi 3B on Raspberry Pi OS trixie (32-bit, armhf, Python 3.13).
+# This job installs requirements.lock there, prebuilt wheels only (piwheels, then PyPI), and runs
+# the test suite under QEMU, so a dependency without an armv7 wheel fails here and not on the Pi.
+
+on:
+  push:
+    branches:
+      - main
+      - "dev/**"
+  pull_request:
+    branches:
+      - main
+      - "dev/**"
+  schedule:
+    - cron: "17 5 * * 1"  # weekly: catches upstream wheel changes without a commit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: armv7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  armv7:
+    name: Tests on armv7 (Python 3.13, trixie)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm
+
+      - name: Install from the lock (wheels only) and run the tests
+        run: |
+          pytest_pin="$(grep '^pytest==' requirements-dev.txt)"
+          docker run --rm --platform linux/arm/v7 \
+            -v "$PWD:/src" -w /src \
+            -e PIP_ROOT_USER_ACTION=ignore -e PIP_DISABLE_PIP_VERSION_CHECK=1 \
+            python:3.13-slim-trixie \
+            sh -euc "
+              uname -m
+              python3 --version
+              pip install --only-binary=:all: \
+                --index-url https://www.piwheels.org/simple \
+                --extra-index-url https://pypi.org/simple \
+                -r requirements.lock '$pytest_pin'
+              python3 -m pytest -q -p no:cacheprovider
+            "

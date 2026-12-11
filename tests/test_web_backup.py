@@ -1,25 +1,26 @@
 """Web API backup export and restore (T-03.2-02, T-03.2-03)."""
 
+import contextlib
 import io
 import logging
 from types import SimpleNamespace
 
 import pytest
+from test_config_backup import MQTT_KEY, P2P_KEY, PASSPHRASE, _config
+from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 import cli.backup as backup
 from cli.config import AnkerConfigManager
 from cli.model import Account, Config, Printer
 from web import app
 
-from test_config_backup import MQTT_KEY, P2P_KEY, PASSPHRASE, _config
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
-
 EXPORT = "/api/ankerctl/config/export"
 IMPORT = "/api/ankerctl/config/import"
 
 
-@pytest.fixture
-def web(tmp_path):
+@contextlib.contextmanager
+def backup_web(tmp_path):
+    """The app with a saved config and the API key set; shared by the backup test modules."""
     state = _install_security_state(tmp_path)
     root = tmp_path / "cfg"
     root.mkdir()
@@ -30,6 +31,12 @@ def web(tmp_path):
         yield SimpleNamespace(manager=manager, root=root, client=app.test_client())
     finally:
         _restore_security_state(*state)
+
+
+@pytest.fixture
+def web(tmp_path):
+    with backup_web(tmp_path) as env:
+        yield env
 
 
 def _auth():
@@ -89,7 +96,9 @@ def test_import_holds_the_restore_lock_until_the_databases_are_reopened(web, mon
     import web as web_module
 
     seen = []
-    monkeypatch.setattr(web_module, "_reinit_databases", lambda: seen.append(web_module._backup_crypto_lock.locked()) or [])
+    monkeypatch.setattr(
+        web_module, "_reinit_databases", lambda: seen.append(web_module._backup_crypto_lock.locked()) or []
+    )
     blob = _export(web).data
     resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     assert resp.status_code == 200, resp.get_json()
@@ -147,6 +156,7 @@ def test_setup_tab_has_backup_controls(web):
 
 def test_concurrent_import_gets_429(web):
     import web as web_module
+
     blob = _export(web).data
     assert web_module._backup_crypto_lock.acquire(blocking=False)
     try:

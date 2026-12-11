@@ -19,6 +19,8 @@ log = logging.getLogger("history")
 
 # Free space to keep on the archive's filesystem after storing an upload (the SD card on a Pi).
 _ARCHIVE_MIN_FREE_BYTES = 64 * 1024 * 1024
+# The archived name gets a timestamp prefix; stay well inside the 255-byte name limit.
+_ARCHIVE_NAME_MAX = 120
 
 
 _DEFAULT_RETENTION_DAYS = 90
@@ -71,6 +73,16 @@ def _elapsed_seconds(started_at, now):
     return max(0, int((now - started).total_seconds()))
 
 
+def _is_open(conn):
+    """True for a usable connection; False for None or one that has been closed."""
+    if conn is None:
+        return False
+    try:
+        return conn.total_changes >= 0  # raises ProgrammingError once the connection is closed
+    except sqlite3.ProgrammingError:
+        return False
+
+
 class PrintHistory:
     """Thread-safe SQLite print history store."""
 
@@ -83,7 +95,13 @@ class PrintHistory:
         # K-1: RLock supports nested calls; persistent connection avoids per-call open/close.
         self._lock = threading.RLock()
         self._conn = None
-        self._init_db()
+        self.degraded = None
+        try:
+            self._init_db()
+        except (sqlite3.Error, OSError) as exc:
+            # Only here, at construction: a running store keeps its working connection when a
+            # later reopen fails (init_schema() restores it).
+            self._run_in_memory(exc)
 
     @staticmethod
     def _normalize_printer_index(printer_index):
@@ -108,6 +126,7 @@ class PrintHistory:
         """
         db_path = os.fspath(self._db_path)
         if db_path == ":memory:" or not is_corruption(exc):
+            self._close_failed_connection()
             raise exc
         if self._conn is not None:
             try:
@@ -116,6 +135,7 @@ class PrintHistory:
                 pass
             self._conn = None
         quarantine_database(db_path, "History")
+        self._close_failed_connection()
 
     def _open_connection(self):
         """Open (or reopen) the persistent SQLite connection."""
@@ -133,12 +153,24 @@ class PrintHistory:
             conn.commit()
         except BaseException as exc:
             # A half-opened connection must not leak on a transient error ("database is
-            # locked"). On corruption it stays open until quarantine: closing it would let
-            # SQLite discard the -wal file the quarantine preserves.
-            if not (isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc)):
+            # locked"). On corruption, close it only after the files are quarantined: closing
+            # it first lets SQLite delete the -wal file the quarantine must keep (see
+            # _recreate_db_after_corruption).
+            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
+                self._failed_conn = conn
+            else:
                 conn.close()
             raise
         return conn
+
+    def _close_failed_connection(self):
+        conn = getattr(self, "_failed_conn", None)
+        self._failed_conn = None
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def reinit_schema(self, migrate=True):
         """Re-run schema creation and migrations on a fresh connection, then swap it in.
@@ -173,6 +205,28 @@ class PrintHistory:
             self._conn = self._open_connection()
             self._conn.executescript(_SCHEMA)
             self._migrate_schema(self._conn)
+
+    def _run_in_memory(self, exc):
+        """Keep ankerctl running when the database cannot be opened (BUG-21).
+
+        A read-only or full disk used to stop the MQTT service at startup, taking printer
+        control with it. History is kept in memory instead, and the file is left untouched.
+        """
+        self._close_failed_connection()
+        if self._conn is not None:
+            with contextlib.suppress(Exception):
+                self._conn.close()
+        self.degraded = str(exc)
+        log.error(
+            "Print history %s cannot be opened (%s): history is not being saved until ankerctl "
+            "restarts with a working database",
+            os.fspath(self._db_path), exc,
+        )
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(_SCHEMA)
+        self._migrate_schema(conn)
+        self._conn = conn
 
     @contextlib.contextmanager
     def _connect(self):
@@ -301,8 +355,13 @@ class PrintHistory:
 
     @staticmethod
     def _sanitize_archive_filename(filename):
-        base = os.path.basename(str(filename or "").strip()) or "upload.gcode"
+        # Either separator: a Windows path is not a basename on Linux (BUG-19).
+        base = re.split(r"[\\/]", str(filename or "").strip())[-1] or "upload.gcode"
         safe = re.sub(r"[^A-Za-z0-9._ -]", "_", base).strip(" .")
+        if len(safe) > _ARCHIVE_NAME_MAX:
+            stem, ext = os.path.splitext(safe)
+            ext = ext[:16]
+            safe = stem[: _ARCHIVE_NAME_MAX - len(ext)].rstrip(" .") + ext
         return safe or "upload.gcode"
 
     def archive_upload(self, filename, data):
@@ -701,8 +760,26 @@ class PrintHistory:
         ).fetchone()
 
     def init_schema(self):
-        """Backward-compatible alias used by older tests and callers."""
-        self._init_db()
+        """Backward-compatible alias used by older tests and callers.
+
+        _init_db() opens a new connection. The old one is closed only once the new one is set
+        up; if that fails (for example "database is locked"), the old one stays in use and the
+        half-opened new one is closed, so nothing is left to garbage collection. The one
+        exception: when the file turned out corrupt, the corruption path has already closed
+        the old connection to quarantine the files, and a closed handle is never put back.
+        """
+        with self._lock:
+            old = self._conn
+            try:
+                self._init_db()
+            except BaseException:
+                new = self._conn
+                self._conn = old if _is_open(old) else None
+                if new is not None and new is not old:
+                    new.close()
+                raise
+            if old is not None and old is not self._conn:
+                old.close()
 
     def get_history(self, limit=50, offset=0, printer_index=None):
         """Return recent print history as list of dicts.

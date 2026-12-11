@@ -10,11 +10,10 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from test_web_helpers_and_api import FakeServices
 
 import web
 from web import app
-
-from test_web_helpers_and_api import FakeServices
 
 
 def _mqtt(count, calls):
@@ -84,8 +83,10 @@ def test_the_reconnect_button_still_resets_every_time():
 # --- the watchdog's log level -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("count, level", [(1, logging.WARNING), (3, logging.WARNING), (4, logging.WARNING),
-                                          (5, logging.INFO), (12, logging.INFO)])
+@pytest.mark.parametrize(
+    "count, level",
+    [(1, logging.WARNING), (3, logging.WARNING), (4, logging.WARNING), (5, logging.INFO), (12, logging.INFO)],
+)
 def test_a_long_silence_is_logged_once_loudly_then_quietly(count, level):
     import web.service.mqtt as mqtt_service
 
@@ -164,7 +165,9 @@ def test_a_transient_failure_is_still_a_502_and_is_retried(monkeypatch, dead_pre
     monkeypatch.setattr(web, "_fetch_remote_image", flaky)
     with app.test_request_context():
         for _ in range(2):
-            assert app.make_response(web._proxy_preview_image_response("https://h.example.invalid/p")).status_code == 502
+            assert (
+                app.make_response(web._proxy_preview_image_response("https://h.example.invalid/p")).status_code == 502
+            )
     assert len(fetches) == 2
 
 

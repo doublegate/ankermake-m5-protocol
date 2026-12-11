@@ -24,8 +24,7 @@ pip install -r requirements.txt
 > Issues that reproduce upstream are better filed with
 > [Django1982](https://github.com/Django1982/ankermake-m5-protocol/issues) directly.
 
-Requires **Python 3.10+** (3.13+ from v1.14.0). Docker installs are **Linux-only**. `ffmpeg` is
-needed for timelapse.
+Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are **Linux-only**. `ffmpeg` is needed for timelapse.
 
 ---
 
@@ -33,8 +32,8 @@ needed for timelapse.
 
 | | |
 |---|---|
-| **Latest release** | [v1.13.3](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.13.3): no socket leak on reconnects, immediate 503s during a reconnect back-off; v1.13.0 added backup and restore, setup with no cloud account, OctoPrint-compatible status |
-| **Branches** | `main`: the released 1.x line (Python 3.10+). `dev/v1.14`: v1.14.0 in progress (Python 3.13+); it merges into `main` after v1.13.0 |
+| **Latest release** | [v1.14.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0): **Python 3.13+**, locked dependencies, armv7 CI, current front-end libraries, a hardened container, BUG-19/BUG-21 fixes, single-use internal video tokens; validated on the reference Pi with a soak and a print day |
+| **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). `dev/v1.15`: v1.15.0 release candidates (performance); it merges into `main` at v1.15.0 |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
 
@@ -395,7 +394,7 @@ make check        # compileall + pytest, the same gate CI runs
 python -m pytest  # tests alone
 ```
 
-CI runs this across Python 3.10 and 3.13 plus a Docker build on every push and PR.
+CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build on every push and PR.
 
 Some of `libflagship/` is **generated, not hand-written** — `pppp.py`, `mqtt.py` and
 `amtypes.py` are produced by [`transwarp`](https://github.com/chrivers/transwarp) from

@@ -11,12 +11,10 @@ import struct
 import zipfile
 
 import pytest
+from test_config_backup import MQTT_KEY, PASSPHRASE, _config, _make_db, _manager, _members
 
 import cli.backup as backup
 from cli.config import BaseConfigManager
-
-from test_config_backup import MQTT_KEY, PASSPHRASE, _config, _make_db, _manager, _members
-
 
 HISTORY_SCHEMA = "CREATE TABLE print_history (id INTEGER PRIMARY KEY, filename TEXT)"
 FILAMENT_SCHEMA = "CREATE TABLE filaments (id INTEGER PRIMARY KEY, name TEXT)"
@@ -27,7 +25,7 @@ def _real_db(path, schema, rows=2):
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(schema)
     table = schema.split()[2]
-    conn.executemany(f"INSERT INTO {table} (id) VALUES (?)", [(i,) for i in range(1, rows + 1)])
+    conn.executemany(f"INSERT INTO {table} (id) VALUES (?)", [(i,) for i in range(1, rows + 1)])  # noqa: S608 -- fixed test table names
     conn.commit()
     return conn
 
@@ -35,7 +33,7 @@ def _real_db(path, schema, rows=2):
 def _count(path, table):
     conn = sqlite3.connect(path)
     try:
-        return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+        return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]  # noqa: S608 -- fixed test table names
     finally:
         conn.close()
 
@@ -88,7 +86,7 @@ def _patch_entry(blob, name, local_offset, central_offset, fmt, value):
     pos = 0
     while (pos := blob.find(b"PK\x01\x02", pos)) != -1:
         name_len = struct.unpack_from("<H", blob, pos + 28)[0]
-        if bytes(blob[pos + 46:pos + 46 + name_len]) == name.encode():
+        if bytes(blob[pos + 46 : pos + 46 + name_len]) == name.encode():
             struct.pack_into(fmt, blob, pos + central_offset, value)
         pos += 4
     return bytes(blob)
@@ -97,10 +95,13 @@ def _patch_entry(blob, name, local_offset, central_offset, fmt, value):
 # --- B1: database members must be real ankerctl databases -----------------------------------
 
 
-@pytest.mark.parametrize("name, data", [
-    ("history.db", b""),
-    ("filament.db", b""),
-])
+@pytest.mark.parametrize(
+    "name, data",
+    [
+        ("history.db", b""),
+        ("filament.db", b""),
+    ],
+)
 def test_empty_database_member_is_refused(archive, target, name, data):
     with pytest.raises(backup.BackupError, match=name):
         backup.restore(target, _rezip(_with_member(archive, name, data)))
@@ -126,16 +127,19 @@ def _config_dict():
     return json.loads(json.dumps(_config(), default=BaseConfigManager._save_json))
 
 
-@pytest.mark.parametrize("mutate", [
-    lambda d: d.update(account="oops"),
-    lambda d: d.update(printers=["not-a-printer"]),
-    lambda d: d.update(printers="nope"),
-    lambda d: d["account"].update(region="cn"),
-    lambda d: d["printers"][0].update(mqtt_key="0102"),
-    lambda d: d["printers"][0].update(sn=""),
-    lambda d: d["printers"][0].update(p2p_duid=5),
-    lambda d: d.update(upload_rate_mbps="fast"),
-])
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d.update(account="oops"),
+        lambda d: d.update(printers=["not-a-printer"]),
+        lambda d: d.update(printers="nope"),
+        lambda d: d["account"].update(region="cn"),
+        lambda d: d["printers"][0].update(mqtt_key="0102"),
+        lambda d: d["printers"][0].update(sn=""),
+        lambda d: d["printers"][0].update(p2p_duid=5),
+        lambda d: d.update(upload_rate_mbps="fast"),
+    ],
+)
 def test_malformed_config_never_reaches_default_json(archive, target, mutate):
     target.save("default", _config())
     before = target.config_path("default").read_bytes()
@@ -171,7 +175,7 @@ def test_corrupt_deflate_stream_is_a_backup_error(archive):
     with zipfile.ZipFile(io.BytesIO(bytes(blob))) as zf:
         info = zf.getinfo("default.json")
     start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
-    blob[start:start + info.compress_size] = b"\xff" * info.compress_size  # invalid block type
+    blob[start : start + info.compress_size] = b"\xff" * info.compress_size  # invalid block type
     with pytest.raises(backup.BackupError):
         backup.read_archive(bytes(blob))
 

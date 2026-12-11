@@ -382,7 +382,7 @@ class AppriseNotifier:
                     host=host,
                     port=port,
                     timeout=_SNAPSHOT_TIMEOUT,
-                    extra_headers=web._internal_video_header(),
+                    extra_headers=web._internal_video_header,  # a fresh single-use token per ffmpeg run
                     scale=(width, height),
                 )
                 if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:

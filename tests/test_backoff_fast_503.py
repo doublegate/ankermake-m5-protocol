@@ -103,22 +103,14 @@ class BackingOffServices:
     @contextmanager
     def borrow(self, name, timeout=None):
         if name.startswith("mqttqueue"):
-            raise ServiceUnavailableError(
-                f"{name}: reconnecting in 42 s", retry_after=41.3
-            )
+            raise ServiceUnavailableError(f"{name}: reconnecting in 42 s", retry_after=41.3)
         raise KeyError(name)
 
 
 def test_a_known_back_off_is_a_quiet_503_with_retry_after(monkeypatch, caplog):
     _install(monkeypatch, BackingOffServices())
     with caplog.at_level(logging.DEBUG, logger=web.log.name):
-        resp = app.test_client().get(
-            "/api/printer/runtime-state", headers={"X-Api-Key": API_KEY}
-        )
+        resp = app.test_client().get("/api/printer/runtime-state", headers={"X-Api-Key": API_KEY})
     assert resp.status_code == 503
     assert resp.headers["Retry-After"] == "42"
-    assert not [
-        r
-        for r in caplog.records
-        if r.levelno >= logging.WARNING and "not ready" in r.getMessage()
-    ]
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING and "not ready" in r.getMessage()]

@@ -7,12 +7,11 @@ camera (stream, frame, unsaved snapshot, /video), never for anything else.
 """
 
 import pytest
+from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 import cli.redact
 import web
 from web import app
-
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 CAMERA_TOKEN = "camera-token-for-tests-0123456789"
 
@@ -35,10 +34,16 @@ def test_camera_token_opens_camera_reads(secured, path, monkeypatch):
     assert secured.get(f"{path}?camera_token={CAMERA_TOKEN}").status_code != 401
 
 
-@pytest.mark.parametrize("method, path", [
-    ("get", "/api/printers"), ("get", "/api/settings/mqtt"), ("post", "/api/printer/gcode"),
-    ("get", "/api/snapshot?save=1"), ("post", "/api/snapshot"),
-])
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("get", "/api/printers"),
+        ("get", "/api/settings/mqtt"),
+        ("post", "/api/printer/gcode"),
+        ("get", "/api/snapshot?save=1"),
+        ("post", "/api/snapshot"),
+    ],
+)
 def test_camera_token_opens_nothing_else(secured, method, path):
     sep = "&" if "?" in path else "?"
     resp = getattr(secured, method)(f"{path}{sep}camera_token={CAMERA_TOKEN}")
@@ -107,6 +112,7 @@ def _fake_rest(calls, existing=True):
         if path.endswith("/flow"):
             return {"flow_id": "f1"}
         return {"type": "create_entry", "entry_id": "new"}
+
     return rest
 
 

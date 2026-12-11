@@ -1,0 +1,14 @@
+# Build context allowlist: only what the Dockerfile copies. Everything else (a local .env with
+# secrets, .git, tests, docs, caches, captures) never leaves the working tree.
+*
+!.docker-os-detect
+!requirements.lock
+!entrypoint.sh
+!ankerctl.py
+!web/
+!ssl/
+!static/
+!libflagship/
+!cli/
+**/__pycache__
+**/*.pyc

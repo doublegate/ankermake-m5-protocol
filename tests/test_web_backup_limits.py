@@ -4,20 +4,29 @@ import io
 
 import pytest
 import werkzeug.wrappers.request
+from test_web_backup import EXPORT, IMPORT, PASSPHRASE, _auth, _export, _post_import, backup_web
+from test_web_manual_config import FORM, MANUAL
 
 import cli.backup as backup
 import web as web_module
 
-from test_web_backup import EXPORT, IMPORT, PASSPHRASE, _auth, _export, _post_import, web  # noqa: F401
-from test_web_manual_config import FORM, MANUAL
+
+@pytest.fixture
+def web(tmp_path):
+    with backup_web(tmp_path) as env:
+        yield env
+
 
 PAD = "x" * (70 * 1024)
 
 
 def test_import_takes_the_lock_before_parsing_the_upload(web, monkeypatch):
     blob = _export(web).data
-    monkeypatch.setattr(werkzeug.wrappers.request.Request, "files",
-                        property(lambda self: pytest.fail("request.files parsed while busy")))
+    monkeypatch.setattr(
+        werkzeug.wrappers.request.Request,
+        "files",
+        property(lambda self: pytest.fail("request.files parsed while busy")),
+    )
     assert web_module._backup_crypto_lock.acquire(blocking=False)
     try:
         resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
@@ -65,8 +74,9 @@ def test_import_with_x_api_key_mints_no_session(web):
 def test_import_with_url_key_mints_no_session(web):
     blob = _export(web).data
     data = {"backup_file": (io.BytesIO(blob), "b"), "passphrase": PASSPHRASE, "confirm_overwrite": "1"}
-    resp = web.client.post(f"{IMPORT}?apikey={web_module.app.config['api_key']}", data=data,
-                           content_type="multipart/form-data")
+    resp = web.client.post(
+        f"{IMPORT}?apikey={web_module.app.config['api_key']}", data=data, content_type="multipart/form-data"
+    )
     assert resp.status_code == 200
     assert not _session_is_authenticated(web.client)
 

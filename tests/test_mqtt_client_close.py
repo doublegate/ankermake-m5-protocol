@@ -16,9 +16,7 @@ from libflagship.mqttapi import AnkerMQTTBaseClient
 
 
 def _client():
-    return AnkerMQTTBaseClient(
-        "SN1", mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), b"0" * 16
-    )
+    return AnkerMQTTBaseClient("SN1", mqtt.Client(mqtt.CallbackAPIVersion.VERSION2), b"0" * 16)
 
 
 def test_close_releases_the_socket_pair_at_once():
@@ -66,9 +64,7 @@ def test_repeated_reconnects_leave_no_descriptors_behind():
     import pytest
 
     if not os.path.isdir("/proc/self/fd"):
-        pytest.skip(
-            "counts descriptors through /proc (Linux); the socket-pair test covers the rest"
-        )
+        pytest.skip("counts descriptors through /proc (Linux); the socket-pair test covers the rest")
 
     def open_fds():
         return len(os.listdir("/proc/self/fd"))

@@ -5,10 +5,12 @@ on:
     branches:
       - master
       - main
+      - "dev/**"
   pull_request:
     branches:
       - master
       - main
+      - "dev/**"
   workflow_dispatch:
 
 permissions:
@@ -29,32 +31,68 @@ jobs:
       fail-fast: false
       matrix:
         python-version:
-          - "3.10"
           - "3.13"
+          - "3.14"
+          - "3.15"
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
+            requirements.lock
             requirements-dev.txt
             pyproject.toml
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt pytest==8.4.2
+          python -m pip install -r requirements.lock "$(grep '^pytest==' requirements-dev.txt)"
 
       - name: Run checks
         run: make PYTHON=python check
+
+  lint:
+    name: Lint (ruff ratchet)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: No new ruff findings, no newly unformatted files
+        run: |
+          python -m pip install "$(grep '^ruff==' requirements-dev.txt | cut -d' ' -f1)"
+          python scripts/ruff_ratchet.py
+
+  lock:
+    name: Lock file is current
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Check requirements.lock against requirements.txt
+        run: |
+          python -m pip install uv==0.13.10
+          make lock-check
 
   docker-build:
     name: Docker Build
@@ -63,7 +101,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build Docker image
         run: docker build --tag ankerctl-ci .
+
+      # Fails on any HIGH or CRITICAL vulnerability that has a fix available: the image applies
+      # Debian security updates at build time and ships no install-time tools, so a finding here
+      # means a fix is waiting (rebuild, or bump the pin) rather than noise.
+      - name: Scan the image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ankerctl-ci
+          scanners: vuln
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          format: table

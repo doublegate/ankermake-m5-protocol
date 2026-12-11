@@ -1,10 +1,15 @@
 """The backup endpoints never raise the request limit above the operator's UPLOAD_MAX_MB."""
 
 import pytest
+from test_web_backup import EXPORT, PASSPHRASE, _auth, _export, _post_import, backup_web
 
 from web import app
 
-from test_web_backup import EXPORT, PASSPHRASE, _auth, _export, _post_import, web  # noqa: F401
+
+@pytest.fixture
+def web(tmp_path):
+    with backup_web(tmp_path) as env:
+        yield env
 
 
 @pytest.fixture

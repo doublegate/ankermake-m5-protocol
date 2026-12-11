@@ -6,6 +6,7 @@ formatted message redacted before any handler (stream, file, console buffer) see
 
 - ``apikey=<value>`` query parameters,
 - ``X-Api-Key: <value>`` headers and ``api_key=<value>`` pairs,
+- ``X-Ankerctl-Internal-Video: <token>`` headers (internal ffmpeg readers),
 - and the literal values registered with ``set_secrets()`` wherever they appear.
 """
 
@@ -18,6 +19,9 @@ _PATTERNS = (
     re.compile(r"(?i)([?&]camera_token=)[^&\s\"'#]+"),
     re.compile(r"(?i)([?&]apikey=)[^&\s\"'#]+"),
     re.compile(r"(?i)(x-api-key:\s*)[^\s\"',;]+"),
+    # The internal /video token in ffmpeg's -headers (T-02.9-02): per-reader values, so a
+    # pattern rather than set_secrets().
+    re.compile(r"(?i)(x-ankerctl-internal-video:\s*)[^\s\"',;]+"),
     re.compile(r"(?i)(\bapi_key\s*[=:]\s*)[^\s\"',;&]+"),
 )
 

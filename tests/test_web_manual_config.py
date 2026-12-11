@@ -4,18 +4,26 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from test_config_manual import DUID, MQTT_KEY_HEX, P2P_KEY, SN, USER_ID
+from test_security_validation import API_KEY, _install_security_state, _restore_security_state
 
 from cli.config import AnkerConfigManager
 from cli.model import Account, Config, Printer
 from web import app
 
-from test_config_manual import DUID, MQTT_KEY_HEX, P2P_KEY, SN, USER_ID
-from test_security_validation import API_KEY, _install_security_state, _restore_security_state
-
 MANUAL = "/api/ankerctl/config/manual"
-FORM = {"manual_sn": SN, "manual_mqtt_key": MQTT_KEY_HEX, "manual_p2p_duid": DUID, "manual_p2p_key": P2P_KEY,
-        "manual_ip_addr": "192.168.1.50", "manual_user_id": USER_ID, "manual_email": "me@example.com",
-        "manual_region": "eu", "manual_model": "M5", "manual_name": ""}
+FORM = {
+    "manual_sn": SN,
+    "manual_mqtt_key": MQTT_KEY_HEX,
+    "manual_p2p_duid": DUID,
+    "manual_p2p_key": P2P_KEY,
+    "manual_ip_addr": "192.168.1.50",
+    "manual_user_id": USER_ID,
+    "manual_email": "me@example.com",
+    "manual_region": "eu",
+    "manual_model": "M5",
+    "manual_name": "",
+}
 
 
 @pytest.fixture

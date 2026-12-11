@@ -34,12 +34,19 @@
 
 ## Docker Compose Instructions
 
-To start `ankerctl` using docker compose, run:
+To build the image from this checkout and start `ankerctl` using docker compose, run:
 
 ```sh
-docker compose pull
-docker compose up
+docker compose up --build
 ```
+
+The compose files run the container hardened: `no-new-privileges`, and every Linux capability
+dropped except the four the entrypoint needs: `DAC_READ_SEARCH` and `CHOWN` to reach the config,
+capture and log volumes and give them to the `ankerctl` user (a bind mount owned by another UID
+would otherwise stay unwritable), `SETUID`/`SETGID` to switch to that user. ankerctl itself then
+runs as UID 1000 with no capabilities. The image is built from base images pinned by digest,
+applies Debian security updates at build time, and installs exactly `requirements.lock` into a
+virtualenv; CI scans it with Trivy and fails on any fixable HIGH or CRITICAL vulnerability.
 
 ### Customizing UID/GID
 
