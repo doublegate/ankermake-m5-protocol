@@ -163,6 +163,12 @@ replace only a transport or an external guard: two PPPP sessions over loopback U
 packets (`test_mqtt_client_roundtrip.py`), a local HTTP server as the Apprise API
 (`test_notifications_delivery.py`), real SQLite files in `tmp_path`.
 
+Tests wait on events or conditions, never on fixed sleeps: the `fake_clock(module)` fixture
+(`tests/conftest.py`) replaces a module's `time` so its polling deadlines pass without waiting.
+Routes that exist only with `ANKERCTL_DEV_MODE=true` are tested in
+`tests/test_debug_routes_dev_mode.py`, which reloads `web` once for the whole file; do not add
+`importlib.reload(web)` to other tests.
+
 Coverage (statement) is measured with `coverage.py`:
 
 ```bash
