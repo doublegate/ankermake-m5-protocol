@@ -15,6 +15,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The cyclomatic-complexity hot spots are split (T-06.2-01, QUAL-03), each pinned first by
+  characterization tests recorded from the unsplit code: `MqttQueue._handle_notification`
+  (complexity 108) dispatches by command type to one handler per message and per ct=1000 state
+  value, with one `_record_completed_print()` for the three completion paths (each keeps its
+  order of steps); `MqttQueue._forward_to_ha` (30) uses one reader per command type; the
+  `/ws/pppp-state` loop (40) moves its badge logic into `_PpppStateView`; and
+  `VideoQueue.worker_run` (31) splits into PPPP attach, late live-view start and stall watch.
+  No behaviour change.
 - CI: the armv7 job runs on pull requests only when `requirements*.txt`, `requirements.lock`,
   `pyproject.toml`, the Dockerfile or its workflow change; every merge to `main` or `dev/**`,
   the weekly schedule and manual runs still run it.
