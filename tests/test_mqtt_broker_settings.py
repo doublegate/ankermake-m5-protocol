@@ -72,8 +72,17 @@ def test_local_broker_defaults(local):
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST.", "::1", "[::1]"])
 def test_loopback_hosts_are_allowed(local, monkeypatch, host):
     monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_HOST", host)
-    # A bracketed IPv6 literal is what URLs use; the socket layer needs it bare (Codex on #102).
-    assert cli.broker.local_broker().host == ("::1" if host == "[::1]" else host)
+    # A bracketed IPv6 literal is what URLs use; the socket layer needs it bare, and a trailing dot
+    # would fail TLS hostname verification against a certificate naming "localhost" (Codex on #102).
+    expected = {"[::1]": "::1", "LOCALHOST.": "LOCALHOST"}.get(host, host)
+    assert cli.broker.local_broker().host == expected
+
+
+@pytest.mark.parametrize("host", ["broker.example.", "make-mqtt.ankermake.com."])
+def test_a_trailing_dot_is_dropped_from_remote_names(local, monkeypatch, host):
+    monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_HOST", host)
+    monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE", "true")
+    assert cli.broker.local_broker().host == host.rstrip(".")
 
 
 @pytest.mark.parametrize("host", ["192.0.2.10", "broker.example", "make-mqtt.ankermake.com", "0.0.0.0", "::"])

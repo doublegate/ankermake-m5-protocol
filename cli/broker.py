@@ -80,7 +80,12 @@ def is_loopback_host(host: str) -> bool:
 
 
 def _bare_host(host: str) -> str:
-    """``[::1]`` -> ``::1``: the socket layer takes IPv6 literals without URL brackets."""
+    """``[::1]`` -> ``::1`` and ``localhost.`` -> ``localhost``.
+
+    The socket layer takes IPv6 literals without URL brackets, and TLS hostname verification
+    compares against certificate names, which never carry the DNS root's trailing dot.
+    """
+    host = host.rstrip(".") or host
     if host.startswith("[") and host.endswith("]"):
         inner = host[1:-1]
         try:
