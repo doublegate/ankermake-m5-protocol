@@ -370,6 +370,17 @@ print's frames. `GET /api/snapshot` only returns a JPEG; it archives into the ga
 `?save=1` (the UI's Snapshot button), so Home Assistant polling it as a still image writes nothing.
 </details>
 
+<details>
+<summary><b>Monitoring</b> — readiness and Prometheus metrics</summary>
+
+`GET /api/health` is the public liveness probe. `GET /api/health/details` (JSON; 503 when not
+configured or stopping) and `GET /metrics` (Prometheus text format) report service states, each
+printer's MQTT link age, print progress and temperatures, free disk space, memory and uptime,
+without `ANKERCTL_DEV_MODE`. Both need the API key when one is set (`X-Api-Key` header) and carry
+no serial numbers, addresses or file names. Details and a scrape job:
+[`docs/agents/configuration.md`](docs/agents/configuration.md#monitoring-readiness-details-and-prometheus-metrics).
+</details>
+
 ---
 
 ## Networking and firewalls

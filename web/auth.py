@@ -237,6 +237,15 @@ def add_security_headers(response: Response) -> Response:
 # OctoPrint-compatible connection test slicers call; /api/health is a liveness probe.
 _PUBLIC_API_GET_PATHS = {"/api/health", "/api/version"}
 
+# Paths outside /api/ that need the API key like an /api/ read (T-07.2-02): the Prometheus
+# metrics. A key in their URL authorizes the request only, as under /api/ (scrapers keep no
+# cookies).
+_PROTECTED_NON_API_PATHS = {"/metrics"}
+
+
+def _api_like(path):
+    return path.startswith("/api/") or path in _PROTECTED_NON_API_PATHS
+
 
 # Kept as documentation and for tests: paths that were explicitly protected before the
 # deny-by-default rule.  Everything here is under /api/ and therefore still protected.
@@ -508,7 +517,7 @@ def _camera_token_verdict(camera_token):
 def _url_key_verdict(url_key, api_key):
     if not (url_key and secrets.compare_digest(url_key, api_key)):
         return _NEXT_CHECK
-    if request.path.startswith("/api/") or request.path == "/video" or request.path.startswith("/ws/"):
+    if _api_like(request.path) or request.path == "/video" or request.path.startswith("/ws/"):
         # Authorizes this request only: a key in an API URL never mints a year-long
         # browser session (SEC-10).
         return None
@@ -522,7 +531,7 @@ def _url_key_verdict(url_key, api_key):
 
 def _is_open_read():
     return request.method in ("GET", "HEAD", "OPTIONS") and (
-        not request.path.startswith("/api/") or request.path in _PUBLIC_API_GET_PATHS
+        not _api_like(request.path) or request.path in _PUBLIC_API_GET_PATHS
     )
 
 
