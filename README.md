@@ -424,7 +424,7 @@ Background: the earlier fixed-port design is kept for historical context in
 make check        # compileall + pytest, the same gate CI runs
 python -m pytest  # tests alone
 make coverage     # statement coverage; fails below the floor CI enforces (needs `coverage`)
-make lint         # ruff check + ruff format --check (ruff pinned in requirements-dev.txt)
+make lint         # ruff check (incl. complexity ceiling C901 <= 20) + ruff format --check (ruff pinned in requirements-dev.txt)
 make typecheck    # mypy over the annotated interfaces (mypy pinned in requirements-dev.txt)
 make env-docs     # regenerate the environment-variable docs from cli/env_registry.py
 ```

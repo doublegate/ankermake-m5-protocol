@@ -105,6 +105,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `make lint` (ruff) now enforces a cyclomatic-complexity ceiling: rule `C901` with
+  `max-complexity = 20` in `pyproject.toml`, and no per-function exemptions (T-07.6-02). The
+  highest function today is at 19 (ruff's McCabe count).
 - The grade-D functions in the service layer are split the same way (T-07.6-02), each pinned
   first: `HomeAssistantService.reload_config` 29 → 13, `FileTransferService.send_bytes` 28 → 14
   (traced step by step in `test_send_bytes_trace`), `lifecycle.register_services` 27 → 14,
