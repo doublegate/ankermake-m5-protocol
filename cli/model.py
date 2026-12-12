@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from platformdirs import PlatformDirs
 
-from cli.env import CONFIG_TRUE_WORDS, env_bool, env_float, env_int
+from cli.env import env_bool, env_float, env_int
 from libflagship.util import enhex, unhex
 
 log = logging.getLogger(__name__)
@@ -65,8 +65,8 @@ def default_apprise_config() -> dict[str, Any]:
 
 
 def _config_flag(name, default):
-    """A config-default flag: true/1/yes is true, every other set value false."""
-    return env_bool(name, default, true_values=CONFIG_TRUE_WORDS, false_values=None)
+    """A config-default flag: 1/true/yes/on is true, every other set value false."""
+    return env_bool(name, default, false_values=None)
 
 
 def default_notifications_config() -> dict[str, Any]:

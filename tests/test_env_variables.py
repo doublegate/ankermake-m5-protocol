@@ -48,12 +48,13 @@ def _config_env(kind, name):
     return lambda: cli.model._config_env_value(kind, [name])[1]
 
 
-_LEGACY_TRUE = [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("Yes", True)]
-_LEGACY_FALSE = [("false", False), ("0", False), ("no", False), ("", False), ("on", False), ("maybe", False)]
+# Every boolean variable accepts the same words (OPS-20): 1/true/yes/on and 0/false/no/off.
+_LEGACY_TRUE = [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("Yes", True), ("on", True), (" ON ", True)]
+_LEGACY_FALSE = [("false", False), ("0", False), ("no", False), ("", False), ("off", False), ("maybe", False)]
 
 # (variable, reader, [(raw value or UNSET, expected)])
 TABLE = [
-    # --- cli/model.py config defaults (true/1/yes, everything else false) ---
+    # --- cli/model.py config defaults (1/true/yes/on, everything else false) ---
     (
         "TIMELAPSE_ENABLED",
         lambda: cli.model.default_timelapse_config()["enabled"],
@@ -88,7 +89,7 @@ TABLE = [
     (
         "TIMELAPSE_ENABLED",
         _config_env("bool", "TIMELAPSE_ENABLED"),
-        [(UNSET, None), ("", None), ("  ", None), *_LEGACY_TRUE, ("false", False), ("on", False), ("x", False)],
+        [(UNSET, None), ("", None), ("  ", None), *_LEGACY_TRUE, ("false", False), ("off", False), ("x", False)],
     ),
     (
         "HA_MQTT_PORT",
@@ -117,15 +118,14 @@ TABLE = [
         lambda: cli.model.default_filament_service_config()["quick_move_length_mm"],
         [(UNSET, 40.0), ("12.5", 12.5), ("inf", 40.0)],
     ),
-    # --- web/runtime.py: ANKERCTL_DEV_MODE accepts only "true" ---
+    # --- web/runtime.py: ANKERCTL_DEV_MODE, the same words as every other flag (OPS-20) ---
     (
         "ANKERCTL_DEV_MODE",
         web.runtime.dev_mode_enabled,
         [
             (UNSET, False),
-            ("true", True),
-            ("TRUE", True),
-            *[(v, False) for v in ("false", "1", "yes", "on", "", "maybe")],
+            *[(v, True) for v in ("true", "TRUE", "1", "yes", "on")],
+            *[(v, False) for v in ("false", "0", "no", "off", "", "maybe")],
         ],
     ),
     # --- web/__init__.py: request limits, proxy, cookies, session lifetime ---
@@ -234,7 +234,7 @@ def test_environment_variable(monkeypatch, name, reader, raw, expected):
 
 def test_unrecognised_values_warn_once_naming_the_variable(monkeypatch, caplog):
     monkeypatch.setenv("ANKERCTL_TRUST_PROXY", "maybe")
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "1")
+    monkeypatch.setenv("ANKERCTL_DEV_MODE", "maybe")
     monkeypatch.setenv("TIMELAPSE_FFMPEG_PRESET", "turbo")
     with caplog.at_level("WARNING", logger="cli.env"):
         for _ in range(2):
@@ -244,7 +244,7 @@ def test_unrecognised_values_warn_once_naming_the_variable(monkeypatch, caplog):
     messages = [r.getMessage() for r in caplog.records]
     assert messages == [
         "Ignoring unsupported ANKERCTL_TRUST_PROXY='maybe'; using default False",
-        "Reading ANKERCTL_DEV_MODE='1' as false; it accepts true",
+        "Reading ANKERCTL_DEV_MODE='maybe' as false; it accepts 1/true/yes/on",
         "Ignoring unsupported TIMELAPSE_FFMPEG_PRESET='turbo'; using default 'veryfast'",
     ]
 

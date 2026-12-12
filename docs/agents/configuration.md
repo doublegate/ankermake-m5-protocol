@@ -92,7 +92,7 @@ ones below are supported.
 | Variable | Default | Description |
 |---|---|---|
 | `ANKERCTL_LOG_DIR` | /logs if that directory exists, else unset | Directory for the log files (`ankerctl.log`, `mqtt.log`, `web.log`, ...). Set but empty: no file logging. |
-| `ANKERCTL_DEV_MODE` | `false` | Only `true` enables the Debug tab and `/api/debug/*` (development). |
+| `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `ANKERCTL_CONSOLE_BUFFER_LINES` | `2000` | Lines kept for the web console (`GET /api/console/logs`), minimum 100. |
 | `ANKERCTL_PRINTER_ALERT_BUFFER_SIZE` | `100` | Printer alerts kept in memory (`GET /api/printer/alerts`), minimum 10. |
 
@@ -109,10 +109,10 @@ Defaults for settings stored in the config file (see *Config file vs environment
 
 | Variable | Default | Description |
 |---|---|---|
-| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`. |
+| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). |
 | `TIMELAPSE_INTERVAL_SEC` | `30` | Seconds between snapshots. |
 | `TIMELAPSE_MAX_VIDEOS` | `10` | Videos kept; the oldest are pruned first. |
-| `TIMELAPSE_SAVE_PERSISTENT` | `true` | Keep assembled videos. `true`/`1`/`yes`. |
+| `TIMELAPSE_SAVE_PERSISTENT` | `true` | Keep assembled videos. |
 | `TIMELAPSE_CAPTURES_DIR` | <config dir>/captures | Directory for timelapse frames and videos (mount `/captures` in Docker). |
 | `TIMELAPSE_LIGHT` | unset (light left alone) | `snapshot`: light on for each frame (1.5 s before, 1 s after); `session`: on from capture start to finish. |
 | `TIMELAPSE_CAMERA_SOURCE` | `follow` | Camera for the timelapse: `follow` (the Home tab's choice), `printer` or `external`. |
@@ -126,14 +126,14 @@ The `HA_MQTT_*` settings except `HA_MQTT_TOPIC_PREFIX` and `HA_MQTT_CA_CERT` are
 
 | Variable | Default | Description |
 |---|---|---|
-| `HA_MQTT_ENABLED` | `false` | Home Assistant MQTT Discovery. `true`/`1`/`yes`. |
+| `HA_MQTT_ENABLED` | `false` | Home Assistant MQTT Discovery. |
 | `HA_MQTT_HOST` | `localhost` | MQTT broker host. |
 | `HA_MQTT_PORT` | `1883` | MQTT broker port. |
 | `HA_MQTT_USER` | *empty* | MQTT broker user name. |
 | `HA_MQTT_PASSWORD` | *empty* | MQTT broker password; a broker that requires authentication refuses an empty one (rc=5). |
 | `HA_MQTT_DISCOVERY_PREFIX` | `homeassistant` | Home Assistant discovery prefix. |
 | `HA_MQTT_TOPIC_PREFIX` | `ankerctl` | Prefix of the state and command topics. |
-| `HA_MQTT_TLS` | `false` | TLS to the broker. As a default `true`/`1`/`yes`; set, it also overrides the stored setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`). |
+| `HA_MQTT_TLS` | `false` | TLS to the broker. Set, it also overrides the stored setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`). |
 | `HA_MQTT_CA_CERT` | empty (system CAs) | CA certificate for the broker's TLS certificate. |
 | `HA_BASE_URL` | *empty* | Home Assistant base URL for registering the MJPEG camera (e.g. `http://homeassistant.local:8123`); preferred over the config file. |
 | `HA_TOKEN` | *empty* | Home Assistant long-lived access token for the camera registration; preferred over the config file. |
@@ -156,7 +156,7 @@ Each one, when set, overrides the stored Apprise setting.
 | `APPRISE_PROGRESS_INTERVAL` | `25` | Progress notification step, in percent. |
 | `APPRISE_PROGRESS_INCLUDE_IMAGE` | `false` | Attach a snapshot to progress notifications. |
 | `APPRISE_PROGRESS_MAX` | 0 (detect) | Scale of the printer's progress value; `0` detects it. |
-| `APPRISE_SNAPSHOT_QUALITY` | `hd` | Snapshot size: `sd` (848x480), `hd` (1280x720) or `fhd` (1920x1080). |
+| `APPRISE_SNAPSHOT_QUALITY` | `hd` | Snapshot size: `hd` (1280x720) or `fhd` (1920x1080); any other value uses `hd`. |
 | `APPRISE_SNAPSHOT_FALLBACK` | `true` | Attach the G-code preview image when no live snapshot is available. |
 | `APPRISE_SNAPSHOT_LIGHT` | `false` | Switch the printer light on for the snapshot. |
 
@@ -166,7 +166,7 @@ Defaults for settings stored in the config file, editable in the Filaments tab (
 
 | Variable | Default | Description |
 |---|---|---|
-| `FILAMENT_ALLOW_LEGACY_SWAP` | `false` | Default of the "guided automatic swap" toggle. `true`/`1`/`yes`. |
+| `FILAMENT_ALLOW_LEGACY_SWAP` | `false` | Default of the "guided automatic swap" toggle. |
 | `FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C` | `180` | Manual-swap preheat temperature, in deg C. |
 | `FILAMENT_QUICK_MOVE_LENGTH_MM` | `40` | Quick extrude/retract length, in mm. |
 | `FILAMENT_SWAP_PRIME_LENGTH_MM` | `10` | Prime length before unloading, in mm. |
@@ -198,7 +198,7 @@ Module constants in `web/filament_swap.py`; the local JSON file behind `GET/POST
 
 | Variable | Default | Description |
 |---|---|---|
-| `ANKERCTL_ENV_OVERRIDES_CONFIG` | `false` | `true`/`1`/`yes`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the value stored in `default.json`. Default: the config file wins (changes in v2.0.0). |
+| `ANKERCTL_ENV_OVERRIDES_CONFIG` | `false` | `1`/`true`/`yes`/`on`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the value stored in `default.json`. Default: the config file wins (changes in v2.0.0). |
 | `ANKERCTL_BACKUP_PASSPHRASE` | unset (prompt) | Passphrase for `config export --encrypt` and `config import` instead of the hidden prompt. |
 
 #### Platform
@@ -214,14 +214,13 @@ Module constants in `web/filament_swap.py`; the local JSON file behind `GET/POST
 (one of a fixed set: `TIMELAPSE_FFMPEG_PRESET`, `UPLOAD_RATE_MBPS`) and `env_path` (blank
 means unset). An empty, malformed, non-finite, too-small or unknown value (`""`, `abc`, `nan`)
 is ignored: the default is used and a warning naming the variable is logged once. It never
-raises, so a typo in `.env` cannot stop the server from starting or fail a request. Booleans
-are read case-insensitively with surrounding whitespace ignored; `ANKERCTL_TRUST_PROXY`,
-`FLASK_SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SECURE` and the `HA_MQTT_TLS` override accept
-`1/true/yes/on` and `0/false/no/off`; the config-default flags (`TIMELAPSE_ENABLED`,
-`TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` as a default,
-`FILAMENT_ALLOW_LEGACY_SWAP`, `ANKERCTL_ENV_OVERRIDES_CONFIG`) accept `true/1/yes` and read
-any other value as false; `ANKERCTL_DEV_MODE` accepts only `true`. A value a flag reads as
-false although it looks true (`on`, or `1` for `ANKERCTL_DEV_MODE`) is logged. New variables
+raises, so a typo in `.env` cannot stop the server from starting or fail a request. Every
+boolean accepts the same words, case-insensitively with surrounding whitespace ignored:
+`1/true/yes/on` and `0/false/no/off` (the Apprise flags also take `y/t` and `n/f`). An unknown
+word gives the default, except for the config-default flags (`TIMELAPSE_ENABLED`,
+`TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS`, `FILAMENT_ALLOW_LEGACY_SWAP`,
+`ANKERCTL_ENV_OVERRIDES_CONFIG`) and `ANKERCTL_DEV_MODE`, which read it as false; either way
+the value is logged. New variables
 must use these readers, get a row in `tests/test_env_variables.py`, which pins every
 variable's default and accepted values, and an entry in `cli/env_registry.py`. The Apprise variables and `PPPP_LOCAL_PORT_RANGE` are
 parsed in `libflagship/`, which may not import `cli/`.
