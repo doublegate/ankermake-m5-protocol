@@ -345,7 +345,7 @@ def _safe_same_site_redirect_target(path, params=None):
     normalized = target.replace("\\", "")
     parsed = urlparse(normalized)
     if parsed.scheme or parsed.netloc or normalized.startswith("//"):
-        return url_for("app_root")
+        return url_for("config.app_root")
 
     if not normalized.startswith("/"):
         normalized = "/" + normalized.lstrip("/")

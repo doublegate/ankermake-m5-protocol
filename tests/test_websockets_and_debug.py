@@ -445,8 +445,8 @@ def test_pppp_probe_helper_and_state_websocket_emit_status(monkeypatch):
         printer_index=0,
     )
     monkeypatch.setattr("web.service.pppp.probe_pppp", lambda config, idx: True)
-    monkeypatch.setattr("web.time.time", lambda: 100.0)
-    monkeypatch.setattr("web.time.monotonic", lambda: 100.0)
+    monkeypatch.setattr("web.runtime.time.time", lambda: 100.0)
+    monkeypatch.setattr("web.runtime.time.monotonic", lambda: 100.0)
 
     try:
         web_module.routes.ws._maybe_start_pppp_probe("test")
@@ -467,7 +467,7 @@ def test_pppp_probe_helper_and_state_websocket_emit_status(monkeypatch):
             "web.routes.ws._maybe_start_pppp_probe",
             lambda reason="scheduled", printer_index=None: None,
         )
-        monkeypatch.setattr("web.time.sleep", lambda seconds: None)
+        monkeypatch.setattr("web.runtime.time.sleep", lambda seconds: None)
         _ws_handler(web_module, "pppp_state")(sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
@@ -514,9 +514,9 @@ def test_pppp_state_websocket_marks_stale_probe_success_dormant_without_reprobe(
         )
         web_module.app.svc = services
         monkeypatch.setattr("web.routes.ws._maybe_start_pppp_probe", record_probe)
-        monkeypatch.setattr("web.time.time", lambda: 120.0)
-        monkeypatch.setattr("web.time.monotonic", lambda: 120.0)
-        monkeypatch.setattr("web.time.sleep", lambda seconds: None)
+        monkeypatch.setattr("web.runtime.time.time", lambda: 120.0)
+        monkeypatch.setattr("web.runtime.time.monotonic", lambda: 120.0)
+        monkeypatch.setattr("web.runtime.time.sleep", lambda seconds: None)
         _ws_handler(web_module, "pppp_state")(sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)

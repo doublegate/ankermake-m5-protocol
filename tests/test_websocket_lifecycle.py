@@ -118,8 +118,8 @@ def _run_pppp_state(monkeypatch, sock, pppp, max_sleeps=50):
     services = FakeServices(svcs={"pppp": pppp, mqtt_name: SimpleNamespace(last_message_time=0.0)})
     old_values, old_svc = _install_app_state(web_module, svc=services)
     monkeypatch.setattr("web.routes.ws._maybe_start_pppp_probe", lambda reason="scheduled", printer_index=None: None)
-    monkeypatch.setattr("web.time.time", lambda: 100.0)
-    monkeypatch.setattr("web.time.sleep", fake_sleep)
+    monkeypatch.setattr("web.runtime.time.time", lambda: 100.0)
+    monkeypatch.setattr("web.runtime.time.sleep", fake_sleep)
     try:
         _ws_handler(web_module, "pppp_state")(sock)
     finally:

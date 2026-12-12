@@ -171,7 +171,7 @@ def app_api_history_thumbnail(entry_id):
 
 @bp.post("/api/history/<int:entry_id>/reprint")
 def app_api_history_reprint(entry_id):
-    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("app_root"))[0]
+    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
     printer_index = runtime._requested_printer_index()
 
     with runtime.borrow_mqtt(printer_index) as mqtt:

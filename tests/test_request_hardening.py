@@ -47,7 +47,7 @@ def test_reload_url_helper_issues_a_token(secured):
     with app.test_request_context():
         from flask import session
 
-        url = web._reload_url()
+        url = web.routes.config._reload_url()
         assert "token=" in url and session.get("reload_token") in url
 
 

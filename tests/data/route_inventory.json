@@ -25,6 +25,9 @@
     "camera": [
       "_default_template_ctx_processor"
     ],
+    "config": [
+      "_default_template_ctx_processor"
+    ],
     "debug": [
       "_default_template_ctx_processor"
     ],
@@ -60,7 +63,7 @@
   ],
   "rules": [
     {
-      "endpoint": "app_root",
+      "endpoint": "config.app_root",
       "methods": [
         "GET"
       ],
@@ -68,7 +71,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_export",
+      "endpoint": "config.app_api_ankerctl_config_export",
       "methods": [
         "POST"
       ],
@@ -76,7 +79,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_import",
+      "endpoint": "config.app_api_ankerctl_config_import",
       "methods": [
         "POST"
       ],
@@ -84,7 +87,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_import_slicer",
+      "endpoint": "config.app_api_ankerctl_config_import_slicer",
       "methods": [
         "POST"
       ],
@@ -92,7 +95,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_login",
+      "endpoint": "config.app_api_ankerctl_config_login",
       "methods": [
         "POST"
       ],
@@ -100,7 +103,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_manual",
+      "endpoint": "config.app_api_ankerctl_config_manual",
       "methods": [
         "POST"
       ],
@@ -108,7 +111,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_upload",
+      "endpoint": "config.app_api_ankerctl_config_upload",
       "methods": [
         "POST"
       ],
@@ -116,7 +119,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_config_upload_rate",
+      "endpoint": "config.app_api_ankerctl_config_upload_rate",
       "methods": [
         "POST"
       ],
@@ -124,7 +127,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_ankerctl_server_reload",
+      "endpoint": "config.app_api_ankerctl_server_reload",
       "methods": [
         "GET"
       ],
@@ -284,7 +287,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_health",
+      "endpoint": "config.app_api_health",
       "methods": [
         "GET"
       ],
@@ -484,7 +487,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printers",
+      "endpoint": "config.app_api_printers",
       "methods": [
         "GET"
       ],
@@ -492,7 +495,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_set_active_printer",
+      "endpoint": "config.app_api_set_active_printer",
       "methods": [
         "POST"
       ],
@@ -500,7 +503,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printers_lan_search",
+      "endpoint": "config.app_api_printers_lan_search",
       "methods": [
         "POST"
       ],
@@ -700,7 +703,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_version",
+      "endpoint": "config.app_api_version",
       "methods": [
         "GET"
       ],

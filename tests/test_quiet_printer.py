@@ -29,7 +29,7 @@ def _mqtt(count, calls):
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(web.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(web.runtime.time, "monotonic", lambda: now[0])
     web.routes.printer._VIEWER_BACKOFF_RESETS.clear()
     yield now
     web.routes.printer._VIEWER_BACKOFF_RESETS.clear()

@@ -45,7 +45,7 @@ def test_request_limit_is_set_before_the_form_is_read(web, monkeypatch):
     import web as web_module
 
     seen = {}
-    real = web_module._small_form_too_large
+    real = web_module.routes.config._small_form_too_large
 
     def spy():
         result = real()
@@ -54,6 +54,6 @@ def test_request_limit_is_set_before_the_form_is_read(web, monkeypatch):
         seen["limit"] = request.max_content_length
         return result
 
-    monkeypatch.setattr(web_module, "_small_form_too_large", spy)
+    monkeypatch.setattr(web_module.routes.config, "_small_form_too_large", spy)
     web.client.post(EXPORT, data={"passphrase": "x" * 12}, headers=_auth())
-    assert seen["limit"] == web_module._SMALL_FORM_MAX_BYTES
+    assert seen["limit"] == web_module.routes.config._SMALL_FORM_MAX_BYTES
