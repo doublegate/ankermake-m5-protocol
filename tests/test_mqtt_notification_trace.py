@@ -294,3 +294,89 @@ def test_notification_handling_matches_the_golden_trace(golden, name):
 
 def test_the_golden_trace_covers_every_scenario(golden):
     assert sorted(golden) == sorted(SCENARIOS)
+
+
+# --- _forward_to_ha (CC 30 before its split): every command type it maps -------------------
+
+FORWARD_CASES = [
+    ("not a dict", {}, {}),
+    ({"commandType": 9999, "value": 1}, {}, {}),
+    (
+        {"commandType": 1003, "currentTemp": 21500, "targetTemp": 22000},
+        {"nozzle_temp": 215, "nozzle_temp_target": 220},
+        {"_nozzle_temp": 215, "_nozzle_temp_target": 220},
+    ),
+    ({"commandType": 1003, "value": 180, "target": 200}, {"nozzle_temp": 180, "nozzle_temp_target": 200}, {}),
+    ({"commandType": 1003, "value": "x"}, {}, {"_nozzle_temp": None}),
+    (
+        {"commandType": 1004, "currentTemp": 6500, "targetTemp": 7000},
+        {"bed_temp": 65, "bed_temp_target": 70},
+        {"_bed_temp": 65, "_bed_temp_target": 70},
+    ),
+    ({"commandType": 1004, "value": 55}, {"bed_temp": 55}, {"_bed_temp_target": None}),
+    ({"commandType": 1005, "value": 150}, {"fan_speed": 100}, {"_fan_speed": 100}),
+    ({"commandType": 1005, "speed": -3}, {"fan_speed": 0}, {"_fan_speed": 0}),
+    ({"commandType": 1005}, {}, {"_fan_speed": None}),
+    ({"commandType": 1006, "value": 2}, {"print_speed": 2}, {}),
+    ({"commandType": 1006, "speed": 3}, {"print_speed": 3}, {}),
+    ({"commandType": 1006}, {}, {}),
+    ({"commandType": 1052, "value": 0}, {"print_layer": "0"}, {}),
+    ({"commandType": 1052, "layer": 5, "total_layer": 80, "total": 70}, {"print_layer": "5/80"}, {}),
+    ({"commandType": 1052, "total": 70}, {}, {}),
+    (
+        {"commandType": 1001, "progress": 42, "name": "cube.gcode", "totalTime": 60, "time": 120},
+        {"print_progress": 42, "print_filename": "cube.gcode", "time_elapsed": 60, "time_remaining": 120},
+        {},
+    ),
+    ({"commandType": 1001}, {}, {}),
+]
+
+
+@pytest.mark.parametrize("payload, expected, attrs", FORWARD_CASES)
+def test_forward_to_ha_maps_each_command_type(payload, expected, attrs):
+    trace = []
+    q = _queue(trace)
+    trace.clear()  # construction resets the print state
+    q._forward_to_ha(payload)
+    assert trace == ([["ha", expected]] if expected else [])
+    for name, value in attrs.items():
+        assert getattr(q, name) == value
+
+
+@pytest.mark.parametrize(
+    "state, status",
+    [
+        (PrintState.IDLE, None),
+        (PrintState.PRE_PRINT, "printing"),
+        (PrintState.PRINTING, "printing"),
+        (PrintState.PAUSED, "paused"),
+    ],
+)
+def test_forward_to_ha_derives_the_print_status_from_the_state(state, status):
+    trace = []
+    q = _queue(trace)
+    trace.clear()  # construction resets the print state
+    q._state = state
+    q._forward_to_ha({"commandType": 1001, "progress": 100})
+    expected = {"print_progress": 100}
+    if status:
+        expected["print_status"] = status
+    assert trace == [["ha", expected]]
+
+
+def test_forward_to_ha_skips_home_assistant_when_disabled():
+    trace = []
+    q = _queue(trace)
+    trace.clear()  # construction resets the print state
+    q._ha = SimpleNamespace(enabled=False, update_state=lambda **kw: trace.append(["ha", kw]))
+    q._forward_to_ha({"commandType": 1003, "currentTemp": 200})
+    assert trace == []
+    assert q._nozzle_temp == 200
+
+
+def test_forward_to_ha_ignores_an_unhashable_command_type():
+    trace = []
+    q = _queue(trace)
+    trace.clear()
+    q._forward_to_ha({"commandType": [1003], "currentTemp": 200})
+    assert trace == []
