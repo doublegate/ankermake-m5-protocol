@@ -15,6 +15,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- CI enforces a statement-coverage floor (T-06.4-03): a **Coverage floor** job runs
+  `make coverage` (coverage 7.18.0, pinned in `requirements-dev.txt`) on Python 3.13 and fails
+  below 83%, the total measured when it was set.
 - Tests for the protocol and notification paths (T-06.4-01): two PPPP sessions over loopback
   UDP, the MQTT client and service against an in-memory broker with encrypted printer packets,
   Apprise delivery against a local HTTP server, and print history and filament store state

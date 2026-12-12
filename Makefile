@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
-.PHONY: update diff test check install-tools bundle-linux clean lock lock-check
+.PHONY: update diff test check coverage install-tools bundle-linux clean lock lock-check
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
@@ -17,6 +17,15 @@ test:
 check:
 	@$(PYTHON) -m compileall ankerctl.py cli libflagship web tests
 	@$(PYTHON) -m pytest
+
+# Statement coverage of ankerctl.py, cli/, libflagship/ and web/ ([tool.coverage.run] in
+# pyproject.toml). CI fails below COVERAGE_FLOOR: the total measured when the floor was set,
+# rounded down. Raise it when coverage rises; never lower it to make a change pass.
+COVERAGE_FLOOR ?= 83
+
+coverage:
+	@$(PYTHON) -m coverage run -m pytest -q
+	@$(PYTHON) -m coverage report --fail-under=$(COVERAGE_FLOOR)
 
 bundle-linux:
 	@$(PYINSTALLER) --noconfirm --clean packaging/pyinstaller/ankerctl.spec
