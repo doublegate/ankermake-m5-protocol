@@ -299,7 +299,8 @@ def _config_import_status_message(action: str, source: str):
         with runtime.app.config["config"].open() as cfg:
             account = getattr(cfg, "account", None) if cfg else None
             printers = list(getattr(cfg, "printers", []) or []) if cfg else []
-    except Exception:
+    except Exception as exc:
+        log.debug(f"Could not read the imported config for the status message: {exc}")
         return prefix + "."
 
     details = []

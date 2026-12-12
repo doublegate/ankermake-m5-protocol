@@ -444,7 +444,8 @@ def _read_printer_settings_summary(printer_index=None):
     if config:
         try:
             shared_client = cli_mqtt.mqtt_open(config, printer_index, runtime.app.config.get("insecure", False))
-        except Exception:
+        except Exception as exc:
+            log.debug(f"Shared MQTT connection for the settings reports failed, using one per report: {exc}")
             shared_client = None
 
     reports = {}

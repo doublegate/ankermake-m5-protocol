@@ -30,8 +30,6 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "LOG", "BLE"]
 ignore = [
     "BLE001",  # service loops and request handlers catch everything so one failure cannot kill them
     "LOG015",  # modules log through `import logging as log`; cli.logfmt configures the root logger
-    "S110",    # best-effort cleanup (closing sockets, removing temp files) ignores errors on purpose
-    "S112",    # likewise inside loops
 ]
 
 [tool.ruff.lint.per-file-ignores]

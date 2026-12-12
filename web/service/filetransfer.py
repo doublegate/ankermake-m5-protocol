@@ -125,8 +125,8 @@ class FileTransferService(Service):
             with runtime.app.config["config"].open() as cfg:
                 if cfg and cfg.account and cfg.account.user_id:
                     user_id = cfg.account.user_id
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug(f"Upload: could not read the account from the config, sending no user ID: {exc}")
         file_uuid = uuid.uuid4().hex.upper()
         fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")

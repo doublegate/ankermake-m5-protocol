@@ -350,7 +350,8 @@ def patch_gcode_time(data: bytes) -> bytes:
     """
     try:
         patch = _find_time_patch(_iter_gcode_lines(data, errors="surrogateescape"))
-    except Exception:
+    except Exception as exc:
+        log.warning(f"patch_gcode_time: could not scan the G-code, leaving it unchanged: {exc}")
         return data
     if patch is None:
         return data
@@ -372,7 +373,8 @@ def read_upload(stream, block_size=1 << 20):
 
     try:
         patch = _find_time_patch(_iter_gcode_lines(None, errors="surrogateescape", blocks=_iter_stream_blocks(stream)))
-    except Exception:
+    except Exception as exc:
+        log.warning(f"read_upload: could not scan the G-code, leaving it unchanged: {exc}")
         patch = None
     size = stream.seek(0, 2)
     stream.seek(0)
@@ -451,7 +453,8 @@ def extract_gcode_thumbnail(data: bytes) -> bytes | None:
                 line = line[1:].strip()
             if line:
                 current_lines.append(line)
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_gcode_thumbnail: could not read the thumbnail from the G-code: {exc}")
         return None
 
     return best_image
@@ -487,7 +490,8 @@ def extract_layer_count(data: bytes) -> int | None:
         # the raw bytes matches counting it in the decoded text: UTF-8 never encodes ASCII
         # characters inside multi-byte sequences, and replacement only affects invalid bytes.
         count = data.count(b";LAYER_CHANGE")
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_layer_count: could not read the layer count from the G-code: {exc}")
         return None
     return count if count > 0 else None
 
@@ -512,6 +516,7 @@ def extract_filament_info(data: bytes) -> dict:
                     result[key] = value
             if len(result) == len(_FILAMENT_METADATA_PATTERNS):
                 break
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_filament_info: could not read the filament info from the G-code: {exc}")
         return {}
     return result

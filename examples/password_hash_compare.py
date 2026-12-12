@@ -209,18 +209,18 @@ def main():
             for path in logs:
                 try:
                     content = path.read_bytes()
-                except Exception:
+                except OSError:
                     continue
                 for token in re.findall(rb"U2FsdGVkX1[0-9A-Za-z+/=]{20,}", content):
                     try:
                         dec = cryptojs_decrypt(token.decode(), "anker-make-secret-key")
-                    except Exception:
+                    except Exception:  # noqa: S112 -- a token that does not decrypt is skipped
                         continue
                     if not dec:
                         continue
                     try:
                         obj = json.loads(dec)
-                    except Exception:
+                    except (TypeError, ValueError):
                         continue
                     if isinstance(obj, dict) and obj.get("entryId") == entry_id:
                         share_key = obj.get("shareKey", "")

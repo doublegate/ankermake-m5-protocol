@@ -50,8 +50,8 @@ def app_api_history():
                 if cfg:
                     for i, p in enumerate(cfg.printers):
                         printer_names[i] = p.name
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug(f"History: could not read printer names from the config: {exc}")
 
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:

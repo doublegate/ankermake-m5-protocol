@@ -128,6 +128,12 @@ make install-tools
 - **Naming:** `snake_case` for functions/variables, `CapWords` for classes
 - **Imports:** Standard library first, then third-party, then local modules
 - **Logging:** Use `cli.logfmt` for formatted output; use `log.info/warning/error/critical`
+- **Exceptions:** Catch the narrow exception you expect (`OSError` from closing a socket,
+  `ValueError` from parsing). A broad `except Exception` (service loops, best-effort cleanup)
+  must re-raise, log (debug level is enough for expected best-effort failures; never log a
+  secret) or hand the bound exception on; `contextlib.suppress(Exception)` is not allowed.
+  `tests/test_no_silent_exception_swallowing.py` enforces this, with an allowlist for the rare
+  deliberate case. Re-raise with `raise NewError(...) from exc` (ruff `B904`).
 - **CLI:** Use Click decorators; follow existing patterns in `ankerctl.py`
 - **Lint and format:** ruff, configured in `pyproject.toml` (line length 120, an explicit rule
   set). `make lint` runs `ruff check .` and `ruff format --check .`; CI runs it as a blocking
