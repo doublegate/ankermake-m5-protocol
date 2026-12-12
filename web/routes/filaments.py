@@ -200,19 +200,8 @@ def app_api_filament_service_move():
     }
 
 
-@bp.post("/api/filaments/service/swap/start")
-def app_api_filament_service_swap_start():
-    printer_index = runtime._requested_printer_index()
-    payload = request.get_json(silent=True) or {}
-
-    config = runtime.app.config["config"]
-    with config.open() as cfg:
-        if not cfg:
-            return {"error": "No printers configured"}, 400
-        filament_settings = filament_swap._normalize_filament_service_settings(
-            filament_swap._resolve_filament_service_settings(cfg), printer_index=printer_index, cfg=cfg
-        )
-
+def _swap_mode(payload, filament_settings, printer_index):
+    """(guided legacy swap?, manual preheat temperature): the settings, overridden by the request."""
     allow_legacy_swap = filament_swap._filament_service_bool(filament_settings.get("allow_legacy_swap"))
     if "allow_legacy_swap" in payload:
         allow_legacy_swap = filament_swap._filament_service_bool(payload.get("allow_legacy_swap"))
@@ -223,18 +212,11 @@ def app_api_filament_service_swap_start():
         manual_swap_preheat_temp_c = filament_swap._filament_service_manual_swap_temp(
             payload, printer_index=printer_index
         )
+    return allow_legacy_swap, manual_swap_preheat_temp_c
 
-    unload_profile = None
-    load_profile = None
-    unload_temp_c = manual_swap_preheat_temp_c
-    load_temp_c = manual_swap_preheat_temp_c
-    prime_length_mm = filament_swap.FILAMENT_SERVICE_SWAP_PRIME_DEFAULT_LENGTH_MM
-    unload_length_mm = 0.0
-    load_length_mm = 0.0
-    unload_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_FEEDRATE_MM_MIN
-    load_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_FEEDRATE_MM_MIN
-    prime_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_SWAP_PRIME_FEEDRATE_MM_MIN
-    home_pause_s = filament_settings.get("swap_home_pause_s", filament_swap.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S)
+
+def _swap_motion_settings():
+    """(Z lift mm, Z feedrate mm/min, cooldown delay s) from the advanced settings."""
     z_lift_mm = filament_swap._filament_swap_advanced_number(
         "swap_z_lift_mm",
         filament_swap.FILAMENT_SERVICE_SWAP_Z_LIFT_MM,
@@ -253,53 +235,113 @@ def app_api_filament_service_swap_start():
         minimum=0.0,
         maximum=filament_swap.FILAMENT_SERVICE_SWAP_MAX_WAIT_S,
     )
+    return z_lift_mm, z_feedrate_mm_min, cooldown_delay_s
+
+
+def _legacy_swap_inputs(payload, filament_settings, printer_index, home_pause_s):
+    """The guided swap's profiles, temperatures, lengths and home pause from the request (and
+    the settings). Raises ValueError (400) or LookupError (404) for a bad request."""
+    unload_profile = filament_swap._filament_service_profile(payload, "unload_profile_id")
+    load_profile = filament_swap._filament_service_profile(payload, "load_profile_id")
+    unload_temp_c = filament_swap._filament_service_temp(unload_profile, printer_index=printer_index)
+    load_temp_c = filament_swap._filament_service_temp(load_profile, printer_index=printer_index)
+    prime_length_mm = filament_swap._filament_service_length(
+        {"prime_length_mm": payload.get("prime_length_mm", filament_settings["swap_prime_length_mm"])},
+        "prime_length_mm",
+    )
+    unload_length_mm = filament_swap._filament_service_length(
+        {"unload_length_mm": payload.get("unload_length_mm", filament_settings["swap_unload_length_mm"])},
+        "unload_length_mm",
+    )
+    load_length_mm = filament_swap._filament_service_length(
+        {"load_length_mm": payload.get("load_length_mm", filament_settings["swap_load_length_mm"])},
+        "load_length_mm",
+    )
+    home_pause_s = filament_swap._filament_service_seconds(
+        {"home_pause_s": payload.get("home_pause_s", home_pause_s)},
+        "home_pause_s",
+        default=home_pause_s,
+    )
+    return (
+        unload_profile,
+        load_profile,
+        unload_temp_c,
+        load_temp_c,
+        prime_length_mm,
+        unload_length_mm,
+        load_length_mm,
+        home_pause_s,
+    )
+
+
+def _legacy_swap_feedrates():
+    """(unload, load, prime) feedrates in mm/min for the guided swap, from the advanced settings."""
+    unload_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
+        "swap_unload_feedrate_mm_min",
+        filament_swap.FILAMENT_SERVICE_SWAP_UNLOAD_FEEDRATE_MM_MIN,
+        minimum=1.0,
+        integer=True,
+    )
+    load_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
+        "swap_load_feedrate_mm_min",
+        filament_swap.FILAMENT_SERVICE_SWAP_LOAD_FEEDRATE_MM_MIN,
+        minimum=1.0,
+        integer=True,
+    )
+    prime_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
+        "swap_prime_feedrate_mm_min",
+        filament_swap.FILAMENT_SERVICE_SWAP_PRIME_FEEDRATE_MM_MIN,
+        minimum=1.0,
+        integer=True,
+    )
+    return unload_feedrate_mm_min, load_feedrate_mm_min, prime_feedrate_mm_min
+
+
+@bp.post("/api/filaments/service/swap/start")
+def app_api_filament_service_swap_start():
+    printer_index = runtime._requested_printer_index()
+    payload = request.get_json(silent=True) or {}
+
+    config = runtime.app.config["config"]
+    with config.open() as cfg:
+        if not cfg:
+            return {"error": "No printers configured"}, 400
+        filament_settings = filament_swap._normalize_filament_service_settings(
+            filament_swap._resolve_filament_service_settings(cfg), printer_index=printer_index, cfg=cfg
+        )
+
+    allow_legacy_swap, manual_swap_preheat_temp_c = _swap_mode(payload, filament_settings, printer_index)
+
+    unload_profile = None
+    load_profile = None
+    unload_temp_c = manual_swap_preheat_temp_c
+    load_temp_c = manual_swap_preheat_temp_c
+    prime_length_mm = filament_swap.FILAMENT_SERVICE_SWAP_PRIME_DEFAULT_LENGTH_MM
+    unload_length_mm = 0.0
+    load_length_mm = 0.0
+    unload_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_FEEDRATE_MM_MIN
+    load_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_FEEDRATE_MM_MIN
+    prime_feedrate_mm_min = filament_swap.FILAMENT_SERVICE_SWAP_PRIME_FEEDRATE_MM_MIN
+    home_pause_s = filament_settings.get("swap_home_pause_s", filament_swap.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S)
+    z_lift_mm, z_feedrate_mm_min, cooldown_delay_s = _swap_motion_settings()
 
     if allow_legacy_swap:
         try:
-            unload_profile = filament_swap._filament_service_profile(payload, "unload_profile_id")
-            load_profile = filament_swap._filament_service_profile(payload, "load_profile_id")
-            unload_temp_c = filament_swap._filament_service_temp(unload_profile, printer_index=printer_index)
-            load_temp_c = filament_swap._filament_service_temp(load_profile, printer_index=printer_index)
-            prime_length_mm = filament_swap._filament_service_length(
-                {"prime_length_mm": payload.get("prime_length_mm", filament_settings["swap_prime_length_mm"])},
-                "prime_length_mm",
-            )
-            unload_length_mm = filament_swap._filament_service_length(
-                {"unload_length_mm": payload.get("unload_length_mm", filament_settings["swap_unload_length_mm"])},
-                "unload_length_mm",
-            )
-            load_length_mm = filament_swap._filament_service_length(
-                {"load_length_mm": payload.get("load_length_mm", filament_settings["swap_load_length_mm"])},
-                "load_length_mm",
-            )
-            home_pause_s = filament_swap._filament_service_seconds(
-                {"home_pause_s": payload.get("home_pause_s", home_pause_s)},
-                "home_pause_s",
-                default=home_pause_s,
-            )
+            (
+                unload_profile,
+                load_profile,
+                unload_temp_c,
+                load_temp_c,
+                prime_length_mm,
+                unload_length_mm,
+                load_length_mm,
+                home_pause_s,
+            ) = _legacy_swap_inputs(payload, filament_settings, printer_index, home_pause_s)
         except ValueError as exc:
             return {"error": str(exc)}, 400
         except LookupError as exc:
             return {"error": str(exc)}, 404
-
-        unload_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
-            "swap_unload_feedrate_mm_min",
-            filament_swap.FILAMENT_SERVICE_SWAP_UNLOAD_FEEDRATE_MM_MIN,
-            minimum=1.0,
-            integer=True,
-        )
-        load_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
-            "swap_load_feedrate_mm_min",
-            filament_swap.FILAMENT_SERVICE_SWAP_LOAD_FEEDRATE_MM_MIN,
-            minimum=1.0,
-            integer=True,
-        )
-        prime_feedrate_mm_min = filament_swap._filament_swap_advanced_number(
-            "swap_prime_feedrate_mm_min",
-            filament_swap.FILAMENT_SERVICE_SWAP_PRIME_FEEDRATE_MM_MIN,
-            minimum=1.0,
-            integer=True,
-        )
+        unload_feedrate_mm_min, load_feedrate_mm_min, prime_feedrate_mm_min = _legacy_swap_feedrates()
 
     swap_state = {
         "token": token(12),
