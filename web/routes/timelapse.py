@@ -5,6 +5,7 @@ collections, and control the current capture (start, pause, resume, stop, dismis
 import os
 
 from flask import Blueprint, jsonify, request
+from flask.typing import ResponseReturnValue
 
 from web import runtime
 
@@ -12,7 +13,7 @@ bp = Blueprint("timelapse", __name__)
 
 
 @bp.get("/api/timelapses")
-def app_api_timelapses():
+def app_api_timelapses() -> ResponseReturnValue:
     """List available timelapse videos."""
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
@@ -24,7 +25,7 @@ def app_api_timelapses():
 
 
 @bp.get("/api/timelapse-snapshots")
-def app_api_timelapse_snapshots():
+def app_api_timelapse_snapshots() -> ResponseReturnValue:
     """List available timelapse snapshot collections and frames."""
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
@@ -36,7 +37,7 @@ def app_api_timelapse_snapshots():
 
 
 @bp.post("/api/timelapse/current/start")
-def app_api_timelapse_current_start():
+def app_api_timelapse_current_start() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -50,7 +51,7 @@ def app_api_timelapse_current_start():
 
 
 @bp.post("/api/timelapse/current/dismiss")
-def app_api_timelapse_current_dismiss():
+def app_api_timelapse_current_dismiss() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -61,7 +62,7 @@ def app_api_timelapse_current_dismiss():
 
 
 @bp.post("/api/timelapse/current/pause")
-def app_api_timelapse_current_pause():
+def app_api_timelapse_current_pause() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -75,7 +76,7 @@ def app_api_timelapse_current_pause():
 
 
 @bp.post("/api/timelapse/current/resume")
-def app_api_timelapse_current_resume():
+def app_api_timelapse_current_resume() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -89,7 +90,7 @@ def app_api_timelapse_current_resume():
 
 
 @bp.post("/api/timelapse/current/stop")
-def app_api_timelapse_current_stop():
+def app_api_timelapse_current_stop() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -103,7 +104,7 @@ def app_api_timelapse_current_stop():
 
 
 @bp.get("/api/timelapse/<filename>")
-def app_api_timelapse_download(filename):
+def app_api_timelapse_download(filename: str) -> ResponseReturnValue:
     """Download a timelapse video."""
     from flask import send_file
 
@@ -123,7 +124,7 @@ def app_api_timelapse_download(filename):
 
 
 @bp.delete("/api/timelapse/<filename>")
-def app_api_timelapse_delete(filename):
+def app_api_timelapse_delete(filename: str) -> ResponseReturnValue:
     """Delete a timelapse video."""
     if "/" in filename or "\\" in filename or ".." in filename:
         return jsonify({"error": "invalid filename"}), 400
@@ -142,7 +143,7 @@ def app_api_timelapse_delete(filename):
 
 
 @bp.get("/api/timelapse-snapshot/<collection_id>/<filename>")
-def app_api_timelapse_snapshot_download(collection_id, filename):
+def app_api_timelapse_snapshot_download(collection_id: str, filename: str) -> ResponseReturnValue:
     """Return a timelapse snapshot JPG for preview or download."""
     from flask import send_file
 
@@ -178,7 +179,7 @@ def app_api_timelapse_snapshot_download(collection_id, filename):
 
 
 @bp.delete("/api/timelapse-snapshot/<collection_id>")
-def app_api_timelapse_snapshot_collection_delete(collection_id):
+def app_api_timelapse_snapshot_collection_delete(collection_id: str) -> ResponseReturnValue:
     """Delete a snapshot collection or discard a resumable paused capture."""
     if "/" in collection_id or "\\" in collection_id or ".." in collection_id:
         return jsonify({"error": "invalid filename"}), 400
@@ -198,7 +199,7 @@ def app_api_timelapse_snapshot_collection_delete(collection_id):
 
 
 @bp.delete("/api/timelapse-snapshot/<collection_id>/<filename>")
-def app_api_timelapse_snapshot_delete(collection_id, filename):
+def app_api_timelapse_snapshot_delete(collection_id: str, filename: str) -> ResponseReturnValue:
     """Delete an archived timelapse snapshot JPG."""
     if (
         "/" in collection_id

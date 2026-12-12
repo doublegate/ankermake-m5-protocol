@@ -62,6 +62,8 @@ ones below are supported.
 | `FLASK_PORT` | `4470` | Web server port. |
 | `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. A placeholder here would be a published signing key, so the template leaves it unset. |
 | `UPLOAD_MAX_MB` | `512` | Largest accepted upload, in MB (minimum 1). |
+| `ANKERCTL_WEB_SERVER` | `auto` | HTTP server for `webserver run` (same as `--server`): `gunicorn` (production: one process, a bounded thread pool, graceful SIGTERM), `werkzeug` (Flask's development server) or `auto` (gunicorn where installed, except on Windows). |
+| `ANKERCTL_WEB_THREADS` | `32` | gunicorn's request threads (same as `--threads`, 8 to 512). Each open websocket or camera stream holds one; a browser tab holds five. |
 | `UPLOAD_MAX_FORM_MEMORY_KB` | `512` | Largest form field kept in memory, in KB (minimum 1). |
 | `UPLOAD_MAX_FORM_PARTS` | `20` | Most parts accepted in a multipart form (minimum 1). |
 
@@ -90,9 +92,19 @@ ones below are supported.
 | Variable | Default | Description |
 |---|---|---|
 | `ANKERCTL_LOG_DIR` | /logs if that directory exists, else unset | Directory for the log files (`ankerctl.log`, `mqtt.log`, `web.log`, ...). Set but empty: no file logging. |
-| `ANKERCTL_DEV_MODE` | `false` | Only `true` enables the Debug tab and `/api/debug/*` (development). |
+| `ANKERCTL_LOG_MAX_MB` | `10` | Each log file in `ANKERCTL_LOG_DIR` is renamed to `<name>.1` at this size, in MB; `0`: never rotate (then use the logrotate file in `packaging/linux/`). |
+| `ANKERCTL_LOG_BACKUPS` | `4` | Rotated files kept per log file (`<name>.1` ... `<name>.N`), minimum 1. |
+| `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `ANKERCTL_CONSOLE_BUFFER_LINES` | `2000` | Lines kept for the web console (`GET /api/console/logs`), minimum 100. |
 | `ANKERCTL_PRINTER_ALERT_BUFFER_SIZE` | `100` | Printer alerts kept in memory (`GET /api/printer/alerts`), minimum 10. |
+
+#### Disk space
+
+On a Raspberry Pi the archive, the timelapses, the logs and the databases share the SD card, and a full card breaks the databases. The quotas are off by default, so an upgrade deletes nothing; see also `PRINT_HISTORY_MAX_ARCHIVE_MB`, `TIMELAPSE_MAX_STORAGE_MB` and `ANKERCTL_LOG_MAX_MB`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANKERCTL_MIN_FREE_MB` | `64` | Free space to keep, in MB: below it an upload is not archived, and timelapse frames, timelapse videos and saved snapshots are not written (logged once). `0`: no floor. |
 
 #### Print history
 
@@ -100,22 +112,25 @@ ones below are supported.
 |---|---|---|
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
+| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts. |
 
 #### Timelapse
 
-Defaults for settings stored in the config file (see *Config file vs environment*), except `TIMELAPSE_FFMPEG_*` and `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`.
+Defaults for settings stored in the config file (see *Config file vs environment*), except `TIMELAPSE_FFMPEG_*`, `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`, `TIMELAPSE_MAX_STORAGE_MB` and `TIMELAPSE_KEEP_RAW_FRAMES`.
 
 | Variable | Default | Description |
 |---|---|---|
-| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`. |
+| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). |
 | `TIMELAPSE_INTERVAL_SEC` | `30` | Seconds between snapshots. |
 | `TIMELAPSE_MAX_VIDEOS` | `10` | Videos kept; the oldest are pruned first. |
-| `TIMELAPSE_SAVE_PERSISTENT` | `true` | Keep assembled videos. `true`/`1`/`yes`. |
+| `TIMELAPSE_SAVE_PERSISTENT` | `true` | Keep assembled videos. |
 | `TIMELAPSE_CAPTURES_DIR` | <config dir>/captures | Directory for timelapse frames and videos (mount `/captures` in Docker). |
 | `TIMELAPSE_LIGHT` | unset (light left alone) | `snapshot`: light on for each frame (1.5 s before, 1 s after); `session`: on from capture start to finish. |
 | `TIMELAPSE_CAMERA_SOURCE` | `follow` | Camera for the timelapse: `follow` (the Home tab's choice), `printer` or `external`. |
 | `TIMELAPSE_FFMPEG_PRESET` | `veryfast` | x264 preset for assembling the video (`ultrafast` ... `veryslow`). |
 | `TIMELAPSE_FFMPEG_THREADS` | `2` | Encoder threads; `0` lets x264 use every core. |
+| `TIMELAPSE_MAX_STORAGE_MB` | 0 (no quota) | Most MB of finished timelapse media kept per printer (videos, their frames, saved snapshots). Over it the oldest go first; the newest video with its frames, the newest snapshot collection and a capture in progress are never removed. |
+| `TIMELAPSE_KEEP_RAW_FRAMES` | `true` | Keep a print's JPG frames (Snapshots tab) after its video is assembled; `false` deletes them once the video exists. Frames of a print without a video are always kept. |
 | `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC` | `600` | Give up assembling a video after this many seconds (at least 60 is used). |
 
 #### Home Assistant
@@ -124,14 +139,14 @@ The `HA_MQTT_*` settings except `HA_MQTT_TOPIC_PREFIX` and `HA_MQTT_CA_CERT` are
 
 | Variable | Default | Description |
 |---|---|---|
-| `HA_MQTT_ENABLED` | `false` | Home Assistant MQTT Discovery. `true`/`1`/`yes`. |
+| `HA_MQTT_ENABLED` | `false` | Home Assistant MQTT Discovery. |
 | `HA_MQTT_HOST` | `localhost` | MQTT broker host. |
 | `HA_MQTT_PORT` | `1883` | MQTT broker port. |
 | `HA_MQTT_USER` | *empty* | MQTT broker user name. |
 | `HA_MQTT_PASSWORD` | *empty* | MQTT broker password; a broker that requires authentication refuses an empty one (rc=5). |
 | `HA_MQTT_DISCOVERY_PREFIX` | `homeassistant` | Home Assistant discovery prefix. |
 | `HA_MQTT_TOPIC_PREFIX` | `ankerctl` | Prefix of the state and command topics. |
-| `HA_MQTT_TLS` | `false` | TLS to the broker. As a default `true`/`1`/`yes`; set, it also overrides the stored setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`). |
+| `HA_MQTT_TLS` | `false` | TLS to the broker. Set, it also overrides the stored setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`). |
 | `HA_MQTT_CA_CERT` | empty (system CAs) | CA certificate for the broker's TLS certificate. |
 | `HA_BASE_URL` | *empty* | Home Assistant base URL for registering the MJPEG camera (e.g. `http://homeassistant.local:8123`); preferred over the config file. |
 | `HA_TOKEN` | *empty* | Home Assistant long-lived access token for the camera registration; preferred over the config file. |
@@ -154,7 +169,7 @@ Each one, when set, overrides the stored Apprise setting.
 | `APPRISE_PROGRESS_INTERVAL` | `25` | Progress notification step, in percent. |
 | `APPRISE_PROGRESS_INCLUDE_IMAGE` | `false` | Attach a snapshot to progress notifications. |
 | `APPRISE_PROGRESS_MAX` | 0 (detect) | Scale of the printer's progress value; `0` detects it. |
-| `APPRISE_SNAPSHOT_QUALITY` | `hd` | Snapshot size: `sd` (848x480), `hd` (1280x720) or `fhd` (1920x1080). |
+| `APPRISE_SNAPSHOT_QUALITY` | `hd` | Snapshot size: `hd` (1280x720) or `fhd` (1920x1080); any other value uses `hd`. |
 | `APPRISE_SNAPSHOT_FALLBACK` | `true` | Attach the G-code preview image when no live snapshot is available. |
 | `APPRISE_SNAPSHOT_LIGHT` | `false` | Switch the printer light on for the snapshot. |
 
@@ -164,7 +179,7 @@ Defaults for settings stored in the config file, editable in the Filaments tab (
 
 | Variable | Default | Description |
 |---|---|---|
-| `FILAMENT_ALLOW_LEGACY_SWAP` | `false` | Default of the "guided automatic swap" toggle. `true`/`1`/`yes`. |
+| `FILAMENT_ALLOW_LEGACY_SWAP` | `false` | Default of the "guided automatic swap" toggle. |
 | `FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C` | `180` | Manual-swap preheat temperature, in deg C. |
 | `FILAMENT_QUICK_MOVE_LENGTH_MM` | `40` | Quick extrude/retract length, in mm. |
 | `FILAMENT_SWAP_PRIME_LENGTH_MM` | `10` | Prime length before unloading, in mm. |
@@ -196,7 +211,7 @@ Module constants in `web/filament_swap.py`; the local JSON file behind `GET/POST
 
 | Variable | Default | Description |
 |---|---|---|
-| `ANKERCTL_ENV_OVERRIDES_CONFIG` | `false` | `true`/`1`/`yes`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the value stored in `default.json`. Default: the config file wins (changes in v2.0.0). |
+| `ANKERCTL_ENV_OVERRIDES_CONFIG` | `false` | `1`/`true`/`yes`/`on`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the value stored in `default.json`. Default: the config file wins (changes in v2.0.0). |
 | `ANKERCTL_BACKUP_PASSPHRASE` | unset (prompt) | Passphrase for `config export --encrypt` and `config import` instead of the hidden prompt. |
 
 #### Platform
@@ -212,14 +227,13 @@ Module constants in `web/filament_swap.py`; the local JSON file behind `GET/POST
 (one of a fixed set: `TIMELAPSE_FFMPEG_PRESET`, `UPLOAD_RATE_MBPS`) and `env_path` (blank
 means unset). An empty, malformed, non-finite, too-small or unknown value (`""`, `abc`, `nan`)
 is ignored: the default is used and a warning naming the variable is logged once. It never
-raises, so a typo in `.env` cannot stop the server from starting or fail a request. Booleans
-are read case-insensitively with surrounding whitespace ignored; `ANKERCTL_TRUST_PROXY`,
-`FLASK_SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SECURE` and the `HA_MQTT_TLS` override accept
-`1/true/yes/on` and `0/false/no/off`; the config-default flags (`TIMELAPSE_ENABLED`,
-`TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` as a default,
-`FILAMENT_ALLOW_LEGACY_SWAP`, `ANKERCTL_ENV_OVERRIDES_CONFIG`) accept `true/1/yes` and read
-any other value as false; `ANKERCTL_DEV_MODE` accepts only `true`. A value a flag reads as
-false although it looks true (`on`, or `1` for `ANKERCTL_DEV_MODE`) is logged. New variables
+raises, so a typo in `.env` cannot stop the server from starting or fail a request. Every
+boolean accepts the same words, case-insensitively with surrounding whitespace ignored:
+`1/true/yes/on` and `0/false/no/off` (the Apprise flags also take `y/t` and `n/f`). An unknown
+word gives the default, except for the config-default flags (`TIMELAPSE_ENABLED`,
+`TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS`, `FILAMENT_ALLOW_LEGACY_SWAP`,
+`ANKERCTL_ENV_OVERRIDES_CONFIG`) and `ANKERCTL_DEV_MODE`, which read it as false; either way
+the value is logged. New variables
 must use these readers, get a row in `tests/test_env_variables.py`, which pins every
 variable's default and accepted values, and an entry in `cli/env_registry.py`. The Apprise variables and `PPPP_LOCAL_PORT_RANGE` are
 parsed in `libflagship/`, which may not import `cli/`.
@@ -265,3 +279,62 @@ CI builds for: `linux/arm/v7`, `linux/arm64`, `linux/amd64`
 
 `GET /api/health` returns `{"status": "ok"}` with HTTP 200. No auth required.
 The `HEALTHCHECK` in `Dockerfile` resolves `FLASK_HOST` (`0.0.0.0`/`::` → `127.0.0.1`).
+
+### Monitoring: readiness details and Prometheus metrics
+
+Two read-only endpoints for monitoring (Uptime Kuma, Prometheus, a systemd or container
+check) that work without `ANKERCTL_DEV_MODE` (T-07.2-02, `web/health.py`). With an API key
+configured both need it, like every other non-public read: the `X-Api-Key` header, or
+`?apikey=` in the URL, which authorizes that one request and sets no cookie. A camera token
+does not open them. Without an API key they are open, like every other endpoint. They name
+printers by index and disks by role (`config`, `captures`), never by serial number, address,
+path or file name, and carry no print, account or network details.
+
+`GET /api/health/details` answers 200 when ankerctl is configured and running, and 503 with
+`"status": "not_configured"` or `"stopping"` otherwise. A printer that is off does not make it
+503: watch `printers.<index>.mqtt` and `last_message_age_sec` for that.
+
+```json
+{
+  "status": "ok", "ready": true, "version": "1.17.0", "uptime_sec": 5231.4,
+  "services": {"mqttqueue:0": {"state": "Running", "wanted": true},
+               "pppp:0": {"state": "Running", "wanted": true},
+               "videoqueue:0": {"state": "Stopped", "wanted": false}},
+  "printers": {"0": {"mqtt": "Running", "last_message_age_sec": 2.1, "printing": true,
+                     "progress": 42, "temperatures": {"nozzle": 210, "nozzle_target": 215,
+                                                      "bed": 60, "bed_target": 60}}},
+  "ffmpeg": true,
+  "disk": {"config": {"free_bytes": 21474836480, "total_bytes": 31254904832},
+           "captures": {"free_bytes": 21474836480, "total_bytes": 31254904832}},
+  "process": {"rss_bytes": 52428800, "threads": 24}
+}
+```
+
+A value that is not known (no MQTT message yet, no print, no temperature reading) is `null`
+(or left out of `temperatures`) rather than 0. `captures` is the filesystem of each printer's
+actual timelapse folder (a saved per-printer output folder wins over `TIMELAPSE_CAPTURES_DIR`);
+with several on different filesystems, the one with the least free space.
+
+`GET /metrics` serves the same figures in the Prometheus text format 0.0.4
+(`text/plain; version=0.0.4`): `ankerctl_up`, `ankerctl_ready`, `ankerctl_info{version}`,
+`ankerctl_uptime_seconds`, `ankerctl_process_resident_memory_bytes`, `ankerctl_threads`,
+`ankerctl_ffmpeg_available`, `ankerctl_service_running{service}`,
+`ankerctl_printer_mqtt_last_message_age_seconds{printer}`, `ankerctl_printer_printing{printer}`,
+`ankerctl_printer_print_progress_ratio{printer}` (0 to 1),
+`ankerctl_printer_temperature_celsius{printer,sensor}` and
+`ankerctl_printer_target_temperature_celsius{printer,sensor}` (`nozzle`, `bed`), and
+`ankerctl_disk_free_bytes{volume}` / `ankerctl_disk_size_bytes{volume}`. Unknown values are
+left out rather than reported as 0. A scrape job that sends the key as a header:
+
+```yaml
+scrape_configs:
+  - job_name: ankerctl
+    static_configs:
+      - targets: ["127.0.0.1:4470"]
+    http_headers:
+      X-Api-Key:
+        files: ["/etc/prometheus/ankerctl-api-key"]
+```
+
+Behind a reverse proxy that asks for its own credentials (Caddy's basic auth on the tailnet
+site), add `basic_auth` to the job as well, or scrape the host-local port directly.

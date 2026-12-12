@@ -37,6 +37,9 @@
     "files": [
       "_default_template_ctx_processor"
     ],
+    "health": [
+      "_default_template_ctx_processor"
+    ],
     "history": [
       "_default_template_ctx_processor"
     ],
@@ -292,6 +295,14 @@
         "GET"
       ],
       "rule": "/api/health",
+      "websocket": false
+    },
+    {
+      "endpoint": "health.app_api_health_details",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/health/details",
       "websocket": false
     },
     {
@@ -708,6 +719,14 @@
         "GET"
       ],
       "rule": "/api/version",
+      "websocket": false
+    },
+    {
+      "endpoint": "health.app_metrics",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/metrics",
       "websocket": false
     },
     {

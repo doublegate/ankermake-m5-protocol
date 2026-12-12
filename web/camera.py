@@ -441,28 +441,9 @@ def iter_mjpeg_frames(
 
     # bytes chunks, then an Exception and/or the _MJPEG_READ_DONE sentinel.
     chunks: queue.Queue[Any] = queue.Queue(maxsize=_MJPEG_READER_QUEUE_SIZE)
-
-    def _reader():
-        try:
-            while True:
-                chunk = stdout.read(chunk_size)
-                while True:
-                    try:
-                        chunks.put(chunk, timeout=0.5)
-                        break
-                    except queue.Full:
-                        if getattr(proc, "poll", lambda: None)() is not None:
-                            return
-                if not chunk:
-                    break
-        except Exception as exc:
-            with contextlib.suppress(queue.Full):
-                chunks.put(exc, timeout=0.5)
-        finally:
-            with contextlib.suppress(queue.Full):
-                chunks.put(_MJPEG_READ_DONE, timeout=0.5)
-
-    threading.Thread(target=_reader, daemon=True, name="external-mjpeg-reader").start()
+    threading.Thread(
+        target=_pump_mjpeg_pipe, args=(proc, stdout, chunks, chunk_size), daemon=True, name="external-mjpeg-reader"
+    ).start()
 
     buffer = bytearray()
     while True:
@@ -474,32 +455,56 @@ def iter_mjpeg_frames(
             chunk = chunks.get(timeout=read_timeout)
         except queue.Empty:
             break
-        if chunk is _MJPEG_READ_DONE:
-            break
-        if isinstance(chunk, Exception):
-            break
-        if not chunk:
+        if chunk is _MJPEG_READ_DONE or isinstance(chunk, Exception) or not chunk:
             break
         buffer.extend(chunk)
+        yield from _take_jpeg_frames(buffer, max_buffer)
 
+
+def _pump_mjpeg_pipe(proc: Any, stdout: Any, chunks: "queue.Queue[Any]", chunk_size: int) -> None:
+    """iter_mjpeg_frames' reader thread: ffmpeg's stdout into ``chunks``. Gives up on a full
+    queue once ffmpeg has exited; always ends with the _MJPEG_READ_DONE sentinel."""
+    try:
         while True:
-            start = buffer.find(b"\xff\xd8")
-            if start < 0:
-                if len(buffer) > max_buffer:
-                    del buffer[:-2]
+            chunk = stdout.read(chunk_size)
+            while True:
+                try:
+                    chunks.put(chunk, timeout=0.5)
+                    break
+                except queue.Full:
+                    if getattr(proc, "poll", lambda: None)() is not None:
+                        return
+            if not chunk:
                 break
-            end = buffer.find(b"\xff\xd9", start + 2)
-            if end < 0:
-                if start > 0:
-                    del buffer[:start]
-                if len(buffer) > max_buffer:
-                    # A start marker with no end marker within max_buffer: drop
-                    # the partial frame instead of buffering without bound.
-                    buffer.clear()
-                break
-            frame = bytes(buffer[start : end + 2])
-            del buffer[: end + 2]
-            yield frame
+    except Exception as exc:
+        with contextlib.suppress(queue.Full):
+            chunks.put(exc, timeout=0.5)
+    finally:
+        with contextlib.suppress(queue.Full):
+            chunks.put(_MJPEG_READ_DONE, timeout=0.5)
+
+
+def _take_jpeg_frames(buffer: bytearray, max_buffer: int) -> Iterator[bytes]:
+    """Remove and yield the complete JPEG frames at the front of ``buffer``, keeping it within
+    ``max_buffer`` while it holds no complete frame."""
+    while True:
+        start = buffer.find(b"\xff\xd8")
+        if start < 0:
+            if len(buffer) > max_buffer:
+                del buffer[:-2]
+            return
+        end = buffer.find(b"\xff\xd9", start + 2)
+        if end < 0:
+            if start > 0:
+                del buffer[:start]
+            if len(buffer) > max_buffer:
+                # A start marker with no end marker within max_buffer: drop
+                # the partial frame instead of buffering without bound.
+                buffer.clear()
+            return
+        frame = bytes(buffer[start : end + 2])
+        del buffer[: end + 2]
+        yield frame
 
 
 def stop_external_mjpeg_stream(proc: subprocess.Popen[bytes] | None) -> None:

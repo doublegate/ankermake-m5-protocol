@@ -398,6 +398,8 @@ def test_webserver_bootstraps_secret_key_and_skips_services_for_unsupported_devi
     monkeypatch.setattr("web.lifecycle.register_services", lambda flask_app: register_calls.append(flask_app))
     monkeypatch.setattr("web.cli.config.resolve_api_key", lambda config: resolve_calls.append(config) or API_KEY)
     monkeypatch.setattr("web.app.run", lambda host, port: run_calls.append((host, port)))
+    shutdown_calls = []
+    monkeypatch.setattr("web.shutdown", lambda timeout=None: shutdown_calls.append(timeout))
     monkeypatch.setattr("web.app.context_processor", lambda func: func)
     monkeypatch.setattr("web.os.getenv", lambda key, default=None: default if key != "FLASK_SECRET_KEY" else None)
     monkeypatch.setattr("web.token", lambda length: "stable-secret-key")
@@ -418,6 +420,7 @@ def test_webserver_bootstraps_secret_key_and_skips_services_for_unsupported_devi
     assert register_calls == [app]
     assert resolve_calls == [config]
     assert run_calls == [("127.0.0.1", 4470)]
+    assert shutdown_calls == [None]  # the services stop when the server returns
     assert first_api_key == API_KEY
 
     register_calls.clear()

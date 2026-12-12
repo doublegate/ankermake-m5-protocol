@@ -64,15 +64,22 @@ def config_show(config: cli.model.Config) -> str:
     - config_output: A formatted string containing the configuration information.
     """
 
-    config_output = f"""Account:
-  user_id:    {_redacted(config.account.user_id, "(not set)")}
-  auth_token: {_redacted(config.account.auth_token, "(none: no cloud account)")}
-  email:      {config.account.email}
-  region:     {config.account.region.upper()}
-  country:    {"[REDACTED]" if config.account.country else ""}
+    if config.account is None:
+        config_output = f"""Account:
+  (none)
   upload_rate_mbps: {getattr(config, "upload_rate_mbps", "unset")}
 
 """
+    else:
+        config_output = f"""Account:
+      user_id:    {_redacted(config.account.user_id, "(not set)")}
+      auth_token: {_redacted(config.account.auth_token, "(none: no cloud account)")}
+      email:      {config.account.email}
+      region:     {config.account.region.upper()}
+      country:    {"[REDACTED]" if config.account.country else ""}
+      upload_rate_mbps: {getattr(config, "upload_rate_mbps", "unset")}
+
+    """
     config_output += "Printers:\n"
     for i, printer in enumerate(config.printers):
         config_output += f"""\

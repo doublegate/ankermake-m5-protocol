@@ -992,9 +992,12 @@ class MqttQueue(Service):
         deadline = time.monotonic() + timeout
         next_query = 0.0
 
+        def confirmed() -> bool:
+            return self._z_offset_steps == target_steps and (after_seq is None or self._z_offset_seq > after_seq)
+
         while True:
             with self._z_offset_cond:
-                if self._z_offset_steps == target_steps and (after_seq is None or self._z_offset_seq > after_seq):
+                if confirmed():
                     state = self._z_offset_state(source="confirmed")
                     state["seq"] = self._z_offset_seq
                     return state
@@ -1003,12 +1006,15 @@ class MqttQueue(Service):
                 if remaining <= 0:
                     break
 
-                self._z_offset_cond.wait(timeout=min(remaining, 0.5))
-
+            # Ask before waiting (T-07.6-03): a printer that has already applied the offset
+            # answers at once instead of after the first wait slice. Then once a second.
             now = time.monotonic()
             if now >= next_query:
                 self._send_status_query()
                 next_query = now + 1.0
+
+            with self._z_offset_cond:
+                self._z_offset_cond.wait_for(confirmed, timeout=min(remaining, 0.5))
 
         current = self.get_z_offset_state()
         current_steps = current.get("steps")
@@ -1380,44 +1386,15 @@ class MqttQueue(Service):
         command_type = payload.get("commandType")
 
         if command_type == MqttMsgType.ZZ_MQTT_CMD_ENTER_OR_QUIT_MATERIEL:
-            self._filament_change_value = self._safe_int(payload.get("value"))
-            self._filament_change_progress = self._safe_int(payload.get("progress"))
-            step_len_raw = payload.get("stepLen") if "stepLen" in payload else payload.get("step_len")
-            self._filament_change_step_len = self._safe_int(step_len_raw)
-            normalized_state = self._normalize_filament_state(payload)
-            in_filament_runout_pause = (
-                self._state == PrintState.PAUSED
-                and getattr(self, "_pause_reason", None) == "filament_runout"
-                and getattr(self, "_filament_issue", None) == "runout"
-            )
-
-            if in_filament_runout_pause and normalized_state == "loaded":
-                # The firmware can emit a transient value=0 between unload/reload
-                # stages during a runout recovery. Keep the UI conservative until
-                # the print actually resumes.
-                self._filament_state = "not_loaded"
-            else:
-                self._filament_state = normalized_state
-
-            if getattr(self, "_filament_issue", None) != "runout" and self._filament_state in ("changing", "loaded"):
-                self._clear_filament_runout_pending()
-            if not in_filament_runout_pause and self._filament_state in ("changing", "loaded"):
-                self._filament_issue = None
-                self._filament_issue_code = None
-            self._sync_timelapse_capture_pause()
+            self._apply_filament_change(payload)
             return
 
-        if (
-            command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT
-            and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE
-        ):
+        runout_code = str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE
+        if command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT and runout_code:
             self._mark_filament_runout_pending()
             return
 
-        if (
-            command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR
-            and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE
-        ):
+        if command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR and runout_code:
             if getattr(self, "_filament_issue", None) != "runout":
                 self._clear_filament_runout_pending()
                 self._sync_timelapse_capture_pause()
@@ -1431,6 +1408,34 @@ class MqttQueue(Service):
             self._mark_filament_runout()
             self._sync_timelapse_capture_pause()
             return
+
+    def _apply_filament_change(self, payload):
+        """A filament load/unload progress report (ZZ_MQTT_CMD_ENTER_OR_QUIT_MATERIEL)."""
+        self._filament_change_value = self._safe_int(payload.get("value"))
+        self._filament_change_progress = self._safe_int(payload.get("progress"))
+        step_len_raw = payload.get("stepLen") if "stepLen" in payload else payload.get("step_len")
+        self._filament_change_step_len = self._safe_int(step_len_raw)
+        normalized_state = self._normalize_filament_state(payload)
+        in_filament_runout_pause = (
+            self._state == PrintState.PAUSED
+            and getattr(self, "_pause_reason", None) == "filament_runout"
+            and getattr(self, "_filament_issue", None) == "runout"
+        )
+
+        if in_filament_runout_pause and normalized_state == "loaded":
+            # The firmware can emit a transient value=0 between unload/reload
+            # stages during a runout recovery. Keep the UI conservative until
+            # the print actually resumes.
+            self._filament_state = "not_loaded"
+        else:
+            self._filament_state = normalized_state
+
+        if getattr(self, "_filament_issue", None) != "runout" and self._filament_state in ("changing", "loaded"):
+            self._clear_filament_runout_pending()
+        if not in_filament_runout_pause and self._filament_state in ("changing", "loaded"):
+            self._filament_issue = None
+            self._filament_issue_code = None
+        self._sync_timelapse_capture_pause()
 
     @staticmethod
     def _first_present(payload, keys):
@@ -2226,7 +2231,7 @@ class MqttQueue(Service):
         self._timelapse.finish_capture(final=True)  # type: ignore[union-attr]  # has_active_capture() check above: not None
         return filename
 
-    def simulate_event(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    def simulate_event(self, event_type: str | None, payload: dict[str, Any] | None = None) -> None:
         """Simulate an MQTT event for testing.
 
         Supported event types:

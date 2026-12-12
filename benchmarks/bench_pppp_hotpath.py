@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PPPP hot-path benchmark (T-05.1-01, T-05.1-02): per-packet send/recv cost, channel polling,
-a simulated 720p video stream, and draining a large channel backlog.
+a simulated 720p video stream (through the API alone and through PPPPService.worker_run(), the
+service loop that hands the frames to the video handlers, T-07.6-01), and draining a large
+channel backlog.
 
 Loopback UDP only, no printer. Logging stays at WARNING, as in production, so debug-only work
 on the hot path shows up as cost. Run from the repository root, once per code version:
@@ -24,7 +26,7 @@ import time
 
 sys.path.insert(0, os.getcwd())
 
-from libflagship.pppp import Duid, PktDrw, PktDrwAck
+from libflagship.pppp import Duid, P2PCmdType, PktDrw, PktDrwAck, Xzyh
 from libflagship.ppppapi import AnkerPPPPAsyncApi, Channel, PPPPState
 
 DUID = Duid.from_string("EUPRAKM-100000-BENCH")
@@ -133,6 +135,58 @@ def bench_stream(api, peer, packets=1500):
     return {"stream_cpu_us_per_pkt": round(statistics.median(samples), 3)}
 
 
+def bench_service_stream(api, peer, packets=1500):
+    """The stream case through PPPPService.worker_run(): each DRW packet carries one XZYH video
+    frame, and the CPU time of the service loop (poll, drain, frame parsing, handler dispatch)
+    is charged to each packet."""
+    import threading
+
+    from web.service.pppp import PPPPService
+
+    frame = Xzyh(
+        cmd=P2PCmdType.P2P_SEND_FILE,
+        len=len(PAYLOAD) - 16,
+        unk0=0,
+        unk1=0,
+        chan=1,
+        sign_code=0,
+        unk3=0,
+        dev_type=0,
+        data=PAYLOAD[16:],
+    ).pack()
+    raws = [PktDrw(chan=1, index=i, data=frame).pack() for i in range(packets)]
+    frames = [0]
+
+    def handler(item):
+        frames[0] += 1
+
+    svc = object.__new__(PPPPService)
+    svc._api = api
+    svc.wanted = True
+    svc._handler_lock = threading.Lock()
+    svc.xzyh_handlers = [handler]
+    samples = []
+    for _ in range(5):
+        api.chans[1] = Channel(1)
+        cpu = 0.0
+        for start in range(0, packets, BATCH):
+            batch = raws[start : start + BATCH]
+            for raw in batch:
+                peer.sendto(raw, api.sock.getsockname())
+            frames[0] = 0
+            c0 = time.process_time()
+            for _ in range(len(batch)):
+                svc.worker_run(timeout=1.0)
+                if frames[0] >= len(batch):
+                    break
+            cpu += time.process_time() - c0
+            if frames[0] != len(batch):
+                raise RuntimeError(f"service stream: {len(batch) - frames[0]} frame(s) lost on loopback")
+            _drain(peer)  # the ACKs
+        samples.append(cpu / packets * 1e6)
+    return {"service_stream_cpu_us_per_pkt": round(statistics.median(samples), 3)}
+
+
 def bench_backlog(mib=10):
     """Channel.write() of a large payload, then poll/ack until the backlog is empty."""
     ch = Channel(1, max_in_flight=64)
@@ -167,6 +221,7 @@ def main():
     results.update(bench_recv(api, peer))
     results.update(bench_idle_poll(api))
     results.update(bench_stream(api, peer))
+    results.update(bench_service_stream(api, peer))
     results.update(bench_backlog(10))
     results.update(bench_backlog(50))
     api.sock.close()
@@ -176,7 +231,7 @@ def main():
         print(json.dumps(results, indent=1))
     else:
         for key, value in results.items():
-            print(f"{key:28} {value}")
+            print(f"{key:30} {value}")
 
 
 if __name__ == "__main__":

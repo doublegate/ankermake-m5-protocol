@@ -45,6 +45,12 @@ make clean          # Remove __pycache__ and temp files
 # Start web UI with custom host/port
 ./ankerctl.py webserver run --host 0.0.0.0 --port 8080
 
+# Choose the HTTP server: gunicorn (default where installed), or Flask's development server
+./ankerctl.py webserver run --server werkzeug
+./ankerctl.py webserver run --server gunicorn --threads 48
+
+# As a systemd service: packaging/linux/README.md
+
 # Run via Docker
 docker compose up
 ```
@@ -52,8 +58,12 @@ docker compose up
 ### Dependencies
 
 ```bash
-# Install Python dependencies
-pip install -r requirements.lock   # exact versions CI tests; requirements.txt holds the direct pins
+# Install Python dependencies: the exact versions CI tests, each file checked against its sha256
+# (requirements.txt holds the direct pins). On a Pi, piwheels' wheels are hashed in the lock too.
+pip install --require-hashes -r requirements.lock
+
+# After editing requirements.txt: regenerate the lock (uv, then the piwheels hashes) and commit it
+make lock        # CI's `make lock-check` fails when the lock is stale
 
 # For development (includes additional tools)
 pip install -r requirements-dev.txt
@@ -103,7 +113,7 @@ make install-tools
 ./ankerctl.py http calc-sec-code DUID MAC    # Calculate security code (API v2)
 
 # Webserver
-./ankerctl.py webserver run                  # Start web UI
+./ankerctl.py webserver run                  # Start web UI (--server, --threads: see above)
 
 # Global options
 ./ankerctl.py -p INDEX ...              # Select printer by index (0-based); env PRINTER_INDEX
@@ -143,9 +153,14 @@ make install-tools
   are wrong for a whole directory go in `[tool.ruff.lint.per-file-ignores]` with a comment. Use
   the ruff version pinned in `requirements-dev.txt`; bump it in its own change, since a new
   version can report new findings.
+- **Complexity ceiling:** ruff's `C901` fails any function with a McCabe complexity above 20
+  (`[tool.ruff.lint.mccabe]`). There are no per-function exemptions: split a function that
+  grows past it (characterization tests first, as in T-07.6-01/02) instead of adding a `noqa`.
 - **Types:** every public function and method in `cli/`, the hand-written `libflagship/` modules
-  and `web/` (except the Flask views in `web/routes/` and `web/__init__.py`) is annotated
-  (T-06.5-05). `make typecheck` runs mypy (pinned in `requirements-dev.txt`, configured in
+  and `web/` (except `web/__init__.py`) is annotated (T-06.5-05), and so are the Flask views in
+  `web/routes/` (they return `flask.typing.ResponseReturnValue`) and the CLI commands in
+  `ankerctl.py` (T-07.6-04). A route that uses the printer's MQTT service without a None check
+  borrows it with `runtime.borrow_request_mqtt()`, which never yields None (503 instead). `make typecheck` runs mypy (pinned in `requirements-dev.txt`, configured in
   `[tool.mypy]` in `pyproject.toml`) over that scope; CI's "Type check (mypy)" job runs it as a
   blocking gate. Annotate new public functions; use Python 3.13 syntax (`list[str]`,
   `X | None`), keep project-module imports that exist only for annotations under
@@ -180,7 +195,7 @@ make install-tools
 python3 -m pytest tests/ -q
 ```
 
-As of v1.16.0 that is about 2,240 tests in ~130 files (`conftest.py` +
+As of v1.17.0 that is about 2,630 tests in ~150 files (`conftest.py` +
 `test_*.py`). The exact count will drift as the suite grows — re-run the command rather than
 trusting this number. Skips are environment-gated (Node.js, the transwarp submodule); a growing
 skip count on a machine that should support those paths is worth investigating.

@@ -11,6 +11,7 @@ import time
 
 from flask import Blueprint
 from flask_sock import Sock
+from simple_websocket import Server
 from simple_websocket.errors import ConnectionClosed
 
 import web.service.video
@@ -25,7 +26,7 @@ sock = Sock()
 
 
 @sock.route("/ws/mqtt", bp=bp)
-def mqtt(sock):
+def mqtt(sock: Server) -> None:
     """
     Handles receiving and sending messages on the 'mqttqueue' stream service through websocket
     """
@@ -58,7 +59,7 @@ def mqtt(sock):
 
 
 @sock.route("/ws/video", bp=bp)
-def video(sock):
+def video(sock: Server) -> None:
     """
     Handles receiving and sending messages on the 'videoqueue' stream service through websocket.
 
@@ -295,7 +296,7 @@ class _PpppStateView:
 
 
 @sock.route("/ws/pppp-state", bp=bp)
-def pppp_state(sock):
+def pppp_state(sock: Server) -> None:
     """
     Provides the status of the 'pppp' stream service through websocket.
 
@@ -373,7 +374,7 @@ def pppp_state(sock):
 
 
 @sock.route("/ws/upload", bp=bp)
-def upload(sock):
+def upload(sock: Server) -> None:
     """
     Provides upload progress updates through websocket
     """
@@ -395,7 +396,7 @@ def upload(sock):
 
 
 @sock.route("/ws/ctrl", bp=bp)
-def ctrl(sock):
+def ctrl(sock: Server) -> None:
     """
     Handles controlling of light and video quality through websocket
     """
@@ -417,47 +418,65 @@ def ctrl(sock):
         sock.send(json.dumps({"video_profile": profile_id}))
 
     while True:
-        try:
-            data = sock.receive()
-            if data is None:
-                break
-            msg = json.loads(data)
-        except ConnectionClosed:
+        msg = _receive_ctrl_message(sock)
+        if msg is _CTRL_CLOSED:
             break
-        except (json.JSONDecodeError, TypeError) as exc:
-            log.warning(f"/ws/ctrl: malformed message, ignoring: {exc}")
-            continue
-        except Exception as exc:
-            log.warning(f"/ws/ctrl: unexpected error, ignoring: {exc}")
-            continue
-        if not isinstance(msg, dict):
-            # JSON 123, null or "light" parsed fine and then crashed the handler (BUG-21).
-            log.warning(f"/ws/ctrl: expected a JSON object, ignoring: {type(msg).__name__}")
-            continue
+        if msg is not _CTRL_SKIP:
+            _apply_ctrl_message(msg, printer_index)
 
-        if "light" in msg:
-            if isinstance(msg["light"], bool):
-                runtime.set_printer_light_state(msg["light"], printer_index)
-            else:
-                log.warning(f"Invalid 'light' value (expected bool): {msg['light']!r}")
 
-        if "video_profile" in msg:
-            if isinstance(msg["video_profile"], str):
-                with runtime.borrow_videoqueue(printer_index) as vq:
-                    vq.api_video_profile(msg["video_profile"])
-            else:
-                log.warning(f"Invalid 'video_profile' value (expected str): {msg['video_profile']!r}")
-        elif "quality" in msg:
-            if isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool):
-                with runtime.borrow_videoqueue(printer_index) as vq:
-                    vq.api_video_mode(msg["quality"])
-            else:
-                log.warning(f"Invalid 'quality' value (expected int): {msg['quality']!r}")
+# _receive_ctrl_message(): the connection ended / nothing usable was received.
+_CTRL_CLOSED = object()
+_CTRL_SKIP = object()
 
-        if "video_enabled" in msg:
-            if not isinstance(msg["video_enabled"], bool):
-                log.warning(f"Invalid 'video_enabled' value (expected bool): {msg['video_enabled']!r}")
-                continue
-            vq = runtime.get_video_service(printer_index)
-            if vq:
-                vq.set_video_enabled(msg["video_enabled"])
+
+def _receive_ctrl_message(sock):
+    """The next JSON object from ``sock``, ``_CTRL_SKIP`` for anything else, ``_CTRL_CLOSED``
+    once the connection is gone."""
+    try:
+        data = sock.receive()
+        if data is None:
+            return _CTRL_CLOSED
+        msg = json.loads(data)
+    except ConnectionClosed:
+        return _CTRL_CLOSED
+    except (json.JSONDecodeError, TypeError) as exc:
+        log.warning(f"/ws/ctrl: malformed message, ignoring: {exc}")
+        return _CTRL_SKIP
+    except Exception as exc:
+        log.warning(f"/ws/ctrl: unexpected error, ignoring: {exc}")
+        return _CTRL_SKIP
+    if not isinstance(msg, dict):
+        # JSON 123, null or "light" parsed fine and then crashed the handler (BUG-21).
+        log.warning(f"/ws/ctrl: expected a JSON object, ignoring: {type(msg).__name__}")
+        return _CTRL_SKIP
+    return msg
+
+
+def _apply_ctrl_message(msg, printer_index):
+    if "light" in msg:
+        if isinstance(msg["light"], bool):
+            runtime.set_printer_light_state(msg["light"], printer_index)
+        else:
+            log.warning(f"Invalid 'light' value (expected bool): {msg['light']!r}")
+
+    if "video_profile" in msg:
+        if isinstance(msg["video_profile"], str):
+            with runtime.borrow_videoqueue(printer_index) as vq:
+                vq.api_video_profile(msg["video_profile"])
+        else:
+            log.warning(f"Invalid 'video_profile' value (expected str): {msg['video_profile']!r}")
+    elif "quality" in msg:
+        if isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool):
+            with runtime.borrow_videoqueue(printer_index) as vq:
+                vq.api_video_mode(msg["quality"])
+        else:
+            log.warning(f"Invalid 'quality' value (expected int): {msg['quality']!r}")
+
+    if "video_enabled" in msg:
+        if not isinstance(msg["video_enabled"], bool):
+            log.warning(f"Invalid 'video_enabled' value (expected bool): {msg['video_enabled']!r}")
+            return
+        vq = runtime.get_video_service(printer_index)
+        if vq:
+            vq.set_video_enabled(msg["video_enabled"])

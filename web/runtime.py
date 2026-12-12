@@ -388,6 +388,16 @@ def borrow_mqtt(
 
 
 @contextmanager
+def borrow_request_mqtt(printer_index: int | None = None) -> Iterator["MqttQueue"]:
+    """borrow_mqtt() for a route: inside a request it never yields None (it raises
+    ServiceUnavailableError, a 503), and this says so to the type checker (T-07.6-04)."""
+    with borrow_mqtt(printer_index) as mqtt:
+        if mqtt is None:
+            raise ServiceUnavailableError("The printer's MQTT service is not available")
+        yield mqtt
+
+
+@contextmanager
 def borrow_pppp(printer_index: int | None = None, ready: bool = True) -> Iterator["PPPPService"]:
     last_error = None
     for name in _pppp_service_candidates(printer_index):
@@ -651,8 +661,8 @@ def iter_mqtt_services() -> Iterator[tuple[str, "MqttQueue"]]:
 
 
 def dev_mode_enabled() -> bool:
-    """ANKERCTL_DEV_MODE: only "true" (any case) enables the Debug tab and /api/debug/*."""
-    return env_bool("ANKERCTL_DEV_MODE", False, true_values=("true",), false_values=None)  # type: ignore[return-value]  # a bool default gives a bool
+    """ANKERCTL_DEV_MODE: 1/true/yes/on (any case) enables the Debug tab and /api/debug/*."""
+    return env_bool("ANKERCTL_DEV_MODE", False, false_values=None)  # type: ignore[return-value]  # a bool default gives a bool
 
 
 # Resolve log directory once: honour env var, fall back to None on bare metal

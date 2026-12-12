@@ -35,16 +35,17 @@ for root in "${APPDATA}" "${HOME}"; do
                 # material. The copied file is the one imported (user_info included), and TLS is
                 # verified (no -k) (SEC-16).
                 dest="/tmp/ankerctl-import-$$"
-                docker cp -L "${name}" "${CONTAINER}:${dest}"
-                # docker cp keeps the host owner and mode: make it readable by ankerctl only.
-                docker exec "${CONTAINER}" sh -c 'chown ankerctl:ankerctl "$1" && chmod 600 "$1"' _ "${dest}"
-                if docker exec -it -u ankerctl "${CONTAINER}" /app/ankerctl.py config import "${dest}"; then
-                    docker exec "${CONTAINER}" rm -f "${dest}"
+                # Streamed in and written by ankerctl itself (mode 0600), so no chown is needed:
+                # the image starts as ankerctl and the compose files drop every capability, so
+                # neither root in the container nor `docker cp`'s ownership can be relied on (OPS-12).
+                docker exec -i -u ankerctl "${CONTAINER}" sh -c 'umask 077 && cat > "$1"' _ "${dest}" < "${name}"
+                if docker exec -u ankerctl "${CONTAINER}" /app/ankerctl.py config import "${dest}"; then
+                    docker exec -u ankerctl "${CONTAINER}" rm -f "${dest}"
                     echo "Configuration imported successfully. Restarting container..."
                     docker restart "${CONTAINER}"
                     exit $?
                 else
-                    docker exec "${CONTAINER}" rm -f "${dest}"
+                    docker exec -u ankerctl "${CONTAINER}" rm -f "${dest}"
                     echo "Configuration import failed :("
                 fi
             else

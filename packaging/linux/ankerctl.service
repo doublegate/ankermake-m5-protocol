@@ -1,0 +1,73 @@
+# ankerctl as a systemd service (T-07.1-01, T-07.1-03, T-07.1-04). Install steps, paths and the
+# sizing behind the limits: packaging/linux/README.md.
+#
+# Adjust User, Group, WorkingDirectory and the two paths in ExecStart to your installation. The
+# layout assumed here: the checkout in /opt/ankerctl with its virtualenv in /opt/ankerctl/.venv,
+# a system user "ankerctl" whose home is /var/lib/ankerctl (ankerctl keeps its configuration in
+# ~/.config/ankerctl), and the environment in /etc/ankerctl.env (mode 0600, from .env.example).
+
+[Unit]
+Description=ankerctl -- local control for AnkerMake M5
+Documentation=https://github.com/doublegate/ankermake-m5-protocol
+# The PPPP LAN socket and the MQTT connection need the network at startup.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ankerctl
+Group=ankerctl
+WorkingDirectory=/opt/ankerctl
+EnvironmentFile=/etc/ankerctl.env
+# -q (before the subcommand) logs WARNING and above: at INFO every MQTT status notice is a line.
+# gunicorn: one process with one threaded worker (docs/agents/adr/0001-production-web-server.md).
+ExecStart=/opt/ankerctl/.venv/bin/python /opt/ankerctl/ankerctl.py -q webserver run --server gunicorn
+Restart=on-failure
+RestartSec=10
+
+# --- Stopping (OPS-03) --------------------------------------------------------------------------
+# SIGTERM to the main process only: gunicorn passes it to its worker, which stops the services
+# (PPPP last, at most 10 s), closes open websockets and exits; gunicorn waits up to 15 s for it.
+# The rest of the cgroup (an ffmpeg child, say) is killed only if anything is left at the end.
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=30
+
+# --- Limits (Raspberry Pi 3B, 1 GB; measured in phase 5, see README.md) -------------------------
+# Peak measured together: ankerctl 99 MB during a 50 MiB upload, timelapse assembly ffmpeg up to
+# 275 MB beside it, and gunicorn's master about 13 MB: about 390 MB. MemoryHigh is the soft limit
+# (the kernel reclaims and throttles above it, it does not kill); MemoryMax stops a runaway and
+# leaves the OS, the proxy and the VPN about 230 MB. On Raspberry Pi OS both need
+# "cgroup_enable=memory cgroup_memory=1" on the kernel command line (README.md).
+MemoryHigh=448M
+MemoryMax=640M
+# ankerctl itself used at most about 54 % of one core (one camera viewer while printing); x264
+# assembly is the only multi-core load. Three of four cores at most keeps one free for SSH, the
+# proxy and the VPN even then.
+CPUQuota=300%
+# gunicorn's 32 request threads, one more per open websocket, the services and ffmpeg children
+# stay far below this; it bounds a thread leak.
+TasksMax=256
+
+# --- Sandboxing ---------------------------------------------------------------------------------
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+# ankerctl writes only its configuration directory (and TIMELAPSE_CAPTURES_DIR or
+# ANKERCTL_LOG_DIR when those point elsewhere: add them here).
+ReadWritePaths=/var/lib/ankerctl
+# /var/log/ankerctl for ANKERCTL_LOG_DIR=/var/log/ankerctl (logrotate: packaging/linux/ankerctl.logrotate).
+LogsDirectory=ankerctl
+LogsDirectoryMode=0750
+# MQTT (TLS) and PPPP (UDP, LAN broadcast) need AF_INET; AF_UNIX for logging to journald.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

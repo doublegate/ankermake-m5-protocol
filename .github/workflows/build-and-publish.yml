@@ -4,18 +4,102 @@ on:
   push:
     tags:
       - v**
+  # Dry run: everything up to publishing (the gate, the source archives, the native bundles and
+  # the multi-arch base image build), nothing pushed or released. Runs on pull requests that
+  # change what a release builds, and by hand.
+  pull_request:
+    branches:
+      - main
+      - "dev/**"
+    paths:
+      - ".github/workflows/build-and-publish.yml"
+      - "packaging/**"
+      - "scripts/release_check.py"
+      - "scripts/smoke_bundle.py"
+      - "scripts/source_archives.py"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "entrypoint.sh"
+      - "hassio-addon/**"
+      - "requirements.lock"
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # A tag push publishes; every other trigger is a dry run under a placeholder name.
+  PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+  RELEASE_NAME: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && github.ref_name || 'dry-run' }}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
-  # Nothing is published unless the same checks as CI pass on the tagged commit.
-  test:
-    name: Tests before publishing
+  # The tag names pyproject.toml's version and sits on main (a final release) or on main or
+  # dev/** (a pre-release); a tag anywhere else publishes nothing (OPS-13, ARCH-04).
+  release-ref:
+    name: Tag matches the version and branch
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository (full history, to see which branches hold the tag)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Check the tag
+        run: python scripts/release_check.py --tag "$GITHUB_REF_NAME" --default-branch "$DEFAULT_BRANCH"
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+  # Nothing is published unless every CI gate passes on the tagged commit: the tests on each
+  # supported Python, then lint, types, the coverage floor and the lock (OPS-13).
+  test:
+    name: Tests before publishing (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        python-version:
+          - "3.13"
+          - "3.14"
+          - "3.15"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install "$(grep '^pytest==' requirements-dev.txt)"
+
+      - name: Run checks
+        run: make PYTHON=python check
+
+  gates:
+    name: Lint, types, coverage and lock before publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -29,17 +113,36 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install dependencies
+      - name: Install dependencies and the pinned tools
         run: |
-          python -m pip install -r requirements.lock "$(grep '^pytest==' requirements-dev.txt)"
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install uv==0.13.10 \
+            "$(grep '^pytest==' requirements-dev.txt)" \
+            "$(grep '^coverage==' requirements-dev.txt | cut -d' ' -f1)" \
+            "$(grep '^ruff==' requirements-dev.txt | cut -d' ' -f1)" \
+            "$(grep '^mypy==' requirements-dev.txt | cut -d' ' -f1)"
 
-      - name: Run checks
-        run: make PYTHON=python check
+      - name: No ruff findings, nothing to reformat
+        run: make PYTHON=python lint
+
+      - name: No mypy errors
+        run: make PYTHON=python typecheck
+
+      - name: Statement coverage at or above the floor
+        run: make PYTHON=python coverage
+
+      - name: Lock file is current
+        run: make lock-check
 
   docker-publish:
+    # In a dry run (no tag) this builds all three platforms without logging in or pushing.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    needs: test
+    timeout-minutes: 45
+    needs:
+      - release-ref
+      - test
+      - gates
     permissions:
       contents: read
       packages: write
@@ -51,6 +154,7 @@ jobs:
           submodules: recursive
 
       - name: Log into registry ${{ env.REGISTRY }}
+        if: ${{ env.PUBLISH == 'true' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -82,11 +186,14 @@ jobs:
           context: .
           file: Dockerfile
           platforms: linux/arm/v7,linux/arm64,linux/amd64
-          push: true
+          push: ${{ env.PUBLISH == 'true' }}
+          build-args: GIT_COMMIT=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
   ha-docker-publish:
+    # Built FROM the versioned base image the job above pushed, so only on a tag.
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: docker-publish
@@ -101,6 +208,7 @@ jobs:
           submodules: recursive
 
       - name: Log into registry ${{ env.REGISTRY }}
+        if: ${{ env.PUBLISH == 'true' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -137,7 +245,10 @@ jobs:
         with:
           context: hassio-addon
           file: hassio-addon/Dockerfile
-          build-args: BUILD_FROM=${{ env.REGISTRY }}/${{ steps.version.outputs.image_lc }}:${{ steps.version.outputs.tag }}
+          build-args: |
+            BUILD_FROM=${{ env.REGISTRY }}/${{ steps.version.outputs.image_lc }}:${{ steps.version.outputs.tag }}
+            BUILD_VERSION=${{ steps.version.outputs.tag }}
+            GIT_COMMIT=${{ github.sha }}
           platforms: linux/arm/v7,linux/arm64,linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -146,9 +257,9 @@ jobs:
   update-ha-config:
     # Commits the tag's version into the default branch's add-on manifest, which is what Home
     # Assistant users on the stable channel install. A pre-release tag (with a hyphen) must not.
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ github.event_name == 'push' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
-    needs: ha-docker-publish
+    needs: release
     permissions:
       contents: write
 
@@ -175,8 +286,12 @@ jobs:
           git push
 
   source-archives:
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
-    needs: test
+    needs:
+      - release-ref
+      - test
+      - gates
     permissions:
       contents: read
 
@@ -186,27 +301,30 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Tracked files only (the submodule included); fails on any compiled binary (OPS-23).
       - name: Create source release archives
-        run: |
-          mkdir -p release
-          zip -r "release/ankerctl-${{ github.ref_name }}.zip" . -x '*.git*' 'release/*' 'dist/*'
-          tar -czf "release/ankerctl-${{ github.ref_name }}.tar.gz" \
-            --exclude-vcs \
-            --exclude='./release' \
-            --exclude='./dist' \
-            .
+        run: python scripts/source_archives.py --name "ankerctl-${RELEASE_NAME}" --out release
 
       - name: Upload source release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-source
-          path: release/ankerctl-${{ github.ref_name }}.*
+          path: release/ankerctl-${{ env.RELEASE_NAME }}.*
           if-no-files-found: error
 
   native-bundles:
     name: Native Bundle (${{ matrix.target }})
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ${{ matrix.runner }}
-    needs: test
+    needs:
+      - release-ref
+      - test
+      - gates
     permissions:
       contents: read
     strategy:
@@ -215,17 +333,22 @@ jobs:
         include:
           - runner: ubuntu-latest
             target: linux-amd64
-            archive_name: ankerctl-${{ github.ref_name }}-linux-amd64.tar.gz
+            archive: tar.gz
+          # 64-bit ARM Linux (a Raspberry Pi 4/5 on a 64-bit OS). There is no armv7 runner: on
+          # 32-bit Raspberry Pi OS install from the checkout (or use the arm/v7 container image).
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+            archive: tar.gz
           - runner: windows-latest
             target: windows-amd64
-            archive_name: ankerctl-${{ github.ref_name }}-windows-amd64.zip
+            archive: zip
           - runner: macos-15-intel
             target: macos-amd64
-            archive_name: ankerctl-${{ github.ref_name }}-macos-amd64.tar.gz
+            archive: tar.gz
           # macos-14 was retired by GitHub; jobs for it are cancelled before they start.
           - runner: macos-15
             target: macos-arm64
-            archive_name: ankerctl-${{ github.ref_name }}-macos-arm64.tar.gz
+            archive: tar.gz
 
     steps:
       - name: Checkout repository
@@ -244,45 +367,54 @@ jobs:
 
       - name: Install bundling dependencies
         run: |
-          python -m pip install -r requirements.lock "pyinstaller<7"
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install "pyinstaller<7"
 
       - name: Build native bundle
         run: python -m PyInstaller --noconfirm --clean packaging/pyinstaller/ankerctl.spec
 
+      # --help never imports the web package: start the web server and fetch from it (OPS-23).
       - name: Smoke test Linux/macOS bundle
         if: runner.os != 'Windows'
-        run: ./dist/ankerctl/ankerctl --help >/dev/null
+        run: |
+          ./dist/ankerctl/ankerctl --help >/dev/null
+          python scripts/smoke_bundle.py ./dist/ankerctl/ankerctl
 
       - name: Smoke test Windows bundle
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\dist\ankerctl\ankerctl.exe --help | Out-Null
+        run: |
+          .\dist\ankerctl\ankerctl.exe --help | Out-Null
+          python scripts/smoke_bundle.py .\dist\ankerctl\ankerctl.exe
 
       - name: Create Linux/macOS archive
         if: runner.os != 'Windows'
         run: |
           mkdir -p release
-          tar -C dist -czf "release/${{ matrix.archive_name }}" ankerctl
+          tar -C dist -czf "release/ankerctl-${RELEASE_NAME}-${{ matrix.target }}.${{ matrix.archive }}" ankerctl
 
       - name: Create Windows archive
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path release -Force | Out-Null
-          Compress-Archive -Path dist/ankerctl -DestinationPath "release/${{ matrix.archive_name }}"
+          Compress-Archive -Path dist/ankerctl -DestinationPath "release/ankerctl-$env:RELEASE_NAME-${{ matrix.target }}.${{ matrix.archive }}"
 
       - name: Upload native bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.target }}
-          path: release/${{ matrix.archive_name }}
+          path: release/ankerctl-${{ env.RELEASE_NAME }}-${{ matrix.target }}.${{ matrix.archive }}
           if-no-files-found: error
 
   release:
+    # Only after the images are out, so a release never names images that failed to publish.
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     needs:
       - source-archives
       - native-bundles
+      - ha-docker-publish
     permissions:
       contents: write
 

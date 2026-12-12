@@ -39,6 +39,7 @@ SERVER = "Server"
 SECURITY = "Security and sessions"
 PRINTER = "Printer and uploads"
 LOGGING = "Logging and development"
+DISK = "Disk space"
 HISTORY = "Print history"
 TIMELAPSE = "Timelapse"
 HOME_ASSISTANT = "Home Assistant"
@@ -54,6 +55,7 @@ SECTIONS = (
     SECURITY,
     PRINTER,
     LOGGING,
+    DISK,
     HISTORY,
     TIMELAPSE,
     HOME_ASSISTANT,
@@ -67,8 +69,13 @@ SECTIONS = (
 
 # A sentence shown under a section's heading.
 SECTION_NOTES = {
+    DISK: "On a Raspberry Pi the archive, the timelapses, the logs and the databases share the SD "
+    "card, and a full card breaks the databases. The quotas are off by default, so an upgrade "
+    "deletes nothing; see also `PRINT_HISTORY_MAX_ARCHIVE_MB`, `TIMELAPSE_MAX_STORAGE_MB` and "
+    "`ANKERCTL_LOG_MAX_MB`.",
     TIMELAPSE: "Defaults for settings stored in the config file (see *Config file vs environment*), "
-    "except `TIMELAPSE_FFMPEG_*` and `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`.",
+    "except `TIMELAPSE_FFMPEG_*`, `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`, `TIMELAPSE_MAX_STORAGE_MB` and "
+    "`TIMELAPSE_KEEP_RAW_FRAMES`.",
     HOME_ASSISTANT: "The `HA_MQTT_*` settings except `HA_MQTT_TOPIC_PREFIX` and `HA_MQTT_CA_CERT` are "
     "defaults for settings stored in the config file.",
     APPRISE: "Each one, when set, overrides the stored Apprise setting.",
@@ -107,6 +114,21 @@ ENV_VARS = (
         "512",
         "Largest accepted upload, in MB (minimum 1).",
         common=True,
+    ),
+    EnvVar(
+        "ANKERCTL_WEB_SERVER",
+        SERVER,
+        "auto",
+        "HTTP server for `webserver run` (same as `--server`): `gunicorn` (production: one process, "
+        "a bounded thread pool, graceful SIGTERM), `werkzeug` (Flask's development server) or `auto` "
+        "(gunicorn where installed, except on Windows).",
+    ),
+    EnvVar(
+        "ANKERCTL_WEB_THREADS",
+        SERVER,
+        "32",
+        "gunicorn's request threads (same as `--threads`, 8 to 512). Each open websocket or camera "
+        "stream holds one; a browser tab holds five.",
     ),
     EnvVar("UPLOAD_MAX_FORM_MEMORY_KB", SERVER, "512", "Largest form field kept in memory, in KB (minimum 1)."),
     EnvVar("UPLOAD_MAX_FORM_PARTS", SERVER, "20", "Most parts accepted in a multipart form (minimum 1)."),
@@ -203,10 +225,23 @@ ENV_VARS = (
         common=True,
     ),
     EnvVar(
+        "ANKERCTL_LOG_MAX_MB",
+        LOGGING,
+        "10",
+        "Each log file in `ANKERCTL_LOG_DIR` is renamed to `<name>.1` at this size, in MB; `0`: "
+        "never rotate (then use the logrotate file in `packaging/linux/`).",
+    ),
+    EnvVar(
+        "ANKERCTL_LOG_BACKUPS",
+        LOGGING,
+        "4",
+        "Rotated files kept per log file (`<name>.1` ... `<name>.N`), minimum 1.",
+    ),
+    EnvVar(
         "ANKERCTL_DEV_MODE",
         LOGGING,
         "false",
-        "Only `true` enables the Debug tab and `/api/debug/*` (development).",
+        "`1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only).",
         common=True,
     ),
     EnvVar(
@@ -221,20 +256,38 @@ ENV_VARS = (
         "100",
         "Printer alerts kept in memory (`GET /api/printer/alerts`), minimum 10.",
     ),
+    # --- Disk space ---
+    EnvVar(
+        "ANKERCTL_MIN_FREE_MB",
+        DISK,
+        "64",
+        "Free space to keep, in MB: below it an upload is not archived, and timelapse frames, "
+        "timelapse videos and saved snapshots are not written (logged once). `0`: no floor.",
+    ),
     # --- Print history ---
     EnvVar("PRINT_HISTORY_RETENTION_DAYS", HISTORY, "90", "Days a history entry is kept.", common=True),
     EnvVar("PRINT_HISTORY_MAX_ENTRIES", HISTORY, "500", "Most history entries kept.", common=True),
+    EnvVar(
+        "PRINT_HISTORY_MAX_ARCHIVE_MB",
+        HISTORY,
+        "0 (no quota)",
+        "Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest "
+        "prints lose their stored G-code (their history entries stay); a running print's file is "
+        "never removed. Checked when a print starts.",
+        example="0",
+        common=True,
+    ),
     # --- Timelapse (defaults for settings stored in the config file) ---
     EnvVar(
         "TIMELAPSE_ENABLED",
         TIMELAPSE,
         "false",
-        "Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`.",
+        "Automatic timelapse capture (needs `ffmpeg`).",
         common=True,
     ),
     EnvVar("TIMELAPSE_INTERVAL_SEC", TIMELAPSE, "30", "Seconds between snapshots."),
     EnvVar("TIMELAPSE_MAX_VIDEOS", TIMELAPSE, "10", "Videos kept; the oldest are pruned first."),
-    EnvVar("TIMELAPSE_SAVE_PERSISTENT", TIMELAPSE, "true", "Keep assembled videos. `true`/`1`/`yes`."),
+    EnvVar("TIMELAPSE_SAVE_PERSISTENT", TIMELAPSE, "true", "Keep assembled videos."),
     EnvVar(
         "TIMELAPSE_CAPTURES_DIR",
         TIMELAPSE,
@@ -263,13 +316,30 @@ ENV_VARS = (
     ),
     EnvVar("TIMELAPSE_FFMPEG_THREADS", TIMELAPSE, "2", "Encoder threads; `0` lets x264 use every core."),
     EnvVar(
+        "TIMELAPSE_MAX_STORAGE_MB",
+        TIMELAPSE,
+        "0 (no quota)",
+        "Most MB of finished timelapse media kept per printer (videos, their frames, saved "
+        "snapshots). Over it the oldest go first; the newest video with its frames, the newest "
+        "snapshot collection and a capture in progress are never removed.",
+        example="0",
+        common=True,
+    ),
+    EnvVar(
+        "TIMELAPSE_KEEP_RAW_FRAMES",
+        TIMELAPSE,
+        "true",
+        "Keep a print's JPG frames (Snapshots tab) after its video is assembled; `false` deletes "
+        "them once the video exists. Frames of a print without a video are always kept.",
+    ),
+    EnvVar(
         "TIMELAPSE_ASSEMBLY_TIMEOUT_SEC",
         TIMELAPSE,
         "600",
         "Give up assembling a video after this many seconds (at least 60 is used).",
     ),
     # --- Home Assistant ---
-    EnvVar("HA_MQTT_ENABLED", HOME_ASSISTANT, "false", "Home Assistant MQTT Discovery. `true`/`1`/`yes`."),
+    EnvVar("HA_MQTT_ENABLED", HOME_ASSISTANT, "false", "Home Assistant MQTT Discovery."),
     EnvVar("HA_MQTT_HOST", HOME_ASSISTANT, "localhost", "MQTT broker host."),
     EnvVar("HA_MQTT_PORT", HOME_ASSISTANT, "1883", "MQTT broker port."),
     EnvVar("HA_MQTT_USER", HOME_ASSISTANT, "empty", "MQTT broker user name.", example=""),
@@ -286,7 +356,7 @@ ENV_VARS = (
         "HA_MQTT_TLS",
         HOME_ASSISTANT,
         "false",
-        "TLS to the broker. As a default `true`/`1`/`yes`; set, it also overrides the stored "
+        "TLS to the broker. Set, it also overrides the stored "
         "setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`).",
     ),
     EnvVar(
@@ -334,7 +404,7 @@ ENV_VARS = (
         "APPRISE_SNAPSHOT_QUALITY",
         APPRISE,
         "hd",
-        "Snapshot size: `sd` (848x480), `hd` (1280x720) or `fhd` (1920x1080).",
+        "Snapshot size: `hd` (1280x720) or `fhd` (1920x1080); any other value uses `hd`.",
     ),
     EnvVar(
         "APPRISE_SNAPSHOT_FALLBACK",
@@ -348,7 +418,7 @@ ENV_VARS = (
         "FILAMENT_ALLOW_LEGACY_SWAP",
         FILAMENT,
         "false",
-        'Default of the "guided automatic swap" toggle. `true`/`1`/`yes`.',
+        'Default of the "guided automatic swap" toggle.',
     ),
     EnvVar("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", FILAMENT, "180", "Manual-swap preheat temperature, in deg C."),
     EnvVar("FILAMENT_QUICK_MOVE_LENGTH_MM", FILAMENT, "40", "Quick extrude/retract length, in mm."),
@@ -403,7 +473,7 @@ ENV_VARS = (
         "ANKERCTL_ENV_OVERRIDES_CONFIG",
         CONFIG,
         "false",
-        "`true`/`1`/`yes`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the "
+        "`1`/`true`/`yes`/`on`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the "
         "value stored in `default.json`. Default: the config file wins (changes in v2.0.0).",
     ),
     EnvVar(

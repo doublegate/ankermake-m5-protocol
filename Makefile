@@ -25,7 +25,8 @@ lint:
 	@$(PYTHON) -m ruff format --check .
 
 # mypy (pinned in requirements-dev.txt; scope and settings in [tool.mypy] in pyproject.toml) over
-# the annotated public interfaces of cli/, libflagship/ and web/. CI runs it as a blocking gate.
+# ankerctl.py's CLI commands and the annotated interfaces of cli/, libflagship/ and web/ (Flask views
+# included). CI runs it as a blocking gate.
 typecheck:
 	@$(PYTHON) -m mypy
 
@@ -49,13 +50,16 @@ bundle-linux:
 	@tar -C dist -czf dist/ankerctl-linux-amd64.tar.gz ankerctl
 
 # requirements.lock pins every runtime package (transitive ones too) for CI, Docker, release
-# bundles and the Pi. Regenerate it after editing requirements.txt; CI fails when it is stale.
+# bundles and the Pi, with the sha256 of every file PyPI has for it plus the piwheels wheels the
+# Pi installs (scripts/lock_hashes.py): installs use `pip install --require-hashes`.
+# Regenerate it after editing requirements.txt; CI fails when it is stale.
 UV ?= uv
 LOCK_ARGS = pip compile requirements.txt --universal --python-version 3.13 --annotation-style line \
-	--custom-compile-command "make lock" --quiet
+	--generate-hashes --custom-compile-command "make lock" --quiet
 
 lock:
 	$(UV) $(LOCK_ARGS) -o requirements.lock
+	$(PYTHON) scripts/lock_hashes.py requirements.lock
 
 lock-check:
 	@UV="$(UV)" $(PYTHON) scripts/lock_check.py

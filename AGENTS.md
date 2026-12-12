@@ -40,8 +40,8 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 | **Run** | `./ankerctl.py webserver run` -> http://localhost:4470 · `./ankerctl.py --help` |
 | **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone; `make coverage` for the CI coverage floor |
 | **Regenerate** | `make diff` to preview, `make update` to write (see Build System below); `make env-docs` after changing `cli/env_registry.py` |
-| **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI. Deliberate exceptions take `# noqa: CODE -- reason` |
-| **Types** | `make typecheck` (mypy, pinned in `requirements-dev.txt`, scope in `[tool.mypy]`) — blocking in CI; public functions in `cli/`, `libflagship/` (hand-written) and `web/` (not the views) are annotated |
+| **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI, including a complexity ceiling (`C901`, max 20, no exemptions). Deliberate exceptions take `# noqa: CODE -- reason` |
+| **Types** | `make typecheck` (mypy, pinned in `requirements-dev.txt`, scope in `[tool.mypy]`) — blocking in CI; public functions in `cli/`, `libflagship/` (hand-written) and `web/`, the Flask views and `ankerctl.py`'s CLI commands are annotated; `Config.account` is `Account \| None` |
 
 ### Fork lineage
 
@@ -76,7 +76,7 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class |
+| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`, `health` readiness details and `/metrics`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `health.py` the readiness report and Prometheus metrics; `server.py` the HTTP server (gunicorn or Flask's development server) and SIGTERM/SIGINT shutdown; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class; `web/lib/storage.py` the free-space floor and byte quotas (archive, timelapse) |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
 | `static/js/` | Web UI JavaScript: ES modules, no build step — `main.js` (entry, loaded with `<script type="module">`), `core/` (shared helpers, `apiFetch()` in `http.js`, `AutoWebSocket`, printer selection), `tabs/` (one module per tab) |
@@ -86,7 +86,8 @@ The project follows a three-tier architecture:
 | `hassio-addon/` | Home Assistant add-on packaging |
 | `offline/` | Offline MQTT broker (Mosquitto) for local testing |
 | `examples/` | Standalone protocol scripts |
-| `packaging/` | PyInstaller spec and assets |
+| `packaging/` | PyInstaller spec and assets; `linux/` the systemd unit and logrotate configuration |
+| `benchmarks/` | Benchmark scripts (PPPP hot path, history, uploads, web requests, web server) |
 | `documentation/` | Install guides and developer docs |
 
 ## Reference docs (read when the task touches the topic; not imported)
@@ -97,6 +98,7 @@ The project follows a three-tier architecture:
 - `docs/agents/patterns-and-tasks.md` — Click/env/MQTT/GCode-dump/PPPP/WebSocket/logging idioms, MQTT message flow, protocol quick reference (topics, command and notification types), how to add CLI commands, MQTT types, web routes, services, debug endpoints, protocol definitions.
 - `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
 - `docs/agents/features.md` — Apprise, print history, timelapse, Home Assistant, filament profiles (All-Metal Hotend bounds, swap wizard), printer selector, debug tab, bed level map.
+- `docs/agents/adr/` — architecture decision records (0001: gunicorn as the production web server).
 - `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; `tests/data/route_inventory.json` is the live list).
 - `docs/history/removed-working-docs.md` — the planning, progress and review documents removed in v1.16.0 and where their last version is.
 
@@ -206,7 +208,13 @@ Things that have actually cost time here. Most are not visible from the code.
   from `gh api repos/OWNER/REPO/actions/runs`. If CI appears not to fire on a fork, check that
   before debugging the workflow.
 
-- **Bump `pyproject.toml` and `hassio-addon/config.yaml` versions together** (equal since 1.11.2).
+- **Bump `pyproject.toml`, `hassio-addon/config.yaml` and the `BUILD_FROM`/`BUILD_VERSION`
+  defaults in `hassio-addon/Dockerfile` together** (tests/test_release_manifests.py and
+  tests/test_packaging_hardening.py fail otherwise).
+
+- **The container image starts as `ankerctl`** (`USER ankerctl`); the entrypoint's root path
+  (chown of foreign-owned volumes, then `gosu`) is only a fallback, and the Home Assistant app
+  image switches back to `USER root` for `run.sh`. `scripts/container_smoke.sh` checks both.
 
 - **Uploads must stay streaming** (`read_upload()`, `_iter_gcode_lines()`, `iter_chunks()` in
   `cli/util.py`): no whole-file `decode()`/`splitlines()`/`bytes(data)`. A Pi 3B has <900 MB;
@@ -214,7 +222,16 @@ Things that have actually cost time here. Most are not visible from the code.
 
 - **Default branch here is `main`; upstream's is `master`.** `ci.yml` triggers on both, so it
   works either way — but re-check after any merge from upstream, and note that the release
-  workflow is tag-only (`v**`), so nothing publishes on a branch push.
+  workflow publishes only on a tag push (`v**`). On pull requests that touch packaging (and by
+  hand) it runs as a dry run: the gate, source archives, native bundles and the multi-arch
+  image build, with nothing pushed or released.
+
+- **Release tags are checked before anything is built** (`scripts/release_check.py`): the tag
+  must spell `pyproject.toml`'s version (`1.17.0rc1` -> `v1.17.0-rc.1`), a final tag must be on
+  `main`, a pre-release on `main` or `dev/**`. The publishing jobs then wait for the full gate
+  (tests on 3.13/3.14/3.15, lint, mypy, the coverage floor, the lock check). Source archives
+  hold the tracked files only and fail on any compiled binary (`scripts/source_archives.py`);
+  each native bundle must serve `/api/health`, `/api/version` and `/` (`scripts/smoke_bundle.py`).
 
 <<< MC-PROJECT-END >>>
 

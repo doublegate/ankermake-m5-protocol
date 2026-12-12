@@ -13,6 +13,7 @@ import time
 from types import SimpleNamespace
 
 from flask import Blueprint, Response, jsonify, render_template, request, session, url_for
+from flask.typing import ResponseReturnValue
 
 import cli.backup
 import cli.config
@@ -37,8 +38,56 @@ bp = Blueprint("config", __name__)
 _COUNTRY_CODES_JSON = json.dumps(cli.countrycodes.country_codes)
 
 
+class _RootConfig(SimpleNamespace):
+    """What the home page shows from the configuration; the defaults are the no-config page."""
+
+    anker_config = "No printers found, please load your login config..."
+    config_existing_email = ""
+    cloud_account = None
+    account_user_id_missing = False
+    printer = None
+    upload_rate_mbps = None
+    upload_rate_config = None
+    upload_rate_source = None
+    country = ""
+
+
+def _root_config(cfg, active_printer_index):
+    """The home page's view of ``cfg`` (T-07.6-02: moved out of app_root)."""
+    if not cfg:
+        return _RootConfig(printers=[], active_printer_index=active_printer_index)
+    page = _RootConfig()
+    page.anker_config = str(web.config.config_show(cfg))
+    page.config_existing_email = cfg.account.email if cfg.account else ""
+    page.cloud_account = cli.model.has_cloud_account(cfg)
+    page.account_user_id_missing = not (cfg.account and cfg.account.user_id)
+    printers = getattr(cfg, "printers", []) or []
+    if printers and not (0 <= active_printer_index < len(printers)):
+        active_printer_index = 0
+    page.active_printer_index = active_printer_index
+    page.printer = printers[active_printer_index] if printers else None
+    if not printers:
+        page.anker_config = (
+            "No printers are configured for this account. Import from eufyMake Studio or log in again from Setup."
+        )
+    page.upload_rate_mbps, page.upload_rate_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
+    page.upload_rate_config = getattr(cfg, "upload_rate_mbps", None)
+    page.country = cfg.account.country if cfg.account else ""
+    page.printers = [
+        {
+            "index": i,
+            "name": p.name,
+            "sn": p.sn,
+            "model": p.model,
+            "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
+        }
+        for i, p in enumerate(printers)
+    ]
+    return page
+
+
 @bp.get("/")
-def app_root():
+def app_root() -> ResponseReturnValue:
     """
     Renders the html template for the root route, which is the homepage of the Flask app
     """
@@ -52,45 +101,9 @@ def app_root():
         return render_template("locked.html")
     config = runtime.app.config["config"]
     with config.open() as cfg:
-        printers_list = []
-        active_printer_index = runtime._service_printer_index(runtime.app.config.get("printer_index", 0))
-        if cfg:
-            anker_config = str(web.config.config_show(cfg))
-            config_existing_email = cfg.account.email if cfg.account else ""
-            cloud_account = cli.model.has_cloud_account(cfg)
-            account_user_id_missing = not (cfg.account and cfg.account.user_id)
-            printers = getattr(cfg, "printers", []) or []
-            if printers and not (0 <= active_printer_index < len(printers)):
-                active_printer_index = 0
-            printer = printers[active_printer_index] if printers else None
-            if not printers:
-                anker_config = (
-                    "No printers are configured for this account. "
-                    "Import from eufyMake Studio or log in again from Setup."
-                )
-            upload_rate_mbps, upload_rate_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
-            upload_rate_config = getattr(cfg, "upload_rate_mbps", None)
-            country = cfg.account.country if cfg.account else ""
-            for i, p in enumerate(printers):
-                printers_list.append(
-                    {
-                        "index": i,
-                        "name": p.name,
-                        "sn": p.sn,
-                        "model": p.model,
-                        "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
-                    }
-                )
-        else:
-            anker_config = "No printers found, please load your login config..."
-            config_existing_email = ""
-            cloud_account = None
-            account_user_id_missing = False
-            printer = None
-            upload_rate_mbps = None
-            upload_rate_config = None
-            upload_rate_source = None
-            country = ""
+        page = _root_config(cfg, runtime._service_printer_index(runtime.app.config.get("printer_index", 0)))
+        active_printer_index = page.active_printer_index
+        printer = page.printer
 
         active_camera = (
             runtime._resolve_camera_settings(cfg, printer_index=active_printer_index)
@@ -116,27 +129,27 @@ def app_root():
             nozzle_max_temp=nozzle_max_temp,
             configure=bool(runtime.app.config["login"] and printer is not None),
             login_file_path=web.platform.login_path(web.platform.current_platform()),
-            anker_config=anker_config,
-            config_existing_email=config_existing_email,
-            cloud_account=cloud_account,
-            account_user_id_missing=account_user_id_missing,
+            anker_config=page.anker_config,
+            config_existing_email=page.config_existing_email,
+            cloud_account=page.cloud_account,
+            account_user_id_missing=page.account_user_id_missing,
             country_codes=_COUNTRY_CODES_JSON,
-            current_country=country,
+            current_country=page.country,
             video_supported=printer_video_supported,
             printer_video_supported=printer_video_supported,
             camera_features_available=bool(active_camera.get("feature_available")),
             active_camera=active_camera,
             show_camera_ffmpeg_warning=show_camera_ffmpeg_warning,
             ffmpeg_available=runtime._ffmpeg_available(),
-            upload_rate_mbps=upload_rate_mbps,
-            upload_rate_config=upload_rate_config,
-            upload_rate_source=upload_rate_source,
+            upload_rate_mbps=page.upload_rate_mbps,
+            upload_rate_config=page.upload_rate_config,
+            upload_rate_source=page.upload_rate_source,
             upload_rate_env=os.getenv("UPLOAD_RATE_MBPS"),
             upload_rate_choices=UPLOAD_RATE_MBPS_CHOICES,
             printer=printer,
             video_profiles=web.service.video.VIDEO_PROFILES,
             video_profile_default=web.service.video.VIDEO_PROFILE_DEFAULT_ID,
-            printers=printers_list,
+            printers=page.printers,
             active_printer_index=active_printer_index,
             printer_index_locked=runtime.app.config.get("printer_index_locked", False),
             unsupported_device=runtime.app.config.get("unsupported_device", False),
@@ -145,13 +158,13 @@ def app_root():
 
 
 @bp.get("/api/health")
-def app_api_health():
+def app_api_health() -> ResponseReturnValue:
     """Lightweight liveness probe — always returns 200 OK (no auth required)."""
     return {"status": "ok"}
 
 
 @bp.get("/api/printers")
-def app_api_printers():
+def app_api_printers() -> ResponseReturnValue:
     """Return list of configured printers and the currently active index."""
     config = runtime.app.config["config"]
     with config.open() as cfg:
@@ -178,7 +191,7 @@ def app_api_printers():
 
 
 @bp.post("/api/printers/lan-search")
-def app_api_printers_lan_search():
+def app_api_printers_lan_search() -> ResponseReturnValue:
     """Broadcast LAN search, persist matching printer IPs, and report findings."""
     config = runtime.app.config["config"]
     with config.open() as cfg:
@@ -218,7 +231,7 @@ def app_api_printers_lan_search():
 
 
 @bp.post("/api/printers/active")
-def app_api_set_active_printer():
+def app_api_set_active_printer() -> ResponseReturnValue:
     """Switch the active printer. Blocked when PRINTER_INDEX env var is set."""
     if runtime.app.config.get("printer_index_locked"):
         return jsonify({"error": "Printer selection locked by PRINTER_INDEX environment variable"}), 403
@@ -276,7 +289,7 @@ def app_api_set_active_printer():
 
 
 @bp.get("/api/version")
-def app_api_version():
+def app_api_version() -> ResponseReturnValue:
     """
     Returns the version details of api and server as dictionary
 
@@ -330,7 +343,7 @@ def _mint_session_for_browser():
 
 
 @bp.post("/api/ankerctl/config/upload")
-def app_api_ankerctl_config_upload():
+def app_api_ankerctl_config_upload() -> ResponseReturnValue:
     """
     Handles the uploading of configuration file to Flask server
 
@@ -364,7 +377,7 @@ def app_api_ankerctl_config_upload():
 
 
 @bp.post("/api/ankerctl/config/import-slicer")
-def app_api_ankerctl_config_import_slicer():
+def app_api_ankerctl_config_import_slicer() -> ResponseReturnValue:
     """
     Auto-detect and import the active slicer login cache from the local machine.
     """
@@ -399,7 +412,7 @@ def app_api_ankerctl_config_import_slicer():
 
 
 @bp.post("/api/ankerctl/config/login")
-def app_api_ankerctl_config_login():
+def app_api_ankerctl_config_login() -> ResponseReturnValue:
     form_data = request.form.to_dict()
 
     for key in ["login_email", "login_password", "login_country"]:
@@ -473,7 +486,7 @@ def _small_form_too_large():
 
 
 @bp.post("/api/ankerctl/config/export")
-def app_api_ankerctl_config_export():
+def app_api_ankerctl_config_export() -> ResponseReturnValue:
     """Download an encrypted backup of the config, print history and filament profiles.
 
     The archive carries the printer keys the AnkerMake cloud issued, so the web export always
@@ -505,7 +518,7 @@ def app_api_ankerctl_config_export():
 
 
 @bp.post("/api/ankerctl/config/import")
-def app_api_ankerctl_config_import():
+def app_api_ankerctl_config_import() -> ResponseReturnValue:
     """Restore a backup made by export (web or CLI), with no cloud call.
 
     Answers 409 with ``confirm_required`` when a configuration exists and the form did not
@@ -555,7 +568,7 @@ def app_api_ankerctl_config_import():
 
 
 @bp.post("/api/ankerctl/config/manual")
-def app_api_ankerctl_config_manual():
+def app_api_ankerctl_config_manual() -> ResponseReturnValue:
     """Save a configuration entered by hand ("Offline / manual"), with no cloud call.
 
     Same validation as ``ankerctl config manual``. A field error answers 400 with the field's
@@ -625,7 +638,7 @@ def _inject_ankerctl_version():
 
 
 @bp.get("/api/ankerctl/server/reload")
-def app_api_ankerctl_server_reload():
+def app_api_ankerctl_server_reload() -> ResponseReturnValue:
     """
     Reloads the Flask server
 
@@ -700,7 +713,7 @@ def app_api_ankerctl_server_reload():
 
 
 @bp.post("/api/ankerctl/config/upload-rate")
-def app_api_ankerctl_config_upload_rate():
+def app_api_ankerctl_config_upload_rate() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     if "upload_rate_mbps" not in request.form:
         return {"error": "upload_rate_mbps missing"}, 400

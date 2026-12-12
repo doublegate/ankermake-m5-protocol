@@ -42,7 +42,7 @@ class FakeManagedService:
         self.state = RunState.Stopped
         return True
 
-    def shutdown(self):
+    def shutdown(self, timeout=None):
         self.shutdown_calls += 1
 
     def _stopped(self):

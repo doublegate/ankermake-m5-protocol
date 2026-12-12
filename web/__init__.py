@@ -20,6 +20,7 @@ from flask import Flask
 
 import cli.config
 import cli.redact
+import web.hosts
 from cli.env import env_bool, env_int
 from libflagship import ROOT_DIR
 from web import auth, lifecycle, logbuffers, runtime
@@ -29,6 +30,7 @@ from web.routes import config as config_routes
 from web.routes import debug
 from web.routes import filaments as filaments_routes
 from web.routes import files as files_routes
+from web.routes import health as health_routes
 from web.routes import history as history_routes
 from web.routes import printer as printer_routes
 from web.routes import settings as settings_routes
@@ -160,19 +162,63 @@ def _service_unavailable(err):
     return body, 503
 
 
-def webserver(config, printer_index, host, port, insecure=False, **kwargs):
+def shutdown(timeout=None):
+    """Stop the services (PPPP last) and close the filament store: on SIGTERM/SIGINT and at exit.
+
+    Runs once per ServiceManager (later calls wait for the first); bounded by ``timeout`` seconds,
+    default ``web.lib.service.SHUTDOWN_TIMEOUT_SECONDS`` (OPS-03).
     """
-    Starts the Flask webserver
+    if timeout is None:
+        app.svc.atexit()
+    else:
+        app.svc.atexit(timeout=timeout)
+    filaments = getattr(app, "filaments", None)
+    if filaments is not None and hasattr(filaments, "close"):
+        filaments.close()
+
+
+def webserver(config, printer_index, host, port, insecure=False, server="werkzeug", threads=None, **kwargs):
+    """
+    Starts the web server and serves until SIGTERM or SIGINT.
 
     Args:
         - config: A configuration object containing configuration information
         - host: A string containing host address to start the server
         - port: An integer specifying the port number of server
+        - server: "gunicorn" (production) or "werkzeug" (Flask's development server); see web/server.py
+        - threads: gunicorn's request threads (default web.server.DEFAULT_THREADS)
         - **kwargs: A dictionary containing additional configuration information
 
     Returns:
         - None
     """
+    from web import server as web_server
+
+    def prepare():
+        _prepare(config, printer_index, host, port, insecure, **kwargs)
+
+    if server == "gunicorn":
+        web_server.run_gunicorn(
+            app,
+            prepare,
+            shutdown,
+            host,
+            port,
+            threads=threads or web_server.DEFAULT_THREADS,
+        )
+        return
+
+    prepare()
+    try:
+        # app.run() returns on Ctrl-C, and on SIGTERM through this handler.
+        with web_server.sigterm_as_keyboard_interrupt():
+            app.run(host=host, port=port)
+    finally:
+        shutdown()
+
+
+def _prepare(config, printer_index, host, port, insecure=False, **kwargs):
+    """Configure the app and register the services (in gunicorn's worker: after the fork)."""
     logbuffers._get_console_log_buffer()
 
     # Filament profile store — initialized once at startup (closing any earlier one, so a
@@ -205,6 +251,9 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
         log.info("API key authentication enabled")
     else:
         log.info("No API key set. Authentication disabled.")
+    exposure = web.hosts.exposure_warning(host, port, api_key)
+    if exposure:
+        log.warning(exposure)
 
     printer_index_locked = os.getenv("PRINTER_INDEX") is not None
     app.config["printer_index_locked"] = printer_index_locked
@@ -252,7 +301,6 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
         return {"debug_mode": runtime.dev_mode_enabled()}
 
     logbuffers._configure_access_log_noise()
-    app.run(host=host, port=port)
 
 
 app.register_blueprint(debug.create_blueprint())
@@ -265,6 +313,7 @@ app.register_blueprint(history_routes.bp)
 app.register_blueprint(camera_routes.bp)
 app.register_blueprint(files_routes.bp)
 app.register_blueprint(printer_routes.bp)
+app.register_blueprint(health_routes.bp)
 app.register_blueprint(auth.bp)
 
 # Authentication runs before every other request hook, so an unauthenticated request gets 401

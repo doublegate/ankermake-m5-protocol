@@ -22,6 +22,10 @@ came from endpoints silently falling back to the global active index instead of 
 - **POST / PUT / DELETE requests** always require auth (session cookie, `X-Api-Key` header, or `?apikey=` param) once a key is configured. There is no setup-time exemption anymore — if a key is already configured, even the setup endpoints (`/api/ankerctl/config/upload`, `/api/ankerctl/config/login`) require it. If no key is configured at all, everything is open (backwards compatible).
 - **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/auth.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
 - **All `/api/debug/*` paths** require auth (prefix match), regardless of method.
+- **`/api/health/details` and `/metrics`** (monitoring, `web/routes/health.py`) require auth like
+  any non-public `/api/` read; `/metrics` is outside `/api/` and is listed in
+  `_PROTECTED_NON_API_PATHS` in `web/auth.py`. A key in their URL authorizes the request only.
+  `/api/health` stays public (`_PUBLIC_API_GET_PATHS`).
 - **All `/api/timelapse/*` and `/api/timelapse-snapshot/*` paths** require auth (prefix match) **for every method, including GET** — downloading a timelapse video or snapshot is not anonymous when a key is configured.
 - **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
 - **All WebSocket routes** (`/ws/*`) enforce auth inline via `_validate_ws_auth()` when a key is configured — Flask's `before_request` does not gate WebSocket upgrade requests, so every `@sock.route` handler checks explicitly. This applies to all five WS routes, not just `/ws/ctrl`.
@@ -116,7 +120,8 @@ for messages every 100ms.
 
 **Key public methods:** `send_gcode(gcode)`, `send_home(axis)`, `send_print_control(value)`,
 `send_auto_leveling()`, `start_stored_file(...)`, `get_z_offset_state()` / `refresh_z_offset()` /
-`wait_for_z_offset_target()`, `mark_pending_print_start(...)`, `get_stored_file_preview_url(...)`,
+`wait_for_z_offset_target()` (asks the printer for its status at once, then once a second, until
+the target is confirmed or the timeout passes), `mark_pending_print_start(...)`, `get_stored_file_preview_url(...)`,
 `start_timelapse_for_current_print()` / `pause_.../resume_.../stop_.../dismiss_timelapse_start_offer()`,
 `set_gcode_layer_count(count)`, `simulate_event(type, payload)`, `set_debug_logging(enabled)`,
 `get_state()`, `reset_reconnect_backoff()`.
@@ -169,7 +174,9 @@ Stall detection: no frames for 5 seconds → soft restart; after 3 consecutive f
 GCode upload pipeline. Singleton, registered as `"filetransfer"` (shared across all printers;
 each call takes an explicit `printer_index`). Calls `patch_gcode_time()`,
 `extract_layer_count()`, and `pppp_send_file()`. Progress streamed via `/ws/upload`. `send_bytes()`
-is the same pipeline used by History's "reprint" action.
+is the same pipeline used by History's "reprint" action. `POST /api/files/local` answers
+`400 {"error": ...}` before anything reaches this service when the request has no `file` part or
+its file name is empty once sanitized (`""`, `..`, a bare directory).
 
 ### PrintHistory (`web/service/history.py`)
 
@@ -252,3 +259,9 @@ vq = app.svc.svcs.get("videoqueue")
 
 **Warning:** Accessing a service attribute outside the `with borrow()` block is a
 use-after-release bug — the service may have been stopped.
+
+**Shutdown (OPS-03):** `ServiceManager.atexit(timeout=SHUTDOWN_TIMEOUT_SECONDS)` stops every
+service (video first, PPPP last) within 10 s in total and logs any service still stopping then.
+It runs once: `web.shutdown()` calls it on SIGTERM/SIGINT (from gunicorn's worker, or after the
+development server's `app.run()` returns; `web/server.py`), and the `atexit` registration later
+returns at once. `Service.shutdown(timeout=None)` takes the same kind of bound.

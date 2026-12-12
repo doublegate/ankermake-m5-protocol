@@ -32,8 +32,8 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.16.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.16.0): code quality and structure, no intended behaviour change: `web/__init__.py` (7,187 lines) split into blueprints and a service layer, the web UI's JavaScript in ES modules with one fetch helper, ruff clean and blocking, an 83% coverage floor, mypy on the public interfaces, one registry of the 76 environment variables generating their docs; small fixes (timelapse snapshots honour `--port`, NaN progress) |
-| **Previous release** | [v1.15.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.15.0): performance on a Pi 3B: PPPP packets at half the CPU, no retransmission burst after a stall, history pages in constant time, no config reads per request, one camera transcode for every viewer, a Pi-friendly timelapse encoder; the web footer shows the version |
+| **Latest release** | [v1.17.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.17.0): operations and deployment: gunicorn by default with a clean SIGTERM shutdown, a shipped systemd unit with memory/CPU limits and logrotate, self-rotating logs and optional disk quotas, `/api/health/details` and Prometheus `/metrics`, hash-verified installs (`pip install --require-hashes`), a container that starts as non-root, a least-privilege Home Assistant app, and a release pipeline that publishes only after the full gate on `main`; plus the 1.16 follow-ups (C901 ceiling 20, mypy on routes and the CLI, two crash fixes) |
+| **Previous release** | [v1.16.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.16.0): code quality and structure, no intended behaviour change: `web/__init__.py` (7,187 lines) split into blueprints and a service layer, the web UI's JavaScript in ES modules with one fetch helper, ruff clean and blocking, an 83% coverage floor, mypy on the public interfaces, one registry of the 76 environment variables generating their docs; small fixes (timelapse snapshots honour `--port`, NaN progress) |
 | **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). Release candidates for the next release are built on a `dev/v1.x` branch that merges into `main` at release |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
@@ -47,9 +47,10 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
 | v1.15.0 | Performance on a Pi 3B: PPPP hot path, history pages, one camera transcode, a Pi-friendly timelapse encoder |
 | v1.16.0 | Code quality and structure: blueprints and a service layer, ES modules, blocking lint, coverage floor, type checking |
-| v1.17.0 to v1.21.0 | Operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
+| v1.17.0 | Operations and deployment: gunicorn, systemd unit and limits, disk quotas, health and metrics endpoints, hash-verified installs, a non-root container |
+| v1.18.0 to v1.21.0 | A local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
 | v2.0.0 | Breaking changes, with a migration guide |
-| v2.x to v3.0.0 | An API-first backend, Home Assistant (HACS), camera work, and a new web portal (provisional) |
+| v2.x to v3.0.0 | An API-first backend, a native Home Assistant integration, camera work, and a new web portal (provisional) |
 
 Version numbers match upstream's on purpose: each release here contains everything in upstream's
 release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
@@ -128,9 +129,18 @@ docker compose up
 ```
 
 Host networking is required — PPPP is an asymmetric UDP protocol and will not survive
-a bridge network.
+a bridge network. The container runs as the unprivileged `ankerctl` user with no capabilities;
+upgrading from 1.16 or earlier with a bind mount owned by another user needs a one-time step
+([volume ownership](documentation/install-from-docker.md#upgrading-from-116-or-earlier-volume-ownership)).
 
 Full walkthrough: [documentation/install-from-docker.md](documentation/install-from-docker.md)
+</details>
+
+<details>
+<summary><b>As a systemd service</b> — Linux, e.g. a Raspberry Pi</summary>
+
+A unit with graceful shutdown, memory and CPU limits and sandboxing, an optional logrotate
+configuration and the install steps are in [`packaging/linux/`](packaging/linux/README.md).
 </details>
 
 <details>
@@ -140,7 +150,21 @@ Add this repository as a Home Assistant add-on source and install from there. Se
 [`hassio-addon/`](hassio-addon/).
 </details>
 
+<details>
+<summary><b>As a standalone bundle</b> — no Python needed</summary>
+
+Each [release](https://github.com/doublegate/ankermake-m5-protocol/releases) has PyInstaller
+bundles for Linux (amd64, arm64), Windows (amd64) and macOS (Intel, Apple silicon). Unpack one
+and run `ankerctl webserver run` (`ankerctl.exe` on Windows). The bundles do not include
+`ffmpeg`; install it separately for snapshots and timelapses. There is no 32-bit ARM bundle:
+on 32-bit Raspberry Pi OS install from Git.
+</details>
+
 Once running, open **http://localhost:4470** in a browser on the same machine.
+
+`webserver run` serves with gunicorn (one process, a bounded thread pool, a clean stop on
+SIGTERM) where it is installed, and with Flask's development server on Windows or with
+`--server werkzeug`; see [ADR 0001](docs/agents/adr/0001-production-web-server.md).
 
 ---
 
@@ -279,10 +303,12 @@ The ones most people touch:
 | `PRINTER_INDEX` | `0` | Which configured printer is active. When set, it also locks the web UI's printer selector (`POST /api/printers/active` answers 403). |
 | `UPLOAD_RATE_MBPS` | `10` | Transfer rate to the printer in Mbit/s: one of 5, 10, 25, 50, 100. Overrides the per-printer setting. |
 | `ANKERCTL_LOG_DIR` | /logs if that directory exists, else unset | Directory for the log files (`ankerctl.log`, `mqtt.log`, `web.log`, ...). Set but empty: no file logging. |
-| `ANKERCTL_DEV_MODE` | `false` | Only `true` enables the Debug tab and `/api/debug/*` (development). |
+| `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
-| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`. |
+| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts. |
+| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). |
+| `TIMELAPSE_MAX_STORAGE_MB` | 0 (no quota) | Most MB of finished timelapse media kept per printer (videos, their frames, saved snapshots). Over it the oldest go first; the newest video with its frames, the newest snapshot collection and a capture in progress are never removed. |
 
 <!-- env-registry:end -->
 
@@ -343,8 +369,21 @@ assembles an MP4 at the end; a failed print still saves what it got. Camera sour
 per-printer (`follow`, the printer camera, or an external feed), and light behaviour during
 capture is configurable. Frames and manual snapshots share the **Snapshots** gallery but are
 retained separately (each kind up to `TIMELAPSE_MAX_VIDEOS`), so snapshots never evict a
-print's frames. `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
+print's frames. `TIMELAPSE_MAX_STORAGE_MB` caps the space they take (oldest first),
+`TIMELAPSE_KEEP_RAW_FRAMES=false` drops a print's frames once its video exists, and nothing is
+written below the free-space floor (`ANKERCTL_MIN_FREE_MB`). `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
 `?save=1` (the UI's Snapshot button), so Home Assistant polling it as a still image writes nothing.
+</details>
+
+<details>
+<summary><b>Monitoring</b> — readiness and Prometheus metrics</summary>
+
+`GET /api/health` is the public liveness probe. `GET /api/health/details` (JSON; 503 when not
+configured or stopping) and `GET /metrics` (Prometheus text format) report service states, each
+printer's MQTT link age, print progress and temperatures, free disk space, memory and uptime,
+without `ANKERCTL_DEV_MODE`. Both need the API key when one is set (`X-Api-Key` header) and carry
+no serial numbers, addresses or file names. Details and a scrape job:
+[`docs/agents/configuration.md`](docs/agents/configuration.md#monitoring-readiness-details-and-prometheus-metrics).
 </details>
 
 ---
@@ -401,12 +440,14 @@ Background: the earlier fixed-port design is kept for historical context in
 make check        # compileall + pytest, the same gate CI runs
 python -m pytest  # tests alone
 make coverage     # statement coverage; fails below the floor CI enforces (needs `coverage`)
-make lint         # ruff check + ruff format --check (ruff pinned in requirements-dev.txt)
+make lint         # ruff check (incl. complexity ceiling C901 <= 20) + ruff format --check (ruff pinned in requirements-dev.txt)
 make typecheck    # mypy over the annotated interfaces (mypy pinned in requirements-dev.txt)
 make env-docs     # regenerate the environment-variable docs from cli/env_registry.py
 ```
 
-CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build on every push and PR, and
+CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build and a container smoke test
+(`scripts/container_smoke.sh`: non-root start, bind address, the Home Assistant app image) on
+every push and PR, and
 fails when statement coverage drops below the floor (`COVERAGE_FLOOR` in the `Makefile`, 83%)
 or when `make lint` finds a ruff finding or an unformatted file, or `make typecheck` a type error.
 

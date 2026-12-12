@@ -37,6 +37,8 @@ def mqtt_open(
             raise ValueError(f"Printer number {printer_index} out of range, must be in 0..{len(cfg.printers) - 1}")
         printer = cfg.printers[printer_index]
         acct = cfg.account
+        if acct is None:
+            raise ValueError("The configuration has no account: run 'config login', 'config import' or 'config manual'")
         server = servertable[acct.region]
         if not (acct.user_id and acct.email):
             log.warning(
