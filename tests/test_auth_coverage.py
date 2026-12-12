@@ -48,14 +48,14 @@ def secured(tmp_path):
 
 
 def test_public_allowlist_is_small_and_explicit():
-    assert {"/api/health", "/api/version"} == web._PUBLIC_API_GET_PATHS
+    assert {"/api/health", "/api/version"} == web.auth._PUBLIC_API_GET_PATHS
 
 
 @pytest.mark.parametrize("rule", list(_api_get_rules()), ids=lambda r: r.rule)
 def test_every_api_get_requires_auth_unless_public(secured, rule):
     path = _sample_path(rule)
     status = secured.get(path).status_code
-    if rule.rule in web._PUBLIC_API_GET_PATHS:
+    if rule.rule in web.auth._PUBLIC_API_GET_PATHS:
         assert status != 401, f"{rule.rule} is on the public allowlist but returned 401"
     else:
         assert status == 401, f"GET {rule.rule} ({path}) returned {status} without authentication"

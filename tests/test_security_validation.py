@@ -348,7 +348,7 @@ class TestAuthenticationBypass:
         try:
             with client.session_transaction() as session:
                 session["authenticated"] = True
-                session["api_key_fp"] = web_module._api_key_fingerprint(API_KEY)
+                session["api_key_fp"] = web_module.auth._api_key_fingerprint(API_KEY)
             response = client.get("/api/filaments")
         finally:
             _restore_security_state(old_values, old_svc, old_filaments)
@@ -490,7 +490,7 @@ class TestSecurityIntegration:
         protected endpoint. before_request auth checks run ahead of route
         matching, so this holds even for dev-mode-only paths like
         /api/debug/state when ANKERCTL_DEV_MODE is off."""
-        from web import _PROTECTED_GET_PATHS
+        from web.auth import _PROTECTED_GET_PATHS
 
         assert _PROTECTED_GET_PATHS, "protected GET path set must not be empty"
 

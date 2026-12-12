@@ -27,13 +27,13 @@ from web import (
     _PrinterAlertBuffer,
     _probe_printer_storage_files,
     _resolve_apprise,
-    _safe_same_site_redirect_target,
     _serialize_z_offset_state,
     _set_printer_z_offset,
     _z_offset_mm_to_steps,
     _z_offset_steps_to_mm,
     app,
 )
+from web.auth import _safe_same_site_redirect_target
 from web.config import ConfigImportError
 from web.util import flash_redirect
 
@@ -1088,6 +1088,6 @@ def test_mqtt_reconnect_endpoint_calls_reset_backoff():
 )
 def test_split_request_host_handles_ipv6_literals(host, expected):
     """FORK-13: "[::1]:4470".split(":", 1) gave host "[" and port ":1]:4470"."""
-    from web import _split_request_host
+    from web.auth import _split_request_host
 
     assert _split_request_host(host) == expected

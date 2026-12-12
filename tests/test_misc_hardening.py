@@ -107,7 +107,7 @@ def test_fingerprint_uses_a_domain_label():
             API_KEY.encode(),
             hashlib.sha256,
         ).hexdigest()[:32]
-        assert web._api_key_fingerprint(API_KEY) != plain
+        assert web.auth._api_key_fingerprint(API_KEY) != plain
 
 
 def test_sign_in_starts_a_fresh_session(secured):

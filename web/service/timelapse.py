@@ -14,7 +14,7 @@ from datetime import datetime
 import web.camera
 import web.timelapse_settings
 from cli.env import env_int
-from web import runtime
+from web import auth, runtime
 from web.lib.filenames import safe_name
 
 log = logging.getLogger("timelapse")
@@ -866,8 +866,6 @@ class TimelapseService:
 
     def _take_snapshot(self):
         """Capture a single frame using ffmpeg."""
-        import web
-
         ffmpeg_path = _resolve_ffmpeg_path()
         if not ffmpeg_path:
             log.warning("Timelapse: ffmpeg not available, skipping snapshot")
@@ -884,7 +882,7 @@ class TimelapseService:
             host = "127.0.0.1"
         port = os.getenv("FLASK_PORT") or "4470"
         # Authenticate to /video with the internal token, never the API key (SEC-08).
-        extra_headers = web._internal_video_header  # a fresh single-use token per ffmpeg run
+        extra_headers = auth._internal_video_header  # a fresh single-use token per ffmpeg run
 
         # Snapshot the session: finish_capture() may end it while ffmpeg runs.
         with self._lock:

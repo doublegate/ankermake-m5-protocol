@@ -240,7 +240,7 @@ def create_temp_snapshot_file():
 def build_printer_video_url(host, port, *, for_timelapse=False, printer_index=None):
     """URL of the local /video stream for internal ffmpeg readers.
 
-    It never carries the API key: callers authenticate with ``web._internal_video_header()``
+    It never carries the API key: callers authenticate with ``web.auth._internal_video_header()``
     in ffmpeg's ``-headers``, so the key cannot appear in a process's argv (SEC-08).
     """
     url = f"http://{host}:{port}/video"
