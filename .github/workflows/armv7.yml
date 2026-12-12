@@ -1,7 +1,8 @@
 name: armv7
 
 # The reference host is a Raspberry Pi 3B on Raspberry Pi OS trixie (32-bit, armhf, Python 3.13).
-# This job installs requirements.lock there, prebuilt wheels only (piwheels, then PyPI), and runs
+# This job installs requirements.lock there, prebuilt wheels only (piwheels, then PyPI), each one
+# checked against the lock's hashes (piwheels' included, scripts/lock_hashes.py), and runs
 # the test suite under QEMU, so a dependency without an armv7 wheel fails here and not on the Pi.
 
 on:
@@ -60,9 +61,13 @@ jobs:
             sh -euc "
               uname -m
               python3 --version
+              pip install --only-binary=:all: --require-hashes \
+                --index-url https://www.piwheels.org/simple \
+                --extra-index-url https://pypi.org/simple \
+                -r requirements.lock
               pip install --only-binary=:all: \
                 --index-url https://www.piwheels.org/simple \
                 --extra-index-url https://pypi.org/simple \
-                -r requirements.lock '$pytest_pin'
+                '$pytest_pin'
               python3 -m pytest -q -p no:cacheprovider
             "

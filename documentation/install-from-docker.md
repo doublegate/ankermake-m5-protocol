@@ -43,7 +43,7 @@ docker compose up --build
 The image starts as the unprivileged `ankerctl` user (UID/GID 1000 unless built otherwise), and
 the compose files add `no-new-privileges` and drop every Linux capability: ankerctl never runs as
 root and holds no capabilities. The image is built from base images pinned by digest, applies
-Debian security updates at build time, and installs exactly `requirements.lock` into a
+Debian security updates at build time, and installs exactly `requirements.lock` (hash-checked) into a
 virtualenv; CI scans it with Trivy and fails on any fixable HIGH or CRITICAL vulnerability, and
 smoke-tests it (`scripts/container_smoke.sh`).
 
