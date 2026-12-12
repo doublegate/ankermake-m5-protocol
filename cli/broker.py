@@ -79,6 +79,18 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
+def _bare_host(host: str) -> str:
+    """``[::1]`` -> ``::1``: the socket layer takes IPv6 literals without URL brackets."""
+    if host.startswith("[") and host.endswith("]"):
+        inner = host[1:-1]
+        try:
+            ipaddress.IPv6Address(inner)
+        except ValueError:
+            return host
+        return inner
+    return host
+
+
 def _read_password(path: str, warn: bool) -> str:
     try:
         info = os.stat(path)
@@ -106,7 +118,7 @@ def local_broker(mqtt_ca_cert: str | None = None, env: Any = None, *, warn: bool
     ``mqtt_ca_cert`` is the ``--mqtt-ca-cert`` value, used when ``ANKERCTL_MQTT_LOCAL_CA_CERT``
     is unset (``ANKERCTL_MQTT_CA_CERT`` is read here too, for callers that pass nothing).
     """
-    host = (env_str(LOCAL_HOST_ENVVAR, DEFAULT_LOCAL_HOST, env=env) or "").strip()
+    host = _bare_host((env_str(LOCAL_HOST_ENVVAR, DEFAULT_LOCAL_HOST, env=env) or "").strip())
     if not host:
         raise BrokerConfigError(f"{LOCAL_HOST_ENVVAR} is empty")
     if not is_loopback_host(host) and not env_bool(LOCAL_ALLOW_REMOTE_ENVVAR, False, env=env):

@@ -72,7 +72,8 @@ def test_local_broker_defaults(local):
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "LOCALHOST.", "::1", "[::1]"])
 def test_loopback_hosts_are_allowed(local, monkeypatch, host):
     monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_HOST", host)
-    assert cli.broker.local_broker().host == host
+    # A bracketed IPv6 literal is what URLs use; the socket layer needs it bare (Codex on #102).
+    assert cli.broker.local_broker().host == ("::1" if host == "[::1]" else host)
 
 
 @pytest.mark.parametrize("host", ["192.0.2.10", "broker.example", "make-mqtt.ankermake.com", "0.0.0.0", "::"])
