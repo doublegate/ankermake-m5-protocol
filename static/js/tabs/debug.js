@@ -1,7 +1,8 @@
 // Debug tab (only rendered in dev mode): state, simulation, services, logs.
+import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
-import { escapeHtml, httpErrorMessage, whenVisible } from "../core/util.js";
+import { escapeHtml, whenVisible } from "../core/util.js";
 import { bedLevelRenderGrid } from "./bedlevel.js";
 
 
@@ -72,13 +73,11 @@ export function init() {
 
         async function dbgRefreshState() {
             try {
-                const resp = await fetch("/api/debug/state");
-                if (!resp.ok) {
-                    const data = await resp.json().catch(() => ({}));
-                    document.getElementById("dbg-state-tables").textContent = `Error: ${httpErrorMessage(resp, data)}`;
+                const { data, error } = await apiFetch("/api/debug/state", { strict: true });
+                if (error) {
+                    document.getElementById("dbg-state-tables").textContent = `Error: ${error}`;
                     return;
                 }
-                const data = await resp.json();
 
                 const container = document.getElementById("dbg-state-tables");
                 container.innerHTML = "";
@@ -131,10 +130,9 @@ export function init() {
             metaEl.textContent = `Loading ${name}...`;
             contentEl.textContent = "Reading printer report...";
 
-            const resp = await fetch(`/api/debug/printer-report/${encodeURIComponent(name)}`);
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            const { data, error } = await apiFetch(`/api/debug/printer-report/${encodeURIComponent(name)}`);
+            if (error) {
+                throw new Error(error);
             }
 
             const reportText = data.cleaned_output || data.raw_output || "(empty report)";
@@ -200,10 +198,10 @@ export function init() {
 
         $("#dbg-log-mqtt").on("change", async function () {
             const enabled = $(this).is(":checked");
-            await fetch("/api/debug/config", {
+            await apiFetch("/api/debug/config", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ debug_logging: enabled }),
+                json: { debug_logging: enabled },
+                parse: "none",
             });
             dbgRefreshState();
         });
@@ -214,10 +212,10 @@ export function init() {
 
         async function dbgSimEvent(type, payload) {
             try {
-                await fetch("/api/debug/simulate", {
+                await apiFetch("/api/debug/simulate", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ type: type, payload: payload }),
+                    json: { type: type, payload: payload },
+                    parse: "none",
                 });
                 dbgRefreshState();
             } catch (err) {
@@ -296,24 +294,21 @@ export function init() {
 
         async function dbgRefreshServices() {
             try {
-                const resp = await fetch("/api/debug/services");
-                if (!resp.ok) {
-                    const data = await resp.json().catch(() => ({}));
+                const { data, error } = await apiFetch("/api/debug/services", { strict: true });
+                if (error) {
                     $("#dbg-services-grid").html(
-                        `<div class="col-12 text-danger small">Error: ${escapeHtml(httpErrorMessage(resp, data))}</div>`,
+                        `<div class="col-12 text-danger small">Error: ${escapeHtml(error)}</div>`,
                     );
                     return;
                 }
-                const data = await resp.json();
                 const grid = $("#dbg-services-grid");
                 grid.empty();
 
                 // Determine if a print is currently active (for restart warning)
                 let isPrinting = false;
                 try {
-                    const stateResp = await fetch("/api/debug/state");
-                    if (stateResp.ok) {
-                        const stateData = await stateResp.json();
+                    const { data: stateData, error: stateError } = await apiFetch("/api/debug/state", { strict: true });
+                    if (!stateError) {
                         isPrinting = !!(stateData.print && stateData.print.active);
                     }
                 } catch (_) {
@@ -395,16 +390,15 @@ export function init() {
             if (!confirm(`Restart service "${name}"?${printWarning}`)) return;
 
             try {
-                const resp = await fetch(`/api/debug/services/${encodeURIComponent(name)}/restart`, {
+                const { error } = await apiFetch(`/api/debug/services/${encodeURIComponent(name)}/restart`, {
                     method: "POST",
                 });
-                if (resp.ok) {
+                if (!error) {
                     flash_message(`Service "${name}" restarting...`, "info");
                     setTimeout(dbgRefreshServices, 1500);
                     setTimeout(dbgRefreshServices, 3500);
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    flash_message(`Restart failed: ${httpErrorMessage(resp, data)}`, "danger");
+                    flash_message(`Restart failed: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Restart failed: ${err}`, "danger");
@@ -418,11 +412,11 @@ export function init() {
             $(this).prop("disabled", true).html('<i class="bi-hourglass-split"></i> Testing...');
             resultDiv.html('<span class="text-muted">running...</span>');
             try {
-                const resp = await fetch(`/api/debug/services/${encodeURIComponent(name)}/test`, {
+                const { data, error } = await apiFetch(`/api/debug/services/${encodeURIComponent(name)}/test`, {
                     method: "POST",
+                    strict: "always",
                 });
-                const data = await resp.json();
-                if (resp.ok) {
+                if (!error) {
                     const ok = data.result === "ok";
                     localStorage.setItem(
                         "pppp_test_result",
@@ -443,7 +437,7 @@ export function init() {
                             .addClass("text-bg-danger");
                     }
                 } else {
-                    resultDiv.html(`<span class="text-danger small">${escapeHtml(httpErrorMessage(resp, data))}</span>`);
+                    resultDiv.html(`<span class="text-danger small">${escapeHtml(error)}</span>`);
                 }
             } catch (err) {
                 resultDiv.html(`<span class="text-danger small">${escapeHtml(String(err))}</span>`);
@@ -512,9 +506,8 @@ export function init() {
 
         async function dbgRefreshLogList() {
             try {
-                const resp = await fetch("/api/debug/logs");
-                if (!resp.ok) return;
-                const data = await resp.json();
+                const { data, error } = await apiFetch("/api/debug/logs", { strict: true });
+                if (error) return;
                 const currentVal = dbgLogFileSelect.val();
                 dbgLogFileSelect.empty();
                 $('<option value="" disabled selected>Select log file...</option>').appendTo(dbgLogFileSelect);
@@ -573,14 +566,13 @@ export function init() {
             if (!filename) return;
             try {
                 const lines = dbgLogLinesInput ? parseInt(dbgLogLinesInput.value, 10) || 500 : 500;
-                const resp = await fetch(`/api/debug/logs/${encodeURIComponent(filename)}?lines=${lines}`);
-                if (resp.ok) {
-                    const data = await resp.json();
+                const url = `/api/debug/logs/${encodeURIComponent(filename)}?lines=${lines}`;
+                const { data, error } = await apiFetch(url, { strict: true });
+                if (!error) {
                     _rawLogLines = data.content.split("\n");
                     dbgApplyLogFilters();
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    dbgLogContent.textContent = `Error loading log: ${httpErrorMessage(resp, data)}`;
+                    dbgLogContent.textContent = `Error loading log: ${error}`;
                 }
             } catch (err) {
                 dbgLogContent.textContent = `Error loading log: ${err}`;
@@ -652,8 +644,7 @@ export function init() {
             if (btn) btn.disabled = true;
 
             try {
-                const resp = await fetch("/api/debug/bed-leveling");
-                const data = await resp.json();
+                const { resp, data } = await apiFetch("/api/debug/bed-leveling", { strict: "always" });
 
                 if (!resp.ok) {
                     statusEl.innerHTML =

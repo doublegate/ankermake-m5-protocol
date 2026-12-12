@@ -142,6 +142,12 @@ point at that repository. 1.11.2 is the first release of this fork
   the old file's DOM-ready callback is each module's `init()`, called by `main.js` on DOM ready.
   The front-end tests import the modules in node instead of cutting functions out of one file,
   and two new tests check that every import resolves and every `init()` runs once.
+- One fetch wrapper for the web UI (T-06.1-04, QUAL-08): every request goes through
+  `apiFetch()` in `static/js/core/http.js`, which encodes JSON bodies, reads the answer once
+  (JSON, text, Blob or unread; `strict` keeps the call sites that treated a non-JSON answer as
+  a failure) and returns the error message to show (the server's `error`, else
+  `HTTP <status>`). The 61 call sites keep their messages, methods, headers, bodies and
+  parsing; a test fails on any other `fetch()` call.
 
 ## [1.15.0] - 2026-12-11
 

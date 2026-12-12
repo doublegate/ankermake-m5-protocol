@@ -1,4 +1,5 @@
 // History tab: print history list, filters, selection and reprint.
+import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex, withActivePrinterQuery, withPrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatDuration } from "../core/util.js";
@@ -71,9 +72,8 @@ function renderHistoryFilterDropdown(printers, activeIndex) {
 }
 
 function fetchAndRenderHistoryFilter() {
-    fetch("/api/printers")
-        .then((r) => r.json())
-        .then((data) => {
+    apiFetch("/api/printers", { strict: "always" })
+        .then(({ data }) => {
             renderHistoryFilterDropdown(data.printers, data.active_index);
         })
         .catch(() => {});
@@ -113,13 +113,13 @@ function updateHistorySelectionUi() {
 
 function loadHistory(append) {
     const filterParam = historyFilter === "__all__" ? "all" : historyFilter;
-    fetch(
+    apiFetch(
         withActivePrinterQuery(
             `/api/history?limit=${HISTORY_LIMIT}&offset=${historyOffset}&filter=${encodeURIComponent(filterParam)}`,
         ),
+        { strict: "always" },
     )
-        .then((r) => r.json())
-        .then((data) => {
+        .then(({ data }) => {
             const tbody = $("#history-tbody");
             if (!append) {
                 tbody.empty();
@@ -255,14 +255,12 @@ export function init() {
         const btn = $(this);
         btn.prop("disabled", true);
         try {
-            const resp = await fetch(withActivePrinterQuery("/api/history/delete"), {
+            const { data, error } = await apiFetch(withActivePrinterQuery("/api/history/delete"), {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ids }),
+                json: { ids },
             });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            if (error) {
+                throw new Error(error);
             }
             selectedHistoryIds.clear();
             historyOffset = 0;
@@ -286,8 +284,9 @@ export function init() {
                 : `Clear history for ${historyScopeLabel()}?`;
         if (!confirm(clearMessage)) return;
         const filterParam = historyFilter === "__all__" ? "all" : historyFilter;
-        fetch(withActivePrinterQuery(`/api/history?filter=${encodeURIComponent(filterParam)}`), {
+        apiFetch(withActivePrinterQuery(`/api/history?filter=${encodeURIComponent(filterParam)}`), {
             method: "DELETE",
+            parse: "none",
         }).then(() => {
             selectedHistoryIds.clear();
             historyOffset = 0;
@@ -320,12 +319,11 @@ export function init() {
                     reprintUrl = withActivePrinterQuery(reprintUrl);
                 }
             }
-            const resp = await fetch(reprintUrl, {
+            const { error } = await apiFetch(reprintUrl, {
                 method: "POST",
             });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            if (error) {
+                throw new Error(error);
             }
             flash_message(`Reprint upload started for ${entryName}`, "success");
         } catch (err) {
