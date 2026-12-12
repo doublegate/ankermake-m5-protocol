@@ -160,7 +160,6 @@ class TestSQLInjectionProtection:
 class TestPathTraversalProtection:
     """Test path traversal attack prevention"""
 
-
     def test_file_upload_path_sanitization(self):
         """File upload with path separators is sanitized"""
         from libflagship.ppppapi import FileUploadInfo
@@ -401,6 +400,7 @@ class TestAuthenticationBypass:
 
 
 # Integration test: Full security audit
+
 
 class TestSecurityIntegration:
     """Integration tests combining multiple attack vectors"""

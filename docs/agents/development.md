@@ -135,6 +135,10 @@ make install-tools
   or a formatted file stops being formatted, and also when something improved: then run
   `python scripts/ruff_ratchet.py --update` and commit the smaller baseline. Use the ruff version
   pinned in `requirements-dev.txt`; the baseline depends on it.
+- **Blame:** `.git-blame-ignore-revs` lists commits that only reformat code (the fork-wide
+  `ruff format`). Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone so
+  `git blame` skips them; GitHub's blame view reads the file on its own. Add a commit there only
+  when it changes formatting and nothing else.
 
 ### JavaScript
 

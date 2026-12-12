@@ -12,6 +12,7 @@ Idioms (Click, env object, MQTT, PPPP, WebSocket, logging), protocol quick refer
 def groupname(env):
     env.load_config()
 
+
 @groupname.command("subcommand")
 @click.argument("arg", required=True)
 @click.option("--flag", "-f", is_flag=True, help="Description")
@@ -26,10 +27,10 @@ def groupname_subcommand(env, arg, flag):
 Commands use `@pass_env` decorator to access shared state:
 
 ```python
-env.config        # Configuration manager
-env.printer_index # Selected printer (0-based)
-env.insecure      # TLS verification flag
-env.pppp_dump     # PPPP debug log path
+env.config  # Configuration manager
+env.printer_index  # Selected printer (0-based)
+env.insecure  # TLS verification flag
+env.pppp_dump  # PPPP debug log path
 env.mqtt_ca_cert  # CA cert path for local MQTT TLS verification (--mqtt-ca-cert / ANKERCTL_MQTT_CA_CERT)
 ```
 
@@ -94,9 +95,10 @@ items with a 1-second timeout to avoid blocking when the service stops.
 
 ```python
 import logging
+
 log = logging.getLogger(__name__)  # preferred
 # Named loggers with explicit names are also acceptable:
-log = logging.getLogger("mqtt")    # produces mqtt.log when ANKERCTL_LOG_DIR is set
+log = logging.getLogger("mqtt")  # produces mqtt.log when ANKERCTL_LOG_DIR is set
 ```
 
 Named loggers that write to separate files: `mqtt`, `web`, `history`, `timelapse`, `homeassistant`.

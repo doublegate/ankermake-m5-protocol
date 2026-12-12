@@ -1,0 +1,6 @@
+# Commits that only reformat code. git blame skips them when configured with
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# (GitHub's blame view reads this file automatically.)
+
+# style: ruff format the hand-written code (T-06.5-07)
+c48388d1b3c36fd89ae5b1d24f9e3bd076b9c024
