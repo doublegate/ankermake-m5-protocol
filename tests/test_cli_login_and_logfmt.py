@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 from pathlib import Path
@@ -179,10 +180,8 @@ def test_setup_logging_creates_log_files_and_startup_entries(monkeypatch, tmp_pa
         logging.getLogger("mqtt").info("mqtt-message")
     finally:
         for handler in root.handlers:
-            try:
+            with contextlib.suppress(Exception):
                 handler.close()
-            except Exception:
-                pass
         root.handlers = old_handlers
         root.setLevel(old_level)
 

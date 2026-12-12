@@ -1,3 +1,4 @@
+import contextlib
 import threading
 from pathlib import Path
 
@@ -48,10 +49,8 @@ def test_external_rtsp_capture_falls_back_when_tcp_transport_fails(monkeypatch):
         ]
         assert output_path.read_bytes() == b"jpeg"
     finally:
-        try:
+        with contextlib.suppress(OSError):
             output_path.unlink()
-        except OSError:
-            pass
 
 
 def test_open_external_mjpeg_stream_uses_persistent_rtsp_preview_command(monkeypatch):

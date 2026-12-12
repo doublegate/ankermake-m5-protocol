@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import json
 import logging as log
 import os
@@ -87,10 +88,8 @@ def parse_json(msg):
     elif isinstance(msg, list):
         return [parse_json(value) for value in msg]
     elif isinstance(msg, str):
-        try:
+        with contextlib.suppress(ValueError):
             msg = parse_json(json.loads(msg))
-        except ValueError:
-            pass
 
     return msg
 

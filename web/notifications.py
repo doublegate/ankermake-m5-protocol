@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import subprocess
@@ -221,10 +222,8 @@ class AppriseNotifier:
 
     def cleanup_attachments(self, paths):
         for path in paths:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(path)
-            except OSError:
-                pass
 
     def send(self, event, payload=None, attachments=None):
         client = self.client()
@@ -366,9 +365,8 @@ class AppriseNotifier:
                     # Give it a moment to actually turn on and for the camera to adjust exposure
                     time.sleep(1.5)
 
-                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-                temp_path = temp_file.name
-                temp_file.close()
+                with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
+                    temp_path = temp_file.name
 
                 host, port = web._local_web_host_port()
                 web.camera.capture_camera_snapshot_to_file(
@@ -383,10 +381,8 @@ class AppriseNotifier:
                 )
                 if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
                     return temp_path
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(temp_path)
-                except OSError:
-                    pass
                 return None
             except (
                 OSError,
@@ -397,10 +393,8 @@ class AppriseNotifier:
             ) as err:
                 log.warning(f"Apprise snapshot failed: {err}")
                 if temp_path:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.remove(temp_path)
-                    except OSError:
-                        pass
                 return None
             finally:
                 if light_changed:

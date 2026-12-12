@@ -1,3 +1,4 @@
+import contextlib
 import sys
 from pathlib import Path
 
@@ -32,10 +33,8 @@ def _close_stores_created_by_the_test(monkeypatch):
         monkeypatch.setattr(cls, "__init__", tracking_init)
     yield
     for store in created:
-        try:
+        with contextlib.suppress(Exception):  # a test may have closed or broken it on purpose
             store.close()
-        except Exception:  # a test may have closed or broken it on purpose
-            pass
 
 
 @pytest.fixture(autouse=True)

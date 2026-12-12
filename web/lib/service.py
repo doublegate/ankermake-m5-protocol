@@ -569,15 +569,11 @@ class ServiceManager:
         try:
             old.stop()
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 old.wanted = False
-            except Exception:
-                pass
         else:
-            try:
+            with contextlib.suppress(Exception):
                 old.wanted = False
-            except Exception:
-                pass
         try:
             if hasattr(old, "_event"):
                 old._event.set()
@@ -605,10 +601,8 @@ class ServiceManager:
                 _REPLACE_SERVICE_STOP_TIMEOUT_SECONDS,
             )
 
-        try:
+        with contextlib.suppress(Exception):
             old.running = False
-        except Exception:
-            pass
         try:
             if hasattr(old, "_event"):
                 old._event.set()
@@ -651,12 +645,10 @@ class ServiceManager:
             if not await_ready:
                 continue
 
-            try:
+            # ignore service stopped error, since restart_all() is a
+            # best-effort function.
+            with contextlib.suppress(ServiceStoppedError):
                 svc.await_ready()
-            except ServiceStoppedError:
-                # ignore service stopped error, since restart_all() is a
-                # best-effort function.
-                pass
 
     def get(self, name: str, ready=True, timeout=None) -> Service:
         if name not in self:
@@ -743,15 +735,11 @@ class ServiceManager:
     @staticmethod
     def _enqueue_stream_item(q, data):
         if q.maxsize and q.full():
-            try:
+            with contextlib.suppress(queue.Empty):
                 q.get_nowait()
-            except queue.Empty:
-                pass
-        try:
+        # If another producer won the race, drop the stale realtime item.
+        with contextlib.suppress(queue.Full):
             q.put_nowait(data)
-        except queue.Full:
-            # If another producer won the race, drop the stale realtime item.
-            pass
 
     def stream(self, name: str, maxsize=0, keep_streaming=None):
         """Yield service notifications while the service runs.

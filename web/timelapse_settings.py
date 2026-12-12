@@ -146,16 +146,10 @@ def update_timelapse_settings(cfg, printer_index, payload, config_root=None):
     new_config = normalize_timelapse_settings({**current, **payload})
 
     root = getattr(cfg, "timelapse", None)
-    if not isinstance(root, dict):
-        root = {}
-    else:
-        root = dict(root)
+    root = {} if not isinstance(root, dict) else dict(root)
 
     per_printer = root.get("per_printer")
-    if not isinstance(per_printer, dict):
-        per_printer = {}
-    else:
-        per_printer = dict(per_printer)
+    per_printer = {} if not isinstance(per_printer, dict) else dict(per_printer)
 
     per_printer[printer.sn] = new_config
     root["per_printer"] = per_printer

@@ -614,9 +614,7 @@ class MqttQueue(Service):
         normalized_filename = os.path.basename(str(filename or "")).strip() or None
         if normalized_task_id and recent_task_id == normalized_task_id:
             return True
-        if normalized_filename and recent_filename == normalized_filename:
-            return True
-        return False
+        return bool(normalized_filename and recent_filename == normalized_filename)
 
     _PENDING_START_FIELDS = (
         "_state",
@@ -1014,10 +1012,7 @@ class MqttQueue(Service):
         if silence > MQTT_NO_RESPONSE_TIMEOUT_SEC:
             count = getattr(self, "_silent_reconnect_count", 0) + 1
             self._silent_reconnect_count = count
-            if count <= 3:
-                holdoff = 1.0
-            else:
-                holdoff = min(60.0 * (2 ** (count - 4)), 300.0)
+            holdoff = 1.0 if count <= 3 else min(60.0 * 2 ** (count - 4), 300.0)
             log.log(
                 _silent_log_level(count),
                 "MQTT: No messages for %.0f s (connection age %.0f s, silent_count=%d) — reconnecting in %.0f s",
@@ -1261,10 +1256,7 @@ class MqttQueue(Service):
 
         value = MqttQueue._safe_int(payload.get("value"))
         progress = MqttQueue._safe_int(payload.get("progress"))
-        if "stepLen" in payload:
-            step_len_raw = payload.get("stepLen")
-        else:
-            step_len_raw = payload.get("step_len")
+        step_len_raw = payload.get("stepLen") if "stepLen" in payload else payload.get("step_len")
         step_len = MqttQueue._safe_int(step_len_raw)
 
         if value == 0:
@@ -1369,10 +1361,7 @@ class MqttQueue(Service):
         if command_type == MqttMsgType.ZZ_MQTT_CMD_ENTER_OR_QUIT_MATERIEL:
             self._filament_change_value = self._safe_int(payload.get("value"))
             self._filament_change_progress = self._safe_int(payload.get("progress"))
-            if "stepLen" in payload:
-                step_len_raw = payload.get("stepLen")
-            else:
-                step_len_raw = payload.get("step_len")
+            step_len_raw = payload.get("stepLen") if "stepLen" in payload else payload.get("step_len")
             self._filament_change_step_len = self._safe_int(step_len_raw)
             normalized_state = self._normalize_filament_state(payload)
             in_filament_runout_pause = (
@@ -1783,21 +1772,24 @@ class MqttQueue(Service):
             self._transition_to_active(payload, progress, filename=filename)
 
         status_text = self._extract_status_text(payload)
-        if self._state == PrintState.PRINTING and status_text:
-            if any(word in status_text for word in ("finish", "complete", "done")):
-                self._record_print_complete_alert()
-                self._send_event(
-                    EVENT_PRINT_FINISHED,
-                    self._build_payload(payload, 100),
-                    include_image=True,
-                )
-                self._remember_recent_completion()
-                self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
-                if self._timelapse:
-                    self._timelapse.finish_capture(final=True)
-                self._ha_update(print_status="complete", print_progress=100)
-                self._reset_print_state()
-                return
+        if (
+            self._state == PrintState.PRINTING
+            and status_text
+            and any(word in status_text for word in ("finish", "complete", "done"))
+        ):
+            self._record_print_complete_alert()
+            self._send_event(
+                EVENT_PRINT_FINISHED,
+                self._build_payload(payload, 100),
+                include_image=True,
+            )
+            self._remember_recent_completion()
+            self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
+            if self._timelapse:
+                self._timelapse.finish_capture(final=True)
+            self._ha_update(print_status="complete", print_progress=100)
+            self._reset_print_state()
+            return
 
         if self._state == PrintState.PRINTING and progress >= 100:
             # Don't finish yet: this may be the end of the pre-print phase.
@@ -1870,11 +1862,10 @@ class MqttQueue(Service):
             return
         interval = self._notifier.progress_interval()
 
-        if self._last_interval and self._last_interval != interval:
-            if self._last_progress_bucket is not None:
-                # Convert previous bucket index to new interval scale
-                progress_covered = self._last_progress_bucket * self._last_interval
-                self._last_progress_bucket = progress_covered // interval
+        if self._last_interval and self._last_interval != interval and self._last_progress_bucket is not None:
+            # Convert previous bucket index to new interval scale
+            progress_covered = self._last_progress_bucket * self._last_interval
+            self._last_progress_bucket = progress_covered // interval
         self._last_interval = interval
 
         bucket = progress // interval

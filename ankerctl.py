@@ -574,9 +574,10 @@ def _find_login_file():
                 if path.isfile(winfileloc):
                     try:
                         with open(winfileloc, "rb") as probe:
-                            if winfileloc.lower().endswith((".ldb", ".log")):
-                                if not libflagship.logincache.has_webview_session_marker(probe.read()):
-                                    continue
+                            if winfileloc.lower().endswith(
+                                (".ldb", ".log")
+                            ) and not libflagship.logincache.has_webview_session_marker(probe.read()):
+                                continue
                     except OSError:
                         continue
                     return open(winfileloc, "rb")

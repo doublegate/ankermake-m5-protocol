@@ -13,7 +13,7 @@ class PacketWriter:
 
     @classmethod
     def open(cls, filename, append=True):
-        fd = open(filename, "a" if append else "w")
+        fd = open(filename, "a" if append else "w")  # noqa: SIM115 -- owned by the returned PktDump, closed by close()
         fd.write(f"# ========== {cls.timestamp()} Logging starts ==========\n")
         return cls(fd)
 

@@ -43,7 +43,7 @@ import subprocess
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from secrets import token_urlsafe as token
 from types import SimpleNamespace
@@ -1161,10 +1161,8 @@ def _send_light_via_videoqueue_session(vq, light, printer_index=None, timeout=10
                 time.sleep(0.2)
     finally:
         target = borrowed if borrowed is not None else vq
-        try:
+        with suppress(Exception):
             target.set_light_control_enabled(previous_light_control)
-        except Exception:
-            pass
 
     if last_error is not None:
         log.warning("Printer light command via VideoQueue failed: %s", last_error)
@@ -1177,10 +1175,8 @@ def set_printer_light_state(light, printer_index=None):
     light = bool(light)
     vq = get_video_service(printer_index)
     if vq is not None:
-        try:
+        with suppress(Exception):
             vq.saved_light_state = light
-        except Exception:
-            pass
         active_pppp = getattr(vq, "pppp", None)
         if active_pppp is not None and getattr(active_pppp, "connected", False):
             try:
@@ -1677,10 +1673,8 @@ def _ensure_filament_swap_advanced_config():
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.exists():
         path.write_text(json.dumps(defaults, indent=2) + "\n", encoding="utf-8")
-        try:
+        with suppress(OSError):
             path.chmod(0o600)
-        except OSError:
-            pass
         return defaults, path, True
     loaded = _load_filament_swap_commands()
     try:
@@ -5384,10 +5378,8 @@ def app_api_camera_frame():
 
     @after_this_request
     def _cleanup(response):
-        try:
+        with suppress(OSError):
             os.remove(temp_path)
-        except OSError:
-            pass
         return response
 
     return send_file(temp_path, mimetype="image/jpeg", as_attachment=False)
@@ -5586,10 +5578,8 @@ def app_api_snapshot():
     # Register the temp-file cleanup before anything else can fail.
     @after_this_request
     def _cleanup(response):
-        try:
+        with suppress(OSError):
             os.remove(temp_path)
-        except OSError:
-            pass
         return response
 
     # Archiving into the Snapshots gallery is opt-in (?save=1, the UI button).
@@ -6949,9 +6939,10 @@ def _block_unsupported_device():
         return None
 
     # Block printer-control paths
-    if any(path.startswith(prefix) for prefix in _PRINTER_CONTROL_PREFIXES):
-        if _printer_is_unsupported(printer_index=_requested_printer_index()):
-            return jsonify({"error": "Active device is not supported by ankerctl"}), 503
+    if any(path.startswith(prefix) for prefix in _PRINTER_CONTROL_PREFIXES) and _printer_is_unsupported(
+        printer_index=_requested_printer_index()
+    ):
+        return jsonify({"error": "Active device is not supported by ankerctl"}), 503
 
     return None
 

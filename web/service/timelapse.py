@@ -1,5 +1,6 @@
 """Timelapse capture service — periodic snapshots assembled into video."""
 
+import contextlib
 import json
 import logging
 import math
@@ -935,23 +936,17 @@ class TimelapseService:
             if not same_session:
                 # The session ended (or was replaced) while ffmpeg ran.
                 log.debug("Timelapse: discarding snapshot that outlived its capture session")
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(frame_path)
-                except OSError:
-                    pass
         except web.camera.CameraCaptureError as err:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(frame_path)
-            except OSError:
-                pass
             log.warning(f"Timelapse: snapshot failed: {err}")
             if effective_source == web.camera.CAMERA_SOURCE_PRINTER:
                 self._request_video_recovery("timelapse snapshot failed to decode live stream")
         except subprocess.TimeoutExpired:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(frame_path)
-            except OSError:
-                pass
             log.warning("Timelapse: snapshot timed out waiting for a camera frame")
             if effective_source == web.camera.CAMERA_SOURCE_PRINTER:
                 self._request_video_recovery(
@@ -959,10 +954,8 @@ class TimelapseService:
                     force_pppp_recycle=True,
                 )
         except OSError as err:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(frame_path)
-            except OSError:
-                pass
             log.warning(f"Timelapse: snapshot could not run ffmpeg: {err}")
         finally:
             # Always restore light even if ffmpeg timed out or raised an exception
@@ -1413,16 +1406,12 @@ class TimelapseService:
             else:
                 stderr = result.stderr.decode(errors="ignore").strip()
                 log.warning(f"Timelapse: assembly failed: {stderr}")
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(output_path)
-                except OSError:
-                    pass
         except (subprocess.TimeoutExpired, OSError) as err:
             log.warning(f"Timelapse: assembly failed: {err}")
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(output_path)
-            except OSError:
-                pass
         return None
 
     def _cleanup_temp(self):
