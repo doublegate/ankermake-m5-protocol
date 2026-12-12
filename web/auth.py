@@ -491,6 +491,41 @@ def _check_request_origin():
     return None
 
 
+# _check_api_key's helpers answer with the hook's own result (None lets the request through,
+# anything else is the response) or _NEXT_CHECK to fall through to the next check (T-07.6-02).
+_NEXT_CHECK = object()
+
+
+def _camera_token_verdict(camera_token):
+    if _camera_token_valid(camera_token):
+        if _camera_token_allows(request):
+            return None  # this request only; no session
+        return jsonify({"error": "The camera token only grants camera access."}), 403
+    _record_key_failure()
+    return _NEXT_CHECK
+
+
+def _url_key_verdict(url_key, api_key):
+    if not (url_key and secrets.compare_digest(url_key, api_key)):
+        return _NEXT_CHECK
+    if request.path.startswith("/api/") or request.path == "/video" or request.path.startswith("/ws/"):
+        # Authorizes this request only: a key in an API URL never mints a year-long
+        # browser session (SEC-10).
+        return None
+    _mark_session_authenticated()
+    from flask import redirect
+
+    params = {key: values for key, values in request.args.lists() if key != "apikey"}
+    clean_url = _safe_same_site_redirect_target(request.path, params)
+    return redirect(clean_url)
+
+
+def _is_open_read():
+    return request.method in ("GET", "HEAD", "OPTIONS") and (
+        not request.path.startswith("/api/") or request.path in _PUBLIC_API_GET_PATHS
+    )
+
+
 @bp.before_app_request
 def _check_api_key():
     """Middleware: enforce API key on write operations (POST/PUT/DELETE).
@@ -524,22 +559,12 @@ def _check_api_key():
     if (url_key or header_key or camera_token) and not _session_is_authenticated() and _key_attempts_blocked():
         return _key_lockout_response()
     if camera_token and not url_key and not header_key:
-        if _camera_token_valid(camera_token):
-            if _camera_token_allows(request):
-                return None  # this request only; no session
-            return jsonify({"error": "The camera token only grants camera access."}), 403
-        _record_key_failure()
-    if url_key and secrets.compare_digest(url_key, api_key):
-        if request.path.startswith("/api/") or request.path == "/video" or request.path.startswith("/ws/"):
-            # Authorizes this request only: a key in an API URL never mints a year-long
-            # browser session (SEC-10).
-            return None
-        _mark_session_authenticated()
-        from flask import redirect
-
-        params = {key: values for key, values in request.args.lists() if key != "apikey"}
-        clean_url = _safe_same_site_redirect_target(request.path, params)
-        return redirect(clean_url)
+        verdict = _camera_token_verdict(camera_token)
+        if verdict is not _NEXT_CHECK:
+            return verdict
+    verdict = _url_key_verdict(url_key, api_key)
+    if verdict is not _NEXT_CHECK:
+        return verdict
 
     # Check X-Api-Key header (slicer / programmatic access)
     if header_key and secrets.compare_digest(header_key, api_key):
@@ -550,9 +575,7 @@ def _check_api_key():
     # Read-only requests outside /api/ pass here: "/" renders a locked page for an
     # unauthenticated browser (app_root), and /video and /ws/* check auth in their handlers.
     # Under /api/, reads are denied by default (SEC-05); only _PUBLIC_API_GET_PATHS are open.
-    if request.method in ("GET", "HEAD", "OPTIONS") and (
-        not request.path.startswith("/api/") or request.path in _PUBLIC_API_GET_PATHS
-    ):
+    if _is_open_read():
         return None
 
     # --- From here on, auth is required ---
