@@ -1,10 +1,13 @@
 import copy
 import logging
+import ssl
+import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import click
 
+import cli.broker
 import cli.model
 import cli.util
 from libflagship.mqtt import MqttMsgType
@@ -21,6 +24,9 @@ servertable = {
 }
 
 
+# Warn this many days before the local broker's certificate expires.
+CERT_EXPIRY_WARNING_DAYS = 30
+
 FILE_LIST_SOURCE_VALUES = {
     "onboard": 1,
     "usb": 0,
@@ -30,6 +36,9 @@ FILE_LIST_SOURCE_VALUES = {
 def mqtt_open(
     config: "AnkerConfigManager", printer_index: int, insecure: bool, mqtt_ca_cert: str | None = None
 ) -> AnkerMQTTBaseClient:
+    if cli.broker.broker_mode() == cli.broker.LOCAL:
+        return _mqtt_open_local(config, printer_index, insecure, mqtt_ca_cert)
+
     mqtt_ca_cert = mqtt_ca_cert or cli.model.default_mqtt_ca_cert()
 
     with config.open() as cfg:
@@ -57,6 +66,67 @@ def mqtt_open(
         )
         client.connect(server)
         return client
+
+
+def _mqtt_open_local(
+    config: "AnkerConfigManager", printer_index: int, insecure: bool, mqtt_ca_cert: str | None
+) -> AnkerMQTTBaseClient:
+    """Connect to the local broker (ANKERCTL_MQTT_BROKER=local; cli/broker.py).
+
+    TLS is always verified against the configured CA, hostname included; ``-k`` only applies
+    to Anker's cloud. No Anker account is needed: ankerctl signs in with its own broker
+    account, and the printer's MQTT key decrypts the messages as before.
+    """
+    broker = cli.broker.local_broker(mqtt_ca_cert)
+    if insecure:
+        log.warning("-k/--insecure does not apply to the local MQTT broker: its certificate is still verified")
+
+    with config.open() as cfg:
+        if printer_index < 0 or printer_index >= len(cfg.printers):
+            raise ValueError(f"Printer number {printer_index} out of range, must be in 0..{len(cfg.printers) - 1}")
+        printer = cfg.printers[printer_index]
+
+    log.info(
+        f"Connecting printer {printer.name} ({printer.p2p_duid}) through the local broker "
+        f"{broker.host}:{broker.port} (CA {broker.ca_cert})"
+    )
+    client = AnkerMQTTBaseClient.login(
+        printer.sn,
+        broker.username,
+        broker.password,
+        printer.mqtt_key,
+        ca_cert=broker.ca_cert,
+        verify=True,
+    )
+    client.connect(broker.host, broker.port)
+    _log_broker_certificate(client, broker.host)
+    return client
+
+
+def _log_broker_certificate(client: AnkerMQTTBaseClient, host: str) -> None:
+    """Log the certificate the local broker presented (it was verified already), with a warning
+    a month before it expires: an expired broker certificate stops MQTT for ankerctl."""
+    try:
+        cert = client.peer_certificate()
+    except (OSError, ValueError) as err:
+        log.debug(f"Local broker certificate not available: {err}")
+        return
+    if not cert:
+        return
+    subject = ", ".join("=".join(part) for rdn in cert.get("subject", ()) for part in rdn)
+    names = ", ".join(f"{kind}:{value}" for kind, value in cert.get("subjectAltName", ()))
+    not_after = cert.get("notAfter")
+    log.info(f"Local broker {host} presented a verified certificate: {subject}; names {names}; expires {not_after}")
+    if not_after:
+        try:
+            days = (ssl.cert_time_to_seconds(not_after) - time.time()) / 86400
+        except ValueError:
+            return
+        if days < CERT_EXPIRY_WARNING_DAYS:
+            log.warning(
+                f"The local broker's certificate expires in {max(days, 0):.0f} days: renew it "
+                "(offline/setup-certs.sh --renew)"
+            )
 
 
 def mqtt_gcode_dump(client: AnkerMQTTBaseClient, gcode: str, collect_window: float = 3.0) -> list[dict[str, Any]]:

@@ -47,6 +47,7 @@ APPRISE = "Apprise notifications"
 FILAMENT = "Filament service"
 FILAMENT_ADVANCED = "Filament swap wizard (advanced)"
 NETWORK = "Network"
+MQTT_BROKER = "Printer MQTT broker (local broker, opt-in)"
 CONFIG = "Configuration precedence and backups"
 PLATFORM = "Platform"
 
@@ -63,6 +64,7 @@ SECTIONS = (
     FILAMENT,
     FILAMENT_ADVANCED,
     NETWORK,
+    MQTT_BROKER,
     CONFIG,
     PLATFORM,
 )
@@ -81,6 +83,9 @@ SECTION_NOTES = {
     APPRISE: "Each one, when set, overrides the stored Apprise setting.",
     FILAMENT: "Defaults for settings stored in the config file, editable in the Filaments tab "
     "(Filament Service) or through `GET/POST /api/settings/filament-service`.",
+    MQTT_BROKER: "Anker's cloud broker is the default and stays unchanged. `ANKERCTL_MQTT_BROKER=local` "
+    "connects to a Mosquitto you run instead (documentation/local-mqtt-broker.md); setting it back to "
+    "`cloud` (or removing it) and restarting returns to the cloud.",
     FILAMENT_ADVANCED: "Module constants in `web/filament_swap.py`; the local JSON file behind "
     "`GET/POST /api/settings/filament-service/advanced` overrides them too.",
 }
@@ -467,6 +472,49 @@ ENV_VARS = (
         "`LOW-HIGH` (1024-65535, must not contain 32108): bind each LAN PPPP socket to the first "
         "free port in it, so a firewall can allow just that range.",
         example="32109-32140",
+    ),
+    # --- Printer MQTT broker (local broker, opt-in) ---
+    EnvVar(
+        "ANKERCTL_MQTT_BROKER",
+        MQTT_BROKER,
+        "cloud",
+        "Which MQTT broker ankerctl uses for the printer: `cloud` (Anker's, by the account's region) "
+        "or `local` (the broker set below). An unknown value means `cloud`.",
+    ),
+    EnvVar(
+        "ANKERCTL_MQTT_LOCAL_HOST",
+        MQTT_BROKER,
+        "127.0.0.1",
+        "Local broker host. Only loopback addresses are accepted unless "
+        "`ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE=true`; it must be a name in the broker's certificate.",
+    ),
+    EnvVar("ANKERCTL_MQTT_LOCAL_PORT", MQTT_BROKER, "8789", "Local broker TLS port."),
+    EnvVar(
+        "ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE",
+        MQTT_BROKER,
+        "false",
+        "Allow `ANKERCTL_MQTT_LOCAL_HOST` to name another machine (it receives ankerctl's broker password).",
+    ),
+    EnvVar(
+        "ANKERCTL_MQTT_LOCAL_CA_CERT",
+        MQTT_BROKER,
+        "unset (then `--mqtt-ca-cert`/`ANKERCTL_MQTT_CA_CERT`)",
+        "CA certificate the local broker's certificate is verified against, host name included; "
+        "required for `local`. The bundled Anker certificate is never used for it, and `-k` does not apply.",
+        example="/etc/ankerctl/mqtt-ca.pem",
+    ),
+    EnvVar(
+        "ANKERCTL_MQTT_LOCAL_USERNAME",
+        MQTT_BROKER,
+        "ankerctl",
+        "ankerctl's account on the local broker (not the Anker account).",
+    ),
+    EnvVar(
+        "ANKERCTL_MQTT_LOCAL_PASSWORD_FILE",
+        MQTT_BROKER,
+        "unset",
+        "File holding that account's password (one line, mode 0600); required for `local`.",
+        example="/etc/ankerctl/mqtt-password",
     ),
     # --- Configuration precedence and backups ---
     EnvVar(

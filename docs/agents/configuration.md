@@ -207,6 +207,20 @@ Module constants in `web/filament_swap.py`; the local JSON file behind `GET/POST
 |---|---|---|
 | `PPPP_LOCAL_PORT_RANGE` | unset (OS-assigned ports) | `LOW-HIGH` (1024-65535, must not contain 32108): bind each LAN PPPP socket to the first free port in it, so a firewall can allow just that range. |
 
+#### Printer MQTT broker (local broker, opt-in)
+
+Anker's cloud broker is the default and stays unchanged. `ANKERCTL_MQTT_BROKER=local` connects to a Mosquitto you run instead (documentation/local-mqtt-broker.md); setting it back to `cloud` (or removing it) and restarting returns to the cloud.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANKERCTL_MQTT_BROKER` | `cloud` | Which MQTT broker ankerctl uses for the printer: `cloud` (Anker's, by the account's region) or `local` (the broker set below). An unknown value means `cloud`. |
+| `ANKERCTL_MQTT_LOCAL_HOST` | `127.0.0.1` | Local broker host. Only loopback addresses are accepted unless `ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE=true`; it must be a name in the broker's certificate. |
+| `ANKERCTL_MQTT_LOCAL_PORT` | `8789` | Local broker TLS port. |
+| `ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE` | `false` | Allow `ANKERCTL_MQTT_LOCAL_HOST` to name another machine (it receives ankerctl's broker password). |
+| `ANKERCTL_MQTT_LOCAL_CA_CERT` | unset (then `--mqtt-ca-cert`/`ANKERCTL_MQTT_CA_CERT`) | CA certificate the local broker's certificate is verified against, host name included; required for `local`. The bundled Anker certificate is never used for it, and `-k` does not apply. |
+| `ANKERCTL_MQTT_LOCAL_USERNAME` | `ankerctl` | ankerctl's account on the local broker (not the Anker account). |
+| `ANKERCTL_MQTT_LOCAL_PASSWORD_FILE` | *unset* | File holding that account's password (one line, mode 0600); required for `local`. |
+
 #### Configuration precedence and backups
 
 | Variable | Default | Description |
