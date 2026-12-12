@@ -144,7 +144,8 @@ make install-tools
 
 ### JavaScript
 
-- Follow existing style in `static/ankersrv.js`
+- Follow existing style in `static/js/` (ES modules: `main.js` calls each module's `init()` on DOM ready;
+  `core/` holds shared helpers, `tabs/` one module per tab)
 - Use Cash.js (lightweight jQuery alternative) for DOM manipulation
 - Avoid introducing new frameworks
 

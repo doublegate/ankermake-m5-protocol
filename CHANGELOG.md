@@ -135,6 +135,13 @@ point at that repository. 1.11.2 is the first release of this fork
   placeholder tests are gone, `web` is reloaded twice per run instead of twelve times, and
   polling waits run on a `fake_clock` fixture or events instead of fixed sleeps. The suite runs
   in 44 s instead of 61 s.
+- The web UI's JavaScript is split into ES modules (T-06.1-03): the 7,400-line
+  `static/ankersrv.js` becomes `static/js/main.js` (loaded with `<script type="module">`, no
+  build step), `static/js/core/` (formatting helpers, flash messages, `AutoWebSocket`, printer
+  selection) and one module per tab in `static/js/tabs/`. The code moved unchanged; what ran in
+  the old file's DOM-ready callback is each module's `init()`, called by `main.js` on DOM ready.
+  The front-end tests import the modules in node instead of cutting functions out of one file,
+  and two new tests check that every import resolves and every `init()` runs once.
 
 ## [1.15.0] - 2026-12-11
 
