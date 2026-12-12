@@ -112,7 +112,7 @@ def test_await_ready_without_timeout_keeps_waiting(never_ready):
 
     t = threading.Thread(target=wait, daemon=True)
     t.start()
-    t.join(1.0)
+    t.join(0.3)  # longer than any deadline the request paths use (0.3 s in these tests)
     assert t.is_alive() and not outcome
 
 

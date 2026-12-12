@@ -22,6 +22,10 @@ point at that repository. 1.11.2 is the first release of this fork
   with the place each behaviour is tested. Statement coverage 81% → 84%.
 - `docs/agents/development.md` describes running the suite with coverage; `.gitignore`
   ignores coverage artifacts.
+- Test suite hygiene (T-06.4-02): the mock-only SQL-injection test now uses a real store, twelve
+  placeholder tests are gone, `web` is reloaded twice per run instead of twelve times, and
+  polling waits run on a `fake_clock` fixture or events instead of fixed sleeps. The suite runs
+  in 44 s instead of 61 s.
 
 ## [1.15.0] - 2026-12-11
 

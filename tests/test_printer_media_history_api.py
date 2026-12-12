@@ -1264,7 +1264,10 @@ def test_timelapse_current_routes_honor_requested_printer_index():
     assert start_response.get_json()["printer_marker"] == "one"
 
 
-def test_snapshot_route_reports_expected_error_paths(monkeypatch):
+def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
+    import web
+
+    clock = fake_clock(web)  # the frame waits run on a fake clock instead of sleeping 8 s
     client = app.test_client()
     old_values, old_svc = _install_app_state(video_supported=False, videoqueue=None)
 
@@ -1333,6 +1336,8 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch):
     assert timeout.status_code == 504
     assert "timed out" in timeout.get_json()["error"]
     assert "Command" not in timeout.get_json()["error"]
+    # the route still waited for frames up to its deadline, on the fake clock
+    assert sum(clock.slept) >= 8.0
 
 
 def test_snapshot_and_camera_frame_routes_support_external_camera(monkeypatch):

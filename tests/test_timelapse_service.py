@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import web
+import web.service.timelapse as timelapse_module
 from web.service.timelapse import TimelapseService, _IN_PROGRESS_SUBDIR, _resolve_ffmpeg_path
 
 
@@ -780,7 +781,7 @@ def test_capture_loop_skips_snapshots_while_capture_is_paused(tmp_path):
     assert snapshot_called.is_set() is True
 
 
-def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, tmp_path):
+def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, tmp_path, fake_clock):
     cfg = FakeConfigManager(tmp_path)
     svc = TimelapseService(cfg, captures_dir=tmp_path)
     requests = []
@@ -793,8 +794,10 @@ def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, t
     web.app.svc = SimpleNamespace(svcs={"videoqueue": videoqueue})
 
     try:
-        monkeypatch.setattr("web.service.timelapse.time.sleep", lambda seconds: None)
+        # a no-op sleep made both waits busy-spin for the real recovery period (4.7 s)
+        clock = fake_clock(timelapse_module)
         assert svc._await_video_frame(timeout=0.01, max_age=1.5) is False
+        assert sum(clock.slept) >= timelapse_module._RECOVERY_WAIT_SEC
     finally:
         web.app.svc = old_svc
 

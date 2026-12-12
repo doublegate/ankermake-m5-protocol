@@ -1,4 +1,3 @@
-import importlib
 import json
 from contextlib import contextmanager
 from datetime import datetime
@@ -8,7 +7,6 @@ from cli.model import Account, Config, Printer
 from simple_websocket.errors import ConnectionClosed
 
 import web as web_module
-from web.lib.service import RunState
 
 
 API_KEY = "secret-key-123456"
@@ -557,220 +555,14 @@ def test_pppp_probe_helper_skips_when_services_are_already_recovering(monkeypatc
     assert calls == []
 
 
-def test_dev_debug_routes_register_and_dispatch(monkeypatch):
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-    importlib.reload(web_module)
-
-    try:
-        app = web_module.app
-        client = app.test_client()
-        set_debug = []
-        simulated = []
-        restart_calls = []
-
-        mqtt = SimpleNamespace(
-            state=RunState.Running,
-            wanted=True,
-            get_state=lambda: {"debug_logging": False},
-            set_debug_logging=lambda enabled: set_debug.append(enabled),
-            simulate_event=lambda event_type, payload: simulated.append((event_type, payload)),
-        )
-        pppp = SimpleNamespace(
-            state=RunState.Running,
-            wanted=True,
-            restart=lambda: restart_calls.append(True),
-        )
-        mqtt_name = web_module.mqtt_service_name(0)
-        services = SimpleNamespace(
-            borrow=lambda name, timeout=None: _borrow_debug(mqtt if name == mqtt_name else None),
-            svcs={mqtt_name: mqtt, "pppp": pppp},
-            refs={mqtt_name: 1, "pppp": 0},
-        )
-        app.svc = services
-        app.config["api_key"] = API_KEY
-        app.config["login"] = True
-        app.config["config"] = FakeConfigManager(_base_config())
-        app.config["printer_index"] = 0
-
-        class FakeThread:
-            def __init__(self, target, daemon=True):
-                self._target = target
-
-            def start(self):
-                self._target()
-
-        monkeypatch.setattr("web.threading.Thread", FakeThread)
-        monkeypatch.setattr("web.service.pppp.probe_pppp", lambda config, idx: True)
-
-        unauthorized = client.get("/api/debug/state")
-        state = client.get("/api/debug/state", headers={"X-Api-Key": API_KEY})
-        configured = client.post(
-            "/api/debug/config",
-            json={"debug_logging": True},
-            headers={"X-Api-Key": API_KEY},
-        )
-        simulated_resp = client.post(
-            "/api/debug/simulate",
-            json={"type": "start", "payload": {"filename": "cube.gcode"}},
-            headers={"X-Api-Key": API_KEY},
-        )
-        services_resp = client.get("/api/debug/services", headers={"X-Api-Key": API_KEY})
-        restarted = client.post("/api/debug/services/pppp/restart", headers={"X-Api-Key": API_KEY})
-        tested = client.post("/api/debug/services/pppp/test", headers={"X-Api-Key": API_KEY})
-    finally:
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-        importlib.reload(web_module)
-
-    assert unauthorized.status_code == 401
-    assert state.status_code == 200
-    assert state.get_json()["debug_logging"] is False
-    assert configured.status_code == 200
-    assert simulated_resp.status_code == 200
-    assert services_resp.status_code == 200
-    assert services_resp.get_json()["services"]["pppp"]["state"] == "Running"
-    assert restarted.status_code == 200
-    assert tested.get_json() == {"result": "ok"}
-    assert set_debug == [True]
-    assert simulated == [("start", {"filename": "cube.gcode"})]
-    assert restart_calls == [True]
 
 
-def test_dev_debug_bed_leveling_blocked_while_printing(monkeypatch):
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-    importlib.reload(web_module)
-
-    try:
-        app = web_module.app
-        client = app.test_client()
-        mqtt_name = web_module.mqtt_service_name(0)
-        app.svc = SimpleNamespace(
-            svcs={mqtt_name: SimpleNamespace(is_printing=True)},
-            refs={mqtt_name: 1},
-        )
-        app.config["api_key"] = API_KEY
-        app.config["login"] = True
-        app.config["config"] = FakeConfigManager(_base_config())
-        app.config["printer_index"] = 0
-
-        response = client.get("/api/debug/bed-leveling", headers={"X-Api-Key": API_KEY})
-    finally:
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-        importlib.reload(web_module)
-
-    assert response.status_code == 409
-    assert "while printing" in response.get_json()["error"]
 
 
-def test_debug_printer_report_blocked_while_printing(monkeypatch):
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-    importlib.reload(web_module)
-
-    try:
-        app = web_module.app
-        client = app.test_client()
-        report_calls = []
-        mqtt_name = web_module.mqtt_service_name(0)
-        app.svc = SimpleNamespace(
-            svcs={mqtt_name: SimpleNamespace(is_printing=True)},
-            refs={mqtt_name: 1},
-        )
-        app.config["api_key"] = API_KEY
-        app.config["login"] = True
-        app.config["config"] = FakeConfigManager(_base_config())
-        app.config["printer_index"] = 0
-
-        monkeypatch.setattr(
-            "web._read_printer_report",
-            lambda name, printer_index=None, client=None: report_calls.append(name) or {},
-        )
-
-        response = client.get(
-            "/api/debug/printer-report/settings", headers={"X-Api-Key": API_KEY}
-        )
-    finally:
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-        importlib.reload(web_module)
-
-    assert response.status_code == 409
-    assert "while printing" in response.get_json()["error"]
-    assert report_calls == []
 
 
-def test_debug_simulate_lifecycle_blocked_while_printing(monkeypatch):
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-    importlib.reload(web_module)
-
-    try:
-        app = web_module.app
-        client = app.test_client()
-        simulated = []
-        mqtt_name = web_module.mqtt_service_name(0)
-        mqtt = SimpleNamespace(
-            is_printing=True,
-            simulate_event=lambda event_type, payload: simulated.append((event_type, payload)),
-        )
-        app.svc = SimpleNamespace(
-            borrow=lambda name, timeout=None: _borrow_debug(mqtt if name == mqtt_name else None),
-            svcs={mqtt_name: mqtt},
-            refs={mqtt_name: 1},
-        )
-        app.config["api_key"] = API_KEY
-        app.config["login"] = True
-        app.config["config"] = FakeConfigManager(_base_config())
-        app.config["printer_index"] = 0
-
-        blocked = client.post(
-            "/api/debug/simulate",
-            json={"type": "finish", "payload": {"filename": "cube.gcode"}},
-            headers={"X-Api-Key": API_KEY},
-        )
-        allowed = client.post(
-            "/api/debug/simulate",
-            json={"type": "progress", "payload": {"progress": 42}},
-            headers={"X-Api-Key": API_KEY},
-        )
-    finally:
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-        importlib.reload(web_module)
-
-    assert blocked.status_code == 409
-    assert "real print" in blocked.get_json()["error"]
-    assert allowed.status_code == 200
-    assert simulated == [("progress", {"progress": 42})]
 
 
-def test_debug_state_uses_requested_printer_index(monkeypatch):
-    monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-    importlib.reload(web_module)
-
-    try:
-        app = web_module.app
-        client = app.test_client()
-        mqtt_zero = SimpleNamespace(get_state=lambda: {"printer": 0})
-        mqtt_one = SimpleNamespace(get_state=lambda: {"printer": 1})
-        borrowed = {
-            web_module.mqtt_service_name(0): mqtt_zero,
-            web_module.mqtt_service_name(1): mqtt_one,
-        }
-        app.svc = SimpleNamespace(
-            borrow=lambda name, timeout=None: _borrow_debug(borrowed.get(name)),
-            svcs={name: svc for name, svc in borrowed.items()},
-            refs={name: 1 for name in borrowed},
-        )
-        app.config["api_key"] = API_KEY
-        app.config["login"] = True
-        app.config["config"] = FakeConfigManager(_base_config())
-        app.config["printer_index"] = 0
-
-        response = client.get(
-            "/api/debug/state?printer_index=1", headers={"X-Api-Key": API_KEY}
-        )
-    finally:
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-        importlib.reload(web_module)
-
-    assert response.status_code == 200
-    assert response.get_json() == {"printer": 1}
 
 
 def test_ws_ctrl_rejects_without_api_key():
