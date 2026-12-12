@@ -704,3 +704,139 @@ def test_pppp_probe_interval_exponential_backoff():
     assert _pppp_probe_interval(23) == 240.0  # 2 doublings
     assert _pppp_probe_interval(33) == 300.0  # capped
     assert _pppp_probe_interval(9999) == 300.0
+
+
+class _ScriptedSock(FakeSock):
+    connected = True
+
+
+def test_pppp_state_websocket_follows_a_scripted_session(monkeypatch):
+    """Characterization of pppp_state (QUAL-03, T-06.2-01): every status, source and probe
+    reason the loop produces, recorded from the unsplit handler."""
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
+    mqtt = SimpleNamespace(last_message_time=0.0)
+    services = FakeServices(svcs={mqtt_name: mqtt})
+    clock = {"now": 1000.0}
+    probe_calls = []
+    connected = SimpleNamespace(connected=True, wanted=True)
+    lost = SimpleNamespace(connected=False, wanted=True)
+
+    def probe_set(**values):
+        with web_module.app.pppp_probe_lock:
+            web_module.app.pppp_probe.update(values)
+
+    # One entry per loop iteration: (seconds to advance, pppp service or None, mqtt age or None,
+    # probe fields to set).
+    script = [
+        (0, None, None, {}),
+        (1, connected, None, {}),
+        (1, connected, None, {}),
+        (11, connected, None, {}),
+        (1, lost, None, {}),
+        (1, None, None, {}),
+        (1, None, 40.0, {}),
+        (1, None, 40.0, {}),
+        (1, None, 0.0, {}),
+        (1, None, 0.0, {"result": False, "fail_count": 3}),
+        (1, None, 0.0, {"result": True, "last_time": "fresh"}),
+        (1, None, 0.0, {"result": True, "last_time": "old"}),
+        (1, lost, 0.0, {"result": None}),
+        (1, lost, 5.0, {"result": None}),
+    ]
+    trace = []
+    sock = _ScriptedSock()
+    step = {"i": -1}
+
+    def apply_next(_seconds=None):
+        step["i"] += 1
+        if step["i"] >= len(script):
+            sock.connected = False
+            return
+        advance, pppp, mqtt_age, probe = script[step["i"]]
+        clock["now"] += advance
+        if pppp is None:
+            services.svcs.pop("pppp", None)
+        else:
+            services.svcs["pppp"] = pppp
+        mqtt.last_message_time = 0.0 if mqtt_age is None else clock["now"] - mqtt_age
+        fields = dict(probe)
+        if fields.get("last_time") == "fresh":
+            fields["last_time"] = clock["now"] - 1
+        elif fields.get("last_time") == "old":
+            fields["last_time"] = clock["now"] - 100
+        if fields:
+            probe_set(**fields)
+        trace.append(("step", step["i"]))
+
+    def record_probe(reason="scheduled", printer_index=None):
+        trace.append(("probe", reason))
+        probe_calls.append(reason)
+
+    original_send = sock.send
+
+    def send(data):
+        trace.append(("send", json.loads(data)["status"], json.loads(data)["source"]))
+        original_send(data)
+
+    sock.send = send
+    with web_module.app.pppp_probe_lock:
+        saved_probe = dict(web_module.app.pppp_probe)
+        web_module.app.pppp_probe = {
+            "result": None,
+            "last_time": 0.0,
+            "fail_count": 0,
+            "thread": None,
+            "client_count": 0,
+        }
+    old_values, old_svc = _install_app_state(web_module, config=FakeConfigManager(_base_config()), printer_index=0)
+    try:
+        web_module.app.svc = services
+        monkeypatch.setattr("web.routes.ws._maybe_start_pppp_probe", record_probe)
+        monkeypatch.setattr("web.routes.ws.time.time", lambda: clock["now"])
+        monkeypatch.setattr("web.routes.ws.time.monotonic", lambda: clock["now"])
+        monkeypatch.setattr("web.routes.ws.time.sleep", apply_next)
+        apply_next()
+        _ws_handler(web_module, "pppp_state")(sock)
+        client_count = web_module.app.pppp_probe["client_count"]
+    finally:
+        _restore_app_state(web_module, old_values, old_svc)
+        with web_module.app.pppp_probe_lock:
+            web_module.app.pppp_probe = saved_probe
+
+    assert client_count == 0
+    assert trace == PPPP_STATE_SCRIPT_TRACE
+
+
+# Recorded from the unsplit pppp_state handler.
+PPPP_STATE_SCRIPT_TRACE = [
+    ("step", 0),
+    ("probe", "first client"),
+    ("send", "dormant", "none"),
+    ("step", 1),
+    ("send", "connected", "service"),
+    ("step", 2),
+    ("step", 3),
+    ("send", "connected", "service"),  # keepalive after 10 s
+    ("step", 4),
+    ("probe", "PPPP service stopped"),
+    ("send", "disconnected", "service"),
+    ("step", 5),
+    ("probe", "PPPP service stopped"),
+    ("send", "dormant", "none"),
+    ("step", 6),
+    ("probe", "MQTT stale"),
+    ("step", 7),
+    ("probe", "MQTT stale"),
+    ("step", 8),
+    ("probe", "MQTT recovered"),
+    ("step", 9),
+    ("probe", "retry after fail"),
+    ("send", "disconnected", "probe"),
+    ("step", 10),
+    ("send", "connected", "probe"),
+    ("step", 11),
+    ("send", "dormant", "none"),
+    ("step", 12),
+    ("send", "connecting", "service"),
+    ("step", 13),
+]

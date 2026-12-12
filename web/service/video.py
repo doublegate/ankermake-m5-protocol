@@ -578,6 +578,8 @@ class VideoQueue(Service):
             self.api_video_mode(self.saved_video_mode)
 
     def worker_run(self, timeout):
+        """One pass of the video worker: attach PPPP, start the live view once the PPPP API is
+        ready, then watch for stalls (QUAL-03: split into the steps below)."""
         if not self._video_requested():
             return
         self.idle(timeout=timeout)
@@ -588,15 +590,8 @@ class VideoQueue(Service):
             self.idle(0.1)
             return
 
-        if not self.pppp:
-            self.pppp = self._ensure_pppp_ready()
-            if self._handle_requested_recovery(self.pppp):
-                self.idle(0.1)
-                return
-            if not self.pppp:
-                log.debug("%s: PPPP not available yet", self.name)
-                self.idle(0.5)
-                return
+        if not self.pppp and not self._attach_pppp():
+            return
 
         # Snapshot the PPPP reference to avoid TOCTOU races if the service
         # restarts between checks.  All subsequent accesses use this local.
@@ -614,33 +609,7 @@ class VideoQueue(Service):
             return
 
         if getattr(self, "api_id", None) is None:
-            if getattr(pppp, "_api", None) is None:
-                log.debug("%s: PPPP connected but API not ready yet", self.name)
-                self.idle(0.5)
-                return
-
-            self.api_id = self._pppp_api_token(pppp)
-            with pppp._handler_lock:
-                if self._handler not in pppp.xzyh_handlers:
-                    pppp.xzyh_handlers.append(self._handler)
-
-            started = self._start_live_if_needed(force=False)
-            if not started:
-                log.info("%s: failed to start live view during late init", self.name)
-                self.idle(0.5)
-                return
-
-            if self.saved_light_state is not None:
-                self.api_light_state(self.saved_light_state)
-
-            if self.saved_video_profile_id is not None:
-                applied = self.api_video_profile(self.saved_video_profile_id)
-                if not applied and self.saved_video_mode is not None:
-                    self.api_video_mode(self.saved_video_mode)
-            elif self.saved_video_mode is not None:
-                self.api_video_mode(self.saved_video_mode)
-
-            log.info("%s: live video started after PPPP became ready", self.name)
+            self._start_live_view_late(pppp)
             return
 
         if getattr(pppp, "_api", None) is None:
@@ -650,34 +619,79 @@ class VideoQueue(Service):
             raise ServiceRestartSignal("New pppp connection detected, restarting video feed", delay=0)
 
         if self.handlers or self.timelapse_enabled:
-            now = time.monotonic()
-            if self.last_frame_at is not None:
-                gap = now - self.last_frame_at
-                if gap > _STALL_TIMEOUT:
-                    if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
-                        self._attempt_stall_recovery(
-                            pppp,
-                            f"{self.name}: No video frames for {gap:.1f}s; restarting live stream",
-                            f"{self.name}: Failed to restart live stream",
-                            f"{self.name}: Video stall recovery exhausted",
-                        )
-                    self.idle(0.5)
-                    return
-            elif self._live_started_at is not None:
-                since_start = now - self._live_started_at
-                if since_start > _INITIAL_FRAME_TIMEOUT:
-                    if now - self._last_no_frame_log_at >= 10.0:
-                        log.info("%s: no initial frame yet after %.1fs; waiting", self.name, since_start)
-                        self._last_no_frame_log_at = now
-                    if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
-                        self._attempt_stall_recovery(
-                            pppp,
-                            f"{self.name}: Re-requesting live stream (no initial frame)",
-                            f"{self.name}: Failed to restart live stream for initial-frame recovery",
-                            f"{self.name}: Video stall recovery exhausted (no initial frame)",
-                        )
-                    self.idle(0.5)
-                    return
+            self._watch_for_stall(pppp)
+
+    def _attach_pppp(self):
+        """Take the PPPP service; False when this pass should end (recovery or not available)."""
+        self.pppp = self._ensure_pppp_ready()
+        if self._handle_requested_recovery(self.pppp):
+            self.idle(0.1)
+            return False
+        if not self.pppp:
+            log.debug("%s: PPPP not available yet", self.name)
+            self.idle(0.5)
+            return False
+        return True
+
+    def _start_live_view_late(self, pppp):
+        """PPPP connected after video was requested: register the frame handler, start the
+        live view and restore the saved light and video settings."""
+        if getattr(pppp, "_api", None) is None:
+            log.debug("%s: PPPP connected but API not ready yet", self.name)
+            self.idle(0.5)
+            return
+
+        self.api_id = self._pppp_api_token(pppp)
+        with pppp._handler_lock:
+            if self._handler not in pppp.xzyh_handlers:
+                pppp.xzyh_handlers.append(self._handler)
+
+        started = self._start_live_if_needed(force=False)
+        if not started:
+            log.info("%s: failed to start live view during late init", self.name)
+            self.idle(0.5)
+            return
+
+        if self.saved_light_state is not None:
+            self.api_light_state(self.saved_light_state)
+
+        if self.saved_video_profile_id is not None:
+            applied = self.api_video_profile(self.saved_video_profile_id)
+            if not applied and self.saved_video_mode is not None:
+                self.api_video_mode(self.saved_video_mode)
+        elif self.saved_video_mode is not None:
+            self.api_video_mode(self.saved_video_mode)
+
+        log.info("%s: live video started after PPPP became ready", self.name)
+
+    def _watch_for_stall(self, pppp):
+        """Restart the live stream when frames stop, or the first frame never comes."""
+        now = time.monotonic()
+        if self.last_frame_at is not None:
+            gap = now - self.last_frame_at
+            if gap > _STALL_TIMEOUT:
+                if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
+                    self._attempt_stall_recovery(
+                        pppp,
+                        f"{self.name}: No video frames for {gap:.1f}s; restarting live stream",
+                        f"{self.name}: Failed to restart live stream",
+                        f"{self.name}: Video stall recovery exhausted",
+                    )
+                self.idle(0.5)
+        elif self._live_started_at is not None:
+            since_start = now - self._live_started_at
+            if since_start > _INITIAL_FRAME_TIMEOUT:
+                if now - self._last_no_frame_log_at >= 10.0:
+                    log.info("%s: no initial frame yet after %.1fs; waiting", self.name, since_start)
+                    self._last_no_frame_log_at = now
+                if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
+                    self._attempt_stall_recovery(
+                        pppp,
+                        f"{self.name}: Re-requesting live stream (no initial frame)",
+                        f"{self.name}: Failed to restart live stream for initial-frame recovery",
+                        f"{self.name}: Video stall recovery exhausted (no initial frame)",
+                    )
+                self.idle(0.5)
 
     def _attempt_stall_recovery(self, pppp, warn_msg, retry_fail_msg, exhaust_msg):
         """Stop and restart the live stream after a stall.
