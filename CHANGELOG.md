@@ -60,6 +60,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Pinned: a clean shutdown (`ServiceManager.atexit()`, which the server runs on SIGTERM/SIGINT)
+  closes the MQTT service's print history (`history.db`) before it returns, and a service restart
+  keeps it open (`tests/test_mqtt_shutdown_closes_history.py`). The close itself already happened
+  when the service thread ends (`MqttQueue._release_worker_resources()`); a service still stopping
+  at the shutdown deadline is left to the process exit, as before, because closing the database
+  under a running worker would be unsafe (T-07.1-01).
 - `PPPPService.worker_run()`, the PPPP hot path tuned in 1.15.0, is split into steps
   (`_connected_api`, `_poll`, `_drain_socket`, `_dispatch_drw`, `_read_stream_head`,
   `_read_aabb_reply`): cyclomatic complexity 31 (radon) to 9, pinned first by
