@@ -882,7 +882,7 @@ def test_pppp_reports_link_state_to_ha(monkeypatch):
 
     updates = []
     mqtt = SimpleNamespace(_ha=SimpleNamespace(update_state=lambda **kw: updates.append(kw)))
-    monkeypatch.setattr(web, "get_mqtt_service", lambda printer_index=None: mqtt)
+    monkeypatch.setattr(web.runtime, "get_mqtt_service", lambda printer_index=None: mqtt)
     svc = PPPPService.__new__(PPPPService)
     svc.printer_index = 0
     svc._set_ha_pppp_connected(True)

@@ -237,7 +237,7 @@ def test_timelapse_resolves_ffmpeg_through_web_fallback(monkeypatch):
     import web
 
     monkeypatch.setattr("web.service.timelapse.shutil.which", lambda name: None)
-    monkeypatch.setattr(web, "_ffmpeg_path", lambda: r"C:\ffmpeg\ffmpeg.exe")
+    monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: r"C:\ffmpeg\ffmpeg.exe")
 
     assert _resolve_ffmpeg_path() == r"C:\ffmpeg\ffmpeg.exe"
 
@@ -969,7 +969,7 @@ def test_timelapse_external_camera_snapshot_uses_printer_light(monkeypatch, tmp_
         monkeypatch.setattr(TimelapseService, "_await_video_frame", fail_if_called)
         monkeypatch.setattr("web.camera.capture_camera_snapshot_to_file", fake_capture)
         monkeypatch.setattr(
-            "web.set_printer_light_state", lambda state, printer_index=None: light_calls.append(state) or True
+            "web.runtime.set_printer_light_state", lambda state, printer_index=None: light_calls.append(state) or True
         )
         monkeypatch.setattr("web.service.timelapse.time.sleep", lambda seconds: None)
         svc._take_snapshot()
@@ -1167,8 +1167,8 @@ def test_handle_mqtt_service_stopped_restores_light_when_capture_active(monkeypa
     svc._light_was_on = False
 
     light_calls = []
-    monkeypatch.setattr(web, "get_video_service", lambda idx: None)
-    monkeypatch.setattr(web, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
+    monkeypatch.setattr(web.runtime, "get_video_service", lambda idx: None)
+    monkeypatch.setattr(web.runtime, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
 
     svc.handle_mqtt_service_stopped()
 
@@ -1185,8 +1185,8 @@ def test_handle_mqtt_service_stopped_noop_without_active_capture(monkeypatch, tm
     svc._light_mode = "session"
 
     light_calls = []
-    monkeypatch.setattr(web, "get_video_service", lambda idx: None)
-    monkeypatch.setattr(web, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
+    monkeypatch.setattr(web.runtime, "get_video_service", lambda idx: None)
+    monkeypatch.setattr(web.runtime, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
 
     svc.handle_mqtt_service_stopped()
 

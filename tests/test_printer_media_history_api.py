@@ -1300,14 +1300,14 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: None)
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: None)
     old_values, old_svc = _install_app_state(video_supported=True, videoqueue=_videoqueue_stub())
     try:
         no_ffmpeg = client.get("/api/snapshot", headers={"X-Api-Key": API_KEY})
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     old_values, old_svc = _install_app_state(video_supported=True, videoqueue=None)
     try:
         no_service = client.get("/api/snapshot", headers={"X-Api-Key": API_KEY})
@@ -1323,7 +1323,7 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._video_has_recent_frame", lambda vq: False)
+    monkeypatch.setattr("web.runtime._video_has_recent_frame", lambda vq: False)
     old_values, old_svc = _install_app_state(
         video_supported=True,
         videoqueue=_videoqueue_stub(video_enabled=True, last_frame_at=None),
@@ -1333,7 +1333,7 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._video_has_recent_frame", lambda vq: True)
+    monkeypatch.setattr("web.runtime._video_has_recent_frame", lambda vq: True)
     monkeypatch.setattr(
         "subprocess.run",
         lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -1398,7 +1398,7 @@ def test_snapshot_and_camera_frame_routes_support_external_camera(monkeypatch):
         )
         Path(output_path).write_bytes(b"jpeg")
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.capture_camera_snapshot_to_file", fake_capture)
 
     try:
@@ -1440,7 +1440,7 @@ def test_external_camera_stream_requires_auth_when_api_key_enabled(monkeypatch):
     proc = SimpleNamespace()
     stop_calls = []
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.open_external_mjpeg_stream", lambda *args, **kwargs: proc)
     monkeypatch.setattr("web.camera.iter_mjpeg_frames", lambda proc: iter([b"jpeg-frame"]))
     monkeypatch.setattr("web.camera.stop_external_mjpeg_stream", lambda proc: stop_calls.append(proc))
@@ -1481,7 +1481,7 @@ def test_camera_frame_route_reports_external_capture_errors_as_bad_gateway(monke
         videoqueue=None,
     )
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda *args, **kwargs: (_ for _ in ()).throw(CameraCaptureError("RTSP preview failed")),
@@ -1531,7 +1531,7 @@ def test_snapshot_route_saves_manual_snapshot_into_timelapse_gallery(monkeypatch
         videoqueue=None,
     )
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda camera_settings, ffmpeg_path, output_path, **kwargs: Path(output_path).write_bytes(b"jpeg"),
@@ -1589,7 +1589,7 @@ def test_external_camera_stream_stops_ffmpeg_when_body_is_never_read(monkeypatch
     proc = SimpleNamespace()
     stop_calls = []
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.open_external_mjpeg_stream", lambda *args, **kwargs: proc)
     monkeypatch.setattr("web.camera.iter_mjpeg_frames", lambda proc: iter([b"jpeg-frame"]))
     monkeypatch.setattr("web.camera.stop_external_mjpeg_stream", lambda proc: stop_calls.append(proc))
@@ -1644,7 +1644,7 @@ def test_snapshot_route_removes_temp_file_when_archiving_raises(monkeypatch, tmp
     client = app.test_client()
     old_values, old_svc = _install_app_state(config=cfg, mqtt=mqtt, video_supported=False, videoqueue=None)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.create_temp_snapshot_file", fake_create_temp)
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
@@ -1684,7 +1684,7 @@ def test_snapshot_route_does_not_archive_without_save_flag(monkeypatch):
     client = app.test_client()
     old_values, old_svc = _install_app_state(config=cfg, mqtt=mqtt, video_supported=False, videoqueue=None)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda camera_settings, ffmpeg_path, output_path, **kwargs: Path(output_path).write_bytes(b"jpeg"),

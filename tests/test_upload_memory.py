@@ -199,7 +199,7 @@ def test_send_file_pipeline_peak_memory(monkeypatch):
         def __exit__(self, *exc):
             return False
 
-    monkeypatch.setattr("web.service.filetransfer.borrow_mqtt", lambda idx=None: _Borrow())
+    monkeypatch.setattr("web.runtime.borrow_mqtt", lambda idx=None: _Borrow())
     monkeypatch.setattr(
         "web.service.filetransfer.cli.pppp.pppp_open",
         lambda *a, **k: SimpleNamespace(aabb_request=lambda *a, **k: None, stop=lambda timeout=None: True),

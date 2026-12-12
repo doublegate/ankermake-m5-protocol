@@ -17,8 +17,8 @@ from libflagship.notifications.events import (
     EVENT_PRINT_STARTED,
 )
 from libflagship.util import enhex
+from web import runtime
 
-from .. import app
 from ..lib.service import Service, ServiceRestartSignal
 from ..notifications import AppriseNotifier, format_duration
 from .history import PrintHistory
@@ -134,7 +134,7 @@ class MqttQueue(Service):
         return f"MqttQueue[{self.printer_index}]"
 
     def worker_init(self):
-        self._notifier = AppriseNotifier(app.config["config"], printer_index=self.printer_index)
+        self._notifier = AppriseNotifier(runtime.app.config["config"], printer_index=self.printer_index)
         self._notification_queue = queue.Queue()
         self._notification_thread = threading.Thread(
             target=self._notification_worker,
@@ -142,13 +142,13 @@ class MqttQueue(Service):
             name=f"{self.name}-notify",
         )
         self._notification_thread.start()
-        config_root = str(app.config["config"].config_root)
+        config_root = str(runtime.app.config["config"].config_root)
         self._history = PrintHistory(
             db_path=f"{config_root}/history.db",
             printer_index=self.printer_index,
         )
         try:
-            self._timelapse = TimelapseService(app.config["config"], printer_index=self.printer_index)
+            self._timelapse = TimelapseService(runtime.app.config["config"], printer_index=self.printer_index)
         except Exception as err:
             log.error(f"TimelapseService init failed, timelapse disabled: {err}", exc_info=True)
             self._timelapse = None
@@ -159,7 +159,7 @@ class MqttQueue(Service):
         printer_model = None
         self._control_username = None
         self._control_user_id = None
-        with app.config["config"].open() as cfg:
+        with runtime.app.config["config"].open() as cfg:
             if cfg and getattr(cfg, "account", None):
                 self._control_username = getattr(cfg.account, "email", None)
                 self._control_user_id = getattr(cfg.account, "user_id", None)
@@ -170,7 +170,7 @@ class MqttQueue(Service):
                 printer_model = getattr(printer, "model", None)
         try:
             self._ha = HomeAssistantService(
-                app.config["config"],
+                runtime.app.config["config"],
                 printer_sn=printer_sn,
                 printer_name=printer_name,
                 printer_index=self.printer_index,
@@ -244,12 +244,12 @@ class MqttQueue(Service):
         self.wake()
 
     def worker_start(self):
-        mqtt_ca_cert = app.config.get("mqtt_ca_cert") or cli.model.default_mqtt_ca_cert()
+        mqtt_ca_cert = runtime.app.config.get("mqtt_ca_cert") or cli.model.default_mqtt_ca_cert()
         try:
             self.client = cli.mqtt.mqtt_open(
-                app.config["config"],
+                runtime.app.config["config"],
                 self.printer_index,
-                app.config["insecure"],
+                runtime.app.config["insecure"],
                 mqtt_ca_cert,
             )
         except Exception:
@@ -1311,7 +1311,7 @@ class MqttQueue(Service):
         return (time.monotonic() - pending_at) <= FILAMENT_RUNOUT_CONFIRM_WINDOW_SEC
 
     def _record_printer_alert(self, *, alert_type, title, message, level="warning", cooldown_sec=30):
-        record = getattr(app, "record_printer_alert", None)
+        record = getattr(runtime.app, "record_printer_alert", None)
         if callable(record):
             return record(
                 printer_index=self.printer_index,

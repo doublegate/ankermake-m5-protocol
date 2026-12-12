@@ -88,9 +88,9 @@ def test_the_ffmpeg_lookup_is_cached(monkeypatch):
     calls = []
     monkeypatch.setattr(web.shutil, "which", lambda name: calls.append(name) or "/usr/bin/ffmpeg")
     monkeypatch.setattr(web.os.path, "isfile", lambda p: True)
-    web._ffmpeg_path_cache_clear()
+    web.runtime._ffmpeg_path_cache_clear()
     for _ in range(5):
-        assert web._ffmpeg_path() == "/usr/bin/ffmpeg"
+        assert web.runtime._ffmpeg_path() == "/usr/bin/ffmpeg"
     assert calls == ["ffmpeg"]
 
 
@@ -99,12 +99,12 @@ def test_a_removed_ffmpeg_is_noticed(monkeypatch):
     found = ["/usr/bin/ffmpeg"]
     monkeypatch.setattr(web.shutil, "which", lambda name: found[0])
     monkeypatch.setattr(web.os.path, "isfile", lambda p: present.get(p, False))
-    web._ffmpeg_path_cache_clear()
-    assert web._ffmpeg_path() == "/usr/bin/ffmpeg"
+    web.runtime._ffmpeg_path_cache_clear()
+    assert web.runtime._ffmpeg_path() == "/usr/bin/ffmpeg"
     present["/usr/bin/ffmpeg"] = False
     found[0] = None
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
-    assert web._ffmpeg_path() is None
+    assert web.runtime._ffmpeg_path() is None
 
 
 def test_a_missing_ffmpeg_is_looked_up_again_later(monkeypatch):
@@ -114,11 +114,11 @@ def test_a_missing_ffmpeg_is_looked_up_again_later(monkeypatch):
     monkeypatch.setattr(web.shutil, "which", lambda name: found[0])
     monkeypatch.setattr(web.os.path, "isfile", lambda p: p == "/usr/bin/ffmpeg")
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
-    web._ffmpeg_path_cache_clear()
-    assert web._ffmpeg_path() is None
+    web.runtime._ffmpeg_path_cache_clear()
+    assert web.runtime._ffmpeg_path() is None
     found[0] = "/usr/bin/ffmpeg"  # installed while ankerctl runs
     clock[0] += 61
-    assert web._ffmpeg_path() == "/usr/bin/ffmpeg"
+    assert web.runtime._ffmpeg_path() == "/usr/bin/ffmpeg"
 
 
 def test_country_codes_are_serialised_once():

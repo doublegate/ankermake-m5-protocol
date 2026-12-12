@@ -83,8 +83,13 @@ one instance per index, named with an index suffix:
 A handful of unqualified legacy names (`"mqttqueue"`, `"pppp"`, `"videoqueue"`) are still
 recognized as fallback aliases for printer index 0 in a few lookup helpers, but new code should
 resolve the indexed name via `mqtt_service_name(idx)` / `pppp_service_name(idx)` /
-`video_service_name(idx)` (all defined near the top of `web/__init__.py`) rather than hardcoding
-the bare name. Route handlers resolve `printer_index` per-request via `_requested_printer_index()`
+`video_service_name(idx)` (all in `web/runtime.py`, with `borrow_mqtt()`, `get_mqtt_service()`,
+`set_printer_light_state()` and the other service accessors) rather than hardcoding the bare
+name. Services and route modules import `from web import runtime` and call `runtime.<name>`, so
+a test patches `web.runtime.<name>` once for every caller. `runtime.app` is the Flask app
+(`web/__init__.py` binds it when it creates it); `web/runtime.py` imports nothing from
+`web/__init__.py`, which is what keeps the services free of import cycles.
+Route handlers resolve `printer_index` per-request via `_requested_printer_index()`
 (honors `?printer_index=`, falls back to the globally active printer) — see "Multi-printer
 routing" in the Web API Reference.
 

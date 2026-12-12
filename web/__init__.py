@@ -43,13 +43,13 @@ import subprocess
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from pathlib import Path
 from secrets import token_urlsafe as token
 from types import SimpleNamespace
 from typing import ClassVar
 
-from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session, url_for
+from flask import Flask, Response, g, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
 from simple_websocket.errors import ConnectionClosed
 
@@ -76,7 +76,7 @@ from cli.model import (
 )
 from libflagship import ROOT_DIR
 from libflagship.notifications import AppriseClient
-from libflagship.pppp import P2PSubCmdType
+from web import runtime
 from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 
 log = logging.getLogger("web")
@@ -278,6 +278,7 @@ class _PrinterAlertBuffer:
 
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
+runtime.app = app  # the shared runtime state (web/runtime.py) uses this app
 app.config.from_prefixed_env()
 # secret_key is required for session cookies and flash() to function.
 # Run after from_prefixed_env() so env var wins; fall back to a random token
@@ -292,16 +293,6 @@ app.pppp_probe_lock = threading.Lock()
 app.printer_switch_lock = threading.Lock()
 
 
-def _default_pppp_probe_state():
-    return {
-        "result": None,  # None=never probed, True=reachable, False=unreachable
-        "last_time": 0.0,  # time.monotonic() of last completed probe
-        "fail_count": 0,  # consecutive failures since last success
-        "thread": None,  # current probe Thread or None
-        "client_count": 0,  # active WS clients watching pppp-state
-    }
-
-
 app.pppp_probe = {
     "per_printer": {},
 }
@@ -311,58 +302,8 @@ def _env_int(name, default, min_value=1, env=None):
     return env_int(name, default, min_value=min_value, env=env)
 
 
-_FFMPEG_MISS_RETRY_SEC = 60.0
-_ffmpeg_lookup = {"path": None, "checked_at": None}
-
-
-def _ffmpeg_path_cache_clear():
-    _ffmpeg_lookup.update(path=None, checked_at=None)
-
-
-def _ffmpeg_path():
-    """ffmpeg's path, looked up once (T-05.2-02): shutil.which() scans every PATH directory and
-    ran on each page load, camera request and timelapse frame. A found binary is re-checked
-    with one stat; a miss is looked up again after a minute, so installing ffmpeg needs no
-    restart."""
-    cached = _ffmpeg_lookup["path"]
-    if cached and os.path.isfile(cached):
-        return cached
-    checked_at = _ffmpeg_lookup["checked_at"]
-    if cached is None and checked_at is not None and time.monotonic() - checked_at < _FFMPEG_MISS_RETRY_SEC:
-        return None
-    found = _ffmpeg_path_uncached()
-    _ffmpeg_lookup.update(path=found, checked_at=time.monotonic())
-    return found
-
-
-def _ffmpeg_path_uncached():
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-
-    cached = getattr(_ffmpeg_path, "_cached", None)
-    if cached and os.path.isfile(cached):
-        return cached
-
-    local_app_data = os.getenv("LOCALAPPDATA")
-    if local_app_data:
-        packages_dir = os.path.join(local_app_data, "Microsoft", "WinGet", "Packages")
-        if os.path.isdir(packages_dir):
-            for root, _, files in os.walk(packages_dir):
-                if "ffmpeg.exe" in files:
-                    candidate = os.path.join(root, "ffmpeg.exe")
-                    _ffmpeg_path._cached = candidate
-                    return candidate
-
-    return None
-
-
 # Static: serialised once instead of on every page load (T-05.2-02).
 _COUNTRY_CODES_JSON = json.dumps(cli.countrycodes.country_codes)
-
-
-def _ffmpeg_available():
-    return _ffmpeg_path() is not None
 
 
 def _split_request_host(host):
@@ -383,158 +324,10 @@ def _split_request_host(host):
     return host, "80"
 
 
-SNAPSHOT_FRAME_WAIT_SEC = 3.0
-SNAPSHOT_FRAME_MAX_AGE_SEC = 2.0
 SNAPSHOT_FFMPEG_TIMEOUT_SEC = 30
 VIDEO_STREAM_QUEUE_MAX = 30
 MQTT_STREAM_QUEUE_MAX = 500
 UPLOAD_STREAM_QUEUE_MAX = 500
-
-
-def _video_has_recent_frame(vq, wait_sec=SNAPSHOT_FRAME_WAIT_SEC, max_age_sec=SNAPSHOT_FRAME_MAX_AGE_SEC):
-    if not hasattr(vq, "last_frame_at"):
-        return True
-
-    last_frame_at = getattr(vq, "last_frame_at", None)
-    if last_frame_at is not None and time.monotonic() - last_frame_at <= max_age_sec:
-        return True
-
-    if hasattr(vq, "await_recent_frame"):
-        vq.await_recent_frame(timeout=wait_sec)
-        last_frame_at = getattr(vq, "last_frame_at", None)
-        return last_frame_at is not None and time.monotonic() - last_frame_at <= max_age_sec
-
-    deadline = time.monotonic() + wait_sec
-    while time.monotonic() < deadline:
-        last_frame_at = getattr(vq, "last_frame_at", None)
-        if last_frame_at is not None and time.monotonic() - last_frame_at <= max_age_sec:
-            return True
-        time.sleep(0.1)
-    return False
-
-
-def _active_printer(cfg=None, printer_index=None):
-    if cfg is None:
-        config = app.config.get("config")
-        if not config:
-            return None
-        with config.open() as opened_cfg:
-            return _active_printer(opened_cfg, printer_index=printer_index)
-
-    printers = getattr(cfg, "printers", None) or []
-    if printer_index is None:
-        printer_index = app.config.get("printer_index", 0)
-    if printer_index < 0 or printer_index >= len(printers):
-        return None
-    return printers[printer_index]
-
-
-def _resolve_camera_settings(cfg=None, printer_index=None):
-    if cfg is None:
-        config = app.config.get("config")
-        if not config:
-            return web.camera.resolve_camera_settings(None, printer_index or 0)
-        with config.open() as opened_cfg:
-            return _resolve_camera_settings(opened_cfg, printer_index=printer_index)
-
-    if printer_index is None:
-        printer_index = app.config.get("printer_index", 0)
-    return web.camera.resolve_camera_settings(cfg, printer_index=printer_index)
-
-
-def _camera_feature_available(cfg=None, printer_index=None):
-    camera_settings = _resolve_camera_settings(cfg, printer_index=printer_index)
-    return bool(camera_settings.get("feature_available"))
-
-
-def _requested_printer_index(default=None):
-    fallback = app.config.get("printer_index", 0) if default is None else default
-    if not has_request_context():
-        return fallback
-    raw = request.args.get("printer_index", default=fallback, type=int)
-    try:
-        printer_index = int(raw)
-    except (TypeError, ValueError):
-        return fallback
-
-    config = app.config.get("config")
-    if not config:
-        return printer_index
-
-    try:
-        with config.open() as cfg:
-            printers = getattr(cfg, "printers", []) or []
-            if 0 <= printer_index < len(printers):
-                return printer_index
-    except Exception:
-        pass
-    return fallback
-
-
-def _printer_video_supported(cfg=None, printer_index=None):
-    active_index = app.config.get("printer_index", 0)
-    if cfg is None and (printer_index is None or printer_index == active_index):
-        override = app.config.get("video_supported")
-        if override is not None:
-            return bool(override)
-    camera_settings = _resolve_camera_settings(cfg, printer_index=printer_index)
-    return bool(camera_settings.get("printer_supported"))
-
-
-def _printer_is_unsupported(cfg=None, printer_index=None):
-    """Whether the printer at printer_index (default: active) is an unsupported model.
-
-    Scoped per-printer so a blocked device (e.g. a eufyMake E1 mixed into the same
-    Anker account) doesn't shadow requests for a different, fully-supported printer.
-    """
-    active_index = app.config.get("printer_index", 0)
-    if cfg is None and (printer_index is None or printer_index == active_index):
-        override = app.config.get("unsupported_device")
-        if override is not None:
-            return bool(override)
-
-    if cfg is None:
-        config = app.config.get("config")
-        if not config:
-            return False
-        with config.open() as opened_cfg:
-            return _printer_is_unsupported(opened_cfg, printer_index=printer_index)
-
-    idx = _service_printer_index(printer_index)
-    printers = getattr(cfg, "printers", []) or []
-    if 0 <= idx < len(printers):
-        return printers[idx].model in UNSUPPORTED_PRINTERS
-    return False
-
-
-def _get_pppp_probe_state(printer_index=None, create=True):
-    printer_index = 0 if printer_index is None else int(printer_index)
-    probe = getattr(app, "pppp_probe", None)
-    if not isinstance(probe, dict):
-        probe = {}
-        app.pppp_probe = probe
-
-    # Backward compatibility for older flat probe dicts used in lightweight tests.
-    if "per_printer" not in probe:
-        if printer_index == 0:
-            for key, value in _default_pppp_probe_state().items():
-                probe.setdefault(key, value)
-            return probe
-        per_printer = {0: probe}
-        app.pppp_probe = {"per_printer": per_printer}
-        probe = app.pppp_probe
-
-    per_printer = probe.setdefault("per_printer", {})
-    if printer_index not in per_printer and create:
-        per_printer[printer_index] = _default_pppp_probe_state()
-    return per_printer.get(printer_index)
-
-
-def _build_runtime_state_payload(mqtt, cfg=None, printer_index=None):
-    state = mqtt.get_state() if mqtt else {}
-    payload = dict(state)
-    payload["camera"] = web.camera.runtime_camera_state(_resolve_camera_settings(cfg, printer_index=printer_index))
-    return payload
 
 
 # An absolute Windows path (drive letter or UNC) with none of cmd.exe's special characters:
@@ -856,136 +649,6 @@ _log_dir = os.getenv("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") e
 app.config["SOCK_SERVER_OPTIONS"] = {"ping_interval": 25}
 sock = Sock(app)
 
-PRINTERS_WITHOUT_CAMERA = sorted(web.camera.PRINTERS_WITHOUT_CAMERA)
-
-# Devices that must never be controlled — not 3D printers (e.g. UV printers).
-# When the active printer matches one of these model codes, all services are
-# suppressed and printer-control API endpoints return 503.
-UNSUPPORTED_PRINTERS = ["V8260"]
-
-MQTT_SERVICE_PREFIX = "mqttqueue:"
-LEGACY_MQTT_SERVICE_NAME = "mqttqueue"
-VIDEO_SERVICE_PREFIX = "videoqueue:"
-LEGACY_VIDEO_SERVICE_NAME = "videoqueue"
-PPPP_SERVICE_PREFIX = "pppp:"
-LEGACY_PPPP_SERVICE_NAME = "pppp"
-
-
-def _service_printer_index(printer_index=None):
-    if printer_index is None:
-        printer_index = app.config.get("printer_index", 0)
-    if printer_index is None:
-        return 0
-    try:
-        return int(printer_index)
-    except (TypeError, ValueError):
-        return 0
-
-
-def mqtt_service_name(printer_index=None):
-    printer_index = _service_printer_index(printer_index)
-    return f"{MQTT_SERVICE_PREFIX}{printer_index}"
-
-
-def _mqtt_service_candidates(printer_index=None):
-    resolved_index = _service_printer_index(printer_index)
-    current = mqtt_service_name(resolved_index)
-    candidates = [current]
-    use_legacy_fallback = resolved_index == 0
-
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        if use_legacy_fallback and LEGACY_MQTT_SERVICE_NAME in svcs and LEGACY_MQTT_SERVICE_NAME not in candidates:
-            candidates.append(LEGACY_MQTT_SERVICE_NAME)
-        return candidates
-
-    # Minimal test doubles often expose a single legacy mqttqueue service.
-    if use_legacy_fallback and current == f"{MQTT_SERVICE_PREFIX}0":
-        candidates.insert(0, LEGACY_MQTT_SERVICE_NAME)
-    return candidates
-
-
-def video_service_name(printer_index=None):
-    printer_index = _service_printer_index(printer_index)
-    return f"{VIDEO_SERVICE_PREFIX}{printer_index}"
-
-
-def _video_service_candidates(printer_index=None):
-    resolved_index = _service_printer_index(printer_index)
-    current = video_service_name(resolved_index)
-    candidates = [current]
-    use_legacy_fallback = resolved_index == 0
-
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        if use_legacy_fallback and LEGACY_VIDEO_SERVICE_NAME in svcs and LEGACY_VIDEO_SERVICE_NAME not in candidates:
-            candidates.append(LEGACY_VIDEO_SERVICE_NAME)
-        return candidates
-
-    if use_legacy_fallback and current == f"{VIDEO_SERVICE_PREFIX}0":
-        candidates.append(LEGACY_VIDEO_SERVICE_NAME)
-    return candidates
-
-
-def pppp_service_name(printer_index=None):
-    printer_index = _service_printer_index(printer_index)
-    return f"{PPPP_SERVICE_PREFIX}{printer_index}"
-
-
-def _pppp_service_candidates(printer_index=None):
-    resolved_index = _service_printer_index(printer_index)
-    current = pppp_service_name(resolved_index)
-    candidates = [current]
-    use_legacy_fallback = resolved_index == 0
-
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        if use_legacy_fallback and LEGACY_PPPP_SERVICE_NAME in svcs and LEGACY_PPPP_SERVICE_NAME not in candidates:
-            candidates.append(LEGACY_PPPP_SERVICE_NAME)
-        return candidates
-
-    if use_legacy_fallback and current == f"{PPPP_SERVICE_PREFIX}0":
-        candidates.append(LEGACY_PPPP_SERVICE_NAME)
-    return candidates
-
-
-# How long a web request waits for the MQTT service to become ready. Without a deadline a
-# request hangs for as long as the broker is unreachable (issue #133); 503 is the honest answer.
-MQTT_REQUEST_WAIT_SEC = 5.0
-
-_REQUEST_DEFAULT = object()
-
-
-@contextmanager
-def borrow_mqtt(printer_index=None, timeout=_REQUEST_DEFAULT):
-    """Borrow the printer's MQTT service.
-
-    Inside a web request the wait for readiness is bounded by MQTT_REQUEST_WAIT_SEC and ends
-    in ServiceUnavailableError (turned into a 503 by the error handler below); background
-    callers keep waiting as before unless they pass a timeout.
-    """
-    if timeout is _REQUEST_DEFAULT:
-        timeout = MQTT_REQUEST_WAIT_SEC if has_request_context() else None
-    last_error = None
-    for name in _mqtt_service_candidates(printer_index):
-        try:
-            borrowed = app.svc.borrow(name) if timeout is None else app.svc.borrow(name, timeout=timeout)
-            with borrowed as mqtt:
-                if mqtt is None:
-                    continue
-                yield mqtt
-                return
-        except (AssertionError, KeyError, AttributeError) as err:
-            last_error = err
-            continue
-    if has_request_context():
-        # A request has nothing to do without the service: a clean 503 instead of a 500
-        # from the many routes that use the yielded object without a None check (BUG-21).
-        raise ServiceUnavailableError("The printer's MQTT service is not available") from last_error
-    if last_error is not None:
-        raise last_error
-    yield None
-
 
 @app.errorhandler(ServiceUnavailableError)
 def _service_unavailable(err):
@@ -1001,289 +664,6 @@ def _service_unavailable(err):
         return body, 503, {"Retry-After": str(math.ceil(retry_after))}
     log.warning(f"Request needed a service that is not ready: {err}")
     return body, 503
-
-
-@contextmanager
-def borrow_pppp(printer_index=None, ready=True):
-    last_error = None
-    for name in _pppp_service_candidates(printer_index):
-        pppp = None
-        try:
-            pppp = app.svc.get(name, ready=ready)
-            if pppp is None:
-                app.svc.put(name)
-                continue
-            try:
-                yield pppp
-            finally:
-                app.svc.put(name, pppp)
-            return
-        except (AssertionError, KeyError, AttributeError) as err:
-            last_error = err
-            continue
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError("No pppp service candidates available")
-
-
-def _ws_connected(sock):
-    """keep_streaming callback for app.svc.stream(): False once the client left."""
-    return lambda: bool(getattr(sock, "connected", True))
-
-
-def stream_mqtt(printer_index=None, maxsize=0, keep_streaming=None):
-    last_error = None
-    for name in _mqtt_service_candidates(printer_index):
-        try:
-            if keep_streaming is not None:
-                return app.svc.stream(name, maxsize=maxsize, keep_streaming=keep_streaming)
-            return app.svc.stream(name, maxsize=maxsize)
-        except (AssertionError, KeyError, AttributeError) as err:
-            last_error = err
-            continue
-    if last_error is not None:
-        raise last_error
-    return iter(())
-
-
-def get_mqtt_service(printer_index=None):
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        for name in _mqtt_service_candidates(printer_index):
-            if name in svcs:
-                return svcs.get(name)
-        return None
-    return getattr(app.svc, "_mqtt", None)
-
-
-@contextmanager
-def borrow_videoqueue(printer_index=None):
-    last_error = None
-    for name in _video_service_candidates(printer_index):
-        try:
-            with app.svc.borrow(name) as videoqueue:
-                if videoqueue is None:
-                    continue
-                yield videoqueue
-                return
-        except (AssertionError, KeyError, AttributeError) as err:
-            last_error = err
-            continue
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError("No videoqueue service candidates available")
-
-
-def stream_videoqueue(printer_index=None, maxsize=0, keep_streaming=None):
-    ordered_names = [resolve_video_service_name(printer_index)]
-    ordered_names.extend(name for name in _video_service_candidates(printer_index) if name not in ordered_names)
-    last_error = None
-    for name in ordered_names:
-        try:
-            if keep_streaming is not None:
-                return app.svc.stream(name, maxsize=maxsize, keep_streaming=keep_streaming)
-            return app.svc.stream(name, maxsize=maxsize)
-        except (AssertionError, KeyError, AttributeError) as err:
-            last_error = err
-            continue
-    if last_error is not None:
-        raise last_error
-    return iter(())
-
-
-def get_video_service(printer_index=None):
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        for name in _video_service_candidates(printer_index):
-            if name in svcs:
-                return svcs.get(name)
-        return None
-    return getattr(app.svc, "_videoqueue", None)
-
-
-def get_pppp_service(printer_index=None):
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        for name in _pppp_service_candidates(printer_index):
-            if name in svcs:
-                return svcs.get(name)
-        return None
-    return getattr(app.svc, "_pppp", None)
-
-
-def _send_pppp_light_state(pppp, light):
-    pppp.api_command(P2PSubCmdType.LIGHT_STATE_SWITCH, data={"open": bool(light)})
-    log.info("%s: light %s", getattr(pppp, "name", "PPPPService"), "on" if light else "off")
-    return True
-
-
-def _await_pppp_connected(pppp, timeout=8.0):
-    if getattr(pppp, "connected", False):
-        return True
-    if hasattr(pppp, "await_connected"):
-        return pppp.await_connected(timeout=max(0.1, float(timeout)))
-    deadline = time.monotonic() + max(0.1, float(timeout))
-    while time.monotonic() < deadline:
-        if getattr(pppp, "connected", False):
-            return True
-        if not getattr(pppp, "running", True):
-            return False
-        time.sleep(0.1)
-    return bool(getattr(pppp, "connected", False))
-
-
-def _call_videoqueue_light_state(vq, light):
-    result = vq.api_light_state(bool(light))
-    return True if result is None else bool(result)
-
-
-def _send_light_via_videoqueue_session(vq, light, printer_index=None, timeout=10.0):
-    if vq is None or not hasattr(vq, "api_light_state"):
-        return False
-    if not hasattr(vq, "set_light_control_enabled"):
-        return _call_videoqueue_light_state(vq, light)
-
-    previous_light_control = bool(getattr(vq, "light_control_enabled", False))
-    borrowed = None
-    last_error = None
-    try:
-        vq.set_light_control_enabled(True)
-        with borrow_videoqueue(printer_index) as borrowed:
-            deadline = time.monotonic() + max(0.5, float(timeout))
-            while time.monotonic() < deadline:
-                try:
-                    if _call_videoqueue_light_state(borrowed, light):
-                        # Give the async PPPP send a moment before releasing a
-                        # temporary light-control session.
-                        time.sleep(0.3)
-                        return True
-                except Exception as exc:
-                    last_error = exc
-                time.sleep(0.2)
-    finally:
-        target = borrowed if borrowed is not None else vq
-        with suppress(Exception):
-            target.set_light_control_enabled(previous_light_control)
-
-    if last_error is not None:
-        log.warning("Printer light command via VideoQueue failed: %s", last_error)
-    else:
-        log.warning("Printer light command via VideoQueue timed out")
-    return False
-
-
-def set_printer_light_state(light, printer_index=None):
-    light = bool(light)
-    vq = get_video_service(printer_index)
-    if vq is not None:
-        with suppress(Exception):
-            vq.saved_light_state = light
-        active_pppp = getattr(vq, "pppp", None)
-        if active_pppp is not None and getattr(active_pppp, "connected", False):
-            try:
-                if _call_videoqueue_light_state(vq, light):
-                    return True
-            except Exception as exc:
-                log.debug("VideoQueue light command failed; trying a light-control session: %s", exc)
-        if _send_light_via_videoqueue_session(vq, light, printer_index):
-            return True
-
-    pppp = get_pppp_service(printer_index)
-    if pppp is not None and getattr(pppp, "connected", False):
-        try:
-            return _send_pppp_light_state(pppp, light)
-        except Exception as exc:
-            log.warning("Failed to set printer light via active PPPP service: %s", exc)
-
-    try:
-        with borrow_pppp(printer_index, ready=False) as pppp:
-            if not _await_pppp_connected(pppp):
-                log.warning("Printer light command skipped: PPPP did not connect in time")
-                return False
-            return _send_pppp_light_state(pppp, light)
-    except (AssertionError, AttributeError, KeyError, RuntimeError):
-        # Older test doubles and very old service managers may expose only
-        # videoqueue. Keep that compatibility path for tests/legacy services.
-        if vq is not None:
-            try:
-                return _call_videoqueue_light_state(vq, light)
-            except Exception:
-                pass
-        try:
-            with borrow_videoqueue(printer_index) as vq:
-                return _call_videoqueue_light_state(vq, light)
-        except Exception as exc:
-            log.warning("Failed to set printer light via fallback VideoQueue path: %s", exc)
-            return False
-    except Exception as exc:
-        log.warning("Failed to set printer light via PPPP service: %s", exc)
-        return False
-
-
-def resolve_video_service_name(printer_index=None):
-    svcs = getattr(app.svc, "svcs", None)
-    resolved_index = _service_printer_index(printer_index)
-    candidates = _video_service_candidates(printer_index)
-    if isinstance(svcs, dict):
-        for name in candidates:
-            if name in svcs:
-                return name
-    if resolved_index == 0:
-        return LEGACY_VIDEO_SERVICE_NAME
-    return candidates[0]
-
-
-def resolve_pppp_service_name(printer_index=None):
-    svcs = getattr(app.svc, "svcs", None)
-    resolved_index = _service_printer_index(printer_index)
-    candidates = _pppp_service_candidates(printer_index)
-    if isinstance(svcs, dict):
-        for name in candidates:
-            if name in svcs:
-                return name
-    if resolved_index == 0:
-        return LEGACY_PPPP_SERVICE_NAME
-    return candidates[0]
-
-
-def iter_mqtt_services():
-    svcs = getattr(app.svc, "svcs", None)
-    if isinstance(svcs, dict):
-        for name, svc in svcs.items():
-            if name == LEGACY_MQTT_SERVICE_NAME or name.startswith(MQTT_SERVICE_PREFIX):
-                yield name, svc
-        return
-
-    # Fall back to a single borrowed service for lightweight test doubles.
-    with borrow_mqtt() as mqtt:
-        if mqtt is not None:
-            yield _mqtt_service_candidates()[0], mqtt
-
-
-def _stop_switchable_services():
-    vq = get_video_service()
-    if vq:
-        vq.set_video_enabled(False)
-        vq.stop()
-        try:
-            vq.await_stopped()
-        except Exception as exc:
-            log.debug(f"VideoQueue stop wait failed: {exc}")
-
-    pppp = get_pppp_service()
-    if pppp:
-        pppp.stop()
-        try:
-            pppp.await_stopped()
-        except Exception as exc:
-            log.debug(f"PPPPService stop wait failed: {exc}")
-        try:
-            for name in _pppp_service_candidates():
-                if getattr(app.svc, "svcs", None) and name in app.svc.svcs:
-                    app.svc.unregister(name)
-                    break
-        except Exception as exc:
-            log.debug(f"PPPPService unregister failed: {exc}")
 
 
 def _deep_update(base, updates):
@@ -1448,7 +828,7 @@ def _hotend_nozzle_max_c(cfg=None, printer_index=None):
     hotend (M5C). Falls back to the standard (lower, safer) ceiling if the
     printer/config can't be resolved.
     """
-    printer_index = _service_printer_index(printer_index)
+    printer_index = runtime._service_printer_index(printer_index)
 
     def _resolve(cfg):
         if not cfg:
@@ -1798,7 +1178,7 @@ def _serialize_filament_swap_state(state):
         "swap": {
             "token": state["token"],
             "created_at": state["created_at"],
-            "printer_index": _service_printer_index(state.get("printer_index")),
+            "printer_index": runtime._service_printer_index(state.get("printer_index")),
             "mode": state.get("mode", "legacy"),
             "phase": state.get("phase", "await_manual_swap"),
             "message": state.get("message"),
@@ -1831,7 +1211,7 @@ def _filament_swap_states_locked():
         return app.filament_swap_state
 
     if isinstance(states, dict) and "token" in states:
-        printer_index = _service_printer_index(states.get("printer_index"))
+        printer_index = runtime._service_printer_index(states.get("printer_index"))
         states["printer_index"] = printer_index
         app.filament_swap_state = {printer_index: states}
         return app.filament_swap_state
@@ -1846,7 +1226,7 @@ def _filament_swap_states_locked():
         if not isinstance(state, dict):
             changed = True
             continue
-        printer_index = _service_printer_index(raw_printer_index)
+        printer_index = runtime._service_printer_index(raw_printer_index)
         state["printer_index"] = printer_index
         normalized[printer_index] = state
         changed = changed or printer_index != raw_printer_index
@@ -1862,7 +1242,7 @@ def _filament_swap_state_by_token_locked(states, token, printer_index=None):
         return None, None
 
     if printer_index is not None:
-        resolved_index = _service_printer_index(printer_index)
+        resolved_index = runtime._service_printer_index(printer_index)
         state = states.get(resolved_index)
         if state is not None and state.get("token") == token:
             return resolved_index, state
@@ -1881,7 +1261,7 @@ def _filament_swap_state_get(token=None, printer_index=None):
             _, state = _filament_swap_state_by_token_locked(states, token, printer_index=printer_index)
             return dict(state) if state is not None else None
 
-        state = states.get(_service_printer_index(printer_index))
+        state = states.get(runtime._service_printer_index(printer_index))
         if state is None:
             return None
         return dict(state)
@@ -1891,7 +1271,7 @@ def _filament_swap_state_set_if_absent(state):
     with app.filament_swap_lock:
         states = _filament_swap_states_locked()
         state = dict(state)
-        printer_index = _service_printer_index(state.get("printer_index"))
+        printer_index = runtime._service_printer_index(state.get("printer_index"))
         if states.get(printer_index) is not None:
             return None
         thread = app.filament_swap_threads.get(printer_index)
@@ -1925,7 +1305,7 @@ def _filament_swap_state_clear(token=None, printer_index=None):
                 printer_index=printer_index,
             )
         else:
-            resolved_index = _service_printer_index(printer_index)
+            resolved_index = runtime._service_printer_index(printer_index)
             state = states.get(resolved_index)
         if state is None:
             return None
@@ -1963,7 +1343,7 @@ def _filament_swap_claim_stage(token, printer_index=None, **updates):
 def _filament_swap_cooldown(printer_index):
     """Best-effort nozzle heater off; used on every non-success worker exit."""
     try:
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             if mqtt:
                 mqtt.send_gcode(_format_filament_swap_command("cooldown_nozzle", required=True))
     except Exception as exc:
@@ -1974,13 +1354,13 @@ def _filament_swap_start_background(target, token, printer_index):
     thread = threading.Thread(target=target, args=(token,), daemon=True)
     # Register before start so a cancel or a new start never misses a live worker.
     with app.filament_swap_lock:
-        app.filament_swap_threads[_service_printer_index(printer_index)] = thread
+        app.filament_swap_threads[runtime._service_printer_index(printer_index)] = thread
     thread.start()
     return thread
 
 
 def _send_filament_service_gcode(gcode, printer_index=None):
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             raise ConnectionError("MQTT service unavailable")
         if mqtt.is_printing:
@@ -2204,7 +1584,7 @@ def _run_legacy_swap_unload(token):
     if not state:
         return
 
-    printer_index = _service_printer_index(state.get("printer_index"))
+    printer_index = runtime._service_printer_index(state.get("printer_index"))
 
     def should_continue():
         return _filament_swap_state_get(token, printer_index=printer_index) is not None
@@ -2240,7 +1620,7 @@ def _run_legacy_swap_unload(token):
             int(state.get("manual_swap_preheat_temp_c") or FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C),
         )
         home_ready_temp_c = home_preheat_temp_c
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
 
             _filament_swap_state_update(
@@ -2409,7 +1789,7 @@ def _run_legacy_swap_load(token):
     if not state:
         return
 
-    printer_index = _service_printer_index(state.get("printer_index"))
+    printer_index = runtime._service_printer_index(state.get("printer_index"))
 
     def should_continue():
         return _filament_swap_state_get(token, printer_index=printer_index) is not None
@@ -2427,7 +1807,7 @@ def _run_legacy_swap_load(token):
             load_feedrate=int(load_feedrate_mm_min),
         )
         purge_started = False
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
             _filament_swap_state_update(
                 token,
@@ -2665,19 +2045,21 @@ def mqtt(sock):
     """
     if not app.config["login"]:
         return
-    printer_index = _requested_printer_index()
-    if _printer_is_unsupported(printer_index=printer_index):
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
         return
     if not _validate_ws_auth(sock):
         return
 
     # A newly opened tab expects a live connection, so cancel a reconnect back-off, but at
     # most once per interval: the page reconnects by itself after every watchdog restart.
-    _mqtt_svc_ref = get_mqtt_service(printer_index)
+    _mqtt_svc_ref = runtime.get_mqtt_service(printer_index)
     if _mqtt_svc_ref is not None and _reset_backoff_for_new_viewer(_mqtt_svc_ref):
         log.info("/ws/mqtt: new client connected, cancelling MQTT reconnect back-off")
     try:
-        for data in stream_mqtt(printer_index, maxsize=MQTT_STREAM_QUEUE_MAX, keep_streaming=_ws_connected(sock)):
+        for data in runtime.stream_mqtt(
+            printer_index, maxsize=MQTT_STREAM_QUEUE_MAX, keep_streaming=runtime._ws_connected(sock)
+        ):
             log.debug(f"MQTT message: {data}")
             sock.send(json.dumps(data))
     except ConnectionClosed:
@@ -2700,21 +2082,23 @@ def video(sock):
     """
     if not app.config["login"]:
         return
-    printer_index = _requested_printer_index()
-    if not _printer_video_supported(printer_index=printer_index) or _printer_is_unsupported(
+    printer_index = runtime._requested_printer_index()
+    if not runtime._printer_video_supported(printer_index=printer_index) or runtime._printer_is_unsupported(
         printer_index=printer_index
     ):
         return
     if not _validate_ws_auth(sock):
         return
 
-    vq = get_video_service(printer_index)
+    vq = runtime.get_video_service(printer_index)
     if not vq:
         return
 
     vq.viewer_connected()
     try:
-        for msg in stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX, keep_streaming=_ws_connected(sock)):
+        for msg in runtime.stream_videoqueue(
+            printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX, keep_streaming=runtime._ws_connected(sock)
+        ):
             payload = getattr(msg, "data", None)
             if not payload:
                 continue
@@ -2742,10 +2126,10 @@ def _maybe_start_pppp_probe(reason="scheduled", printer_index=None):
     """Spawn a shared probe thread if one isn't already running and clients are watching."""
     import web.service.pppp as pppp_svc
 
-    printer_index = _requested_printer_index() if printer_index is None else int(printer_index)
-    probe = _get_pppp_probe_state(printer_index)
+    printer_index = runtime._requested_printer_index() if printer_index is None else int(printer_index)
+    probe = runtime._get_pppp_probe_state(printer_index)
 
-    pppp_service = get_pppp_service(printer_index)
+    pppp_service = runtime.get_pppp_service(printer_index)
     if pppp_service is not None and getattr(pppp_service, "wanted", False):
         log.debug(
             "Skipping PPPP probe for printer_index=%s because PPPP service is already reconnecting "
@@ -2756,7 +2140,7 @@ def _maybe_start_pppp_probe(reason="scheduled", printer_index=None):
         )
         return
 
-    video_service = get_video_service(printer_index)
+    video_service = runtime.get_video_service(printer_index)
     if video_service is not None and getattr(video_service, "_awaiting_pppp_recycle", False):
         log.debug(
             "Skipping PPPP probe for printer_index=%s because VideoQueue is recycling PPPP in place "
@@ -2841,8 +2225,8 @@ def pppp_state(sock):
     if not app.config["login"]:
         log.info("Websocket connection rejected: no printer configured (use 'config import' or 'config login')")
         return
-    printer_index = _requested_printer_index()
-    if _printer_is_unsupported(printer_index=printer_index):
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
         log.info("Websocket connection rejected: printer_index=%s is an unsupported device", printer_index)
         return
     if not _validate_ws_auth(sock):
@@ -2861,7 +2245,7 @@ def pppp_state(sock):
     MQTT_STALE_AFTER = 30.0  # MQTT considered stale after 30s silence
 
     # Register this client and kick off an immediate probe if we're the first.
-    probe = _get_pppp_probe_state(printer_index)
+    probe = runtime._get_pppp_probe_state(printer_index)
     with app.pppp_probe_lock:
         probe["client_count"] += 1
         is_first = probe["client_count"] == 1
@@ -2877,8 +2261,8 @@ def pppp_state(sock):
             mono_now = time.monotonic()  # probe intervals survive NTP steps
 
             # Passive read — no ref-count increment, never starts the service.
-            probe = _get_pppp_probe_state(printer_index)
-            pppp = get_pppp_service(printer_index)
+            probe = runtime._get_pppp_probe_state(printer_index)
+            pppp = runtime.get_pppp_service(printer_index)
             current_source = "none"
 
             if pppp is not None and bool(getattr(pppp, "connected", False)):
@@ -2890,7 +2274,7 @@ def pppp_state(sock):
                     probe["fail_count"] = 0
             else:
                 # Check MQTT staleness and detect recovery transition
-                mqtt_svc = get_mqtt_service(printer_index)
+                mqtt_svc = runtime.get_mqtt_service(printer_index)
                 mqtt_last = getattr(mqtt_svc, "last_message_time", 0.0) if mqtt_svc else 0.0
                 mqtt_stale = mqtt_last > 0 and (now - mqtt_last) > MQTT_STALE_AFTER
 
@@ -2975,7 +2359,7 @@ def pppp_state(sock):
         log.info("Stack trace:", exc_info=True)
     finally:
         try:
-            probe = _get_pppp_probe_state(printer_index)
+            probe = runtime._get_pppp_probe_state(printer_index)
             with app.pppp_probe_lock:
                 probe["client_count"] = max(0, int(probe["client_count"]) - 1)
         except Exception as exc:
@@ -3012,15 +2396,15 @@ def ctrl(sock):
     """
     if not app.config["login"]:
         return
-    printer_index = _requested_printer_index()
-    if _printer_is_unsupported(printer_index=printer_index):
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
         return
     if not _validate_ws_auth(sock):
         return
 
     # send a response on connect, to let the client know the connection is ready
     sock.send(json.dumps({"ankerctl": 1}))
-    vq = get_video_service(printer_index)
+    vq = runtime.get_video_service(printer_index)
     if vq:
         profile_id = getattr(vq, "saved_video_profile_id", None)
         if profile_id is None:
@@ -3048,19 +2432,19 @@ def ctrl(sock):
 
         if "light" in msg:
             if isinstance(msg["light"], bool):
-                set_printer_light_state(msg["light"], printer_index)
+                runtime.set_printer_light_state(msg["light"], printer_index)
             else:
                 log.warning(f"Invalid 'light' value (expected bool): {msg['light']!r}")
 
         if "video_profile" in msg:
             if isinstance(msg["video_profile"], str):
-                with borrow_videoqueue(printer_index) as vq:
+                with runtime.borrow_videoqueue(printer_index) as vq:
                     vq.api_video_profile(msg["video_profile"])
             else:
                 log.warning(f"Invalid 'video_profile' value (expected str): {msg['video_profile']!r}")
         elif "quality" in msg:
             if isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool):
-                with borrow_videoqueue(printer_index) as vq:
+                with runtime.borrow_videoqueue(printer_index) as vq:
                     vq.api_video_mode(msg["quality"])
             else:
                 log.warning(f"Invalid 'quality' value (expected int): {msg['quality']!r}")
@@ -3069,7 +2453,7 @@ def ctrl(sock):
             if not isinstance(msg["video_enabled"], bool):
                 log.warning(f"Invalid 'video_enabled' value (expected bool): {msg['video_enabled']!r}")
                 continue
-            vq = get_video_service(printer_index)
+            vq = runtime.get_video_service(printer_index)
             if vq:
                 vq.set_video_enabled(msg["video_enabled"])
 
@@ -3101,11 +2485,11 @@ def video_download():
     printer_index = request.args.get("printer_index", default=app.config.get("printer_index", 0), type=int)
 
     def generate():
-        if not app.config["login"] or not _printer_video_supported(printer_index=printer_index):
+        if not app.config["login"] or not runtime._printer_video_supported(printer_index=printer_index):
             return
-        vq = get_video_service(printer_index)
+        vq = runtime.get_video_service(printer_index)
         if not vq:
-            for msg in stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX):
+            for msg in runtime.stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX):
                 yield msg.data
             return
         if not for_timelapse and not getattr(vq, "video_enabled", False):
@@ -3118,7 +2502,7 @@ def video_download():
                     vq.await_ready()
                 except ServiceStoppedError:
                     return
-            for msg in stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX):
+            for msg in runtime.stream_videoqueue(printer_index, maxsize=VIDEO_STREAM_QUEUE_MAX):
                 yield msg.data
         finally:
             vq.viewer_disconnected()
@@ -3142,7 +2526,7 @@ def app_root():
     config = app.config["config"]
     with config.open() as cfg:
         printers_list = []
-        active_printer_index = _service_printer_index(app.config.get("printer_index", 0))
+        active_printer_index = runtime._service_printer_index(app.config.get("printer_index", 0))
         if cfg:
             anker_config = str(web.config.config_show(cfg))
             config_existing_email = cfg.account.email if cfg.account else ""
@@ -3167,7 +2551,7 @@ def app_root():
                         "name": p.name,
                         "sn": p.sn,
                         "model": p.model,
-                        "supported": p.model not in UNSUPPORTED_PRINTERS,
+                        "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
                     }
                 )
         else:
@@ -3182,7 +2566,9 @@ def app_root():
             country = ""
 
         active_camera = (
-            _resolve_camera_settings(cfg, printer_index=active_printer_index) if cfg else _resolve_camera_settings(None)
+            runtime._resolve_camera_settings(cfg, printer_index=active_printer_index)
+            if cfg
+            else runtime._resolve_camera_settings(None)
         )
         printer_video_supported = bool(app.config.get("video_supported", False) and printer is not None)
         show_camera_ffmpeg_warning = bool(
@@ -3214,7 +2600,7 @@ def app_root():
             camera_features_available=bool(active_camera.get("feature_available")),
             active_camera=active_camera,
             show_camera_ffmpeg_warning=show_camera_ffmpeg_warning,
-            ffmpeg_available=_ffmpeg_available(),
+            ffmpeg_available=runtime._ffmpeg_available(),
             upload_rate_mbps=upload_rate_mbps,
             upload_rate_config=upload_rate_config,
             upload_rate_source=upload_rate_source,
@@ -3252,7 +2638,7 @@ def app_api_printers():
                         "sn": p.sn,
                         "model": p.model,
                         "ip_addr": p.ip_addr,
-                        "supported": p.model not in UNSUPPORTED_PRINTERS,
+                        "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
                     }
                 )
         return jsonify(
@@ -3324,12 +2710,12 @@ def app_api_set_active_printer():
                 return jsonify({"error": f"Printer index {new_index} out of range"}), 400
 
             # Block switching to an unsupported device (e.g. eufyMake E1 UV printer)
-            if cfg.printers[new_index].model in UNSUPPORTED_PRINTERS:
+            if cfg.printers[new_index].model in runtime.UNSUPPORTED_PRINTERS:
                 return jsonify({"error": f"Device {cfg.printers[new_index].model} is not supported by ankerctl"}), 403
 
             printer = cfg.printers[new_index]
-            video_supported = printer.model not in PRINTERS_WITHOUT_CAMERA
-            unsupported = printer.model in UNSUPPORTED_PRINTERS
+            video_supported = printer.model not in runtime.PRINTERS_WITHOUT_CAMERA
+            unsupported = printer.model in runtime.UNSUPPORTED_PRINTERS
 
         old_index = app.config["printer_index"]
         if new_index == old_index:
@@ -3767,8 +3153,8 @@ def app_api_ankerctl_server_reload():
             printer_index = 0
             app.config["printer_index"] = printer_index
         active_model = cfg.printers[printer_index].model if printer_index < len(cfg.printers) else None
-        app.config["video_supported"] = bool(active_model and active_model not in PRINTERS_WITHOUT_CAMERA)
-        unsupported = active_model in UNSUPPORTED_PRINTERS
+        app.config["video_supported"] = bool(active_model and active_model not in runtime.PRINTERS_WITHOUT_CAMERA)
+        unsupported = active_model in runtime.UNSUPPORTED_PRINTERS
         app.config["unsupported_device"] = unsupported
         if unsupported:
             log.warning(
@@ -3822,13 +3208,13 @@ def app_api_files_local():
     fd = request.files["file"]
     # Snapshot the requested printer index at request time so the upload targets
     # the page's printer even if another tab switches the global active printer.
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
 
     # Upload-only requests are harmless during a print; only block requests
     # that would start a new print on top of the active job.
     if not no_act:
         try:
-            with borrow_mqtt(printer_index) as mqtt:
+            with runtime.borrow_mqtt(printer_index) as mqtt:
                 if mqtt is None:
                     raise ServiceUnavailableError("no MQTT service for this printer")
                 if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
@@ -3875,7 +3261,7 @@ def app_api_files_local():
 
 @app.get("/api/files/printer")
 def app_api_files_printer():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     source = str(request.args.get("source", "onboard") or "onboard").strip().lower()
     if source not in {"onboard", "usb"}:
         return {"error": "Invalid storage source"}, 400
@@ -3915,14 +3301,14 @@ def app_api_files_printer():
 
 @app.get("/api/files/printer/thumbnail")
 def app_api_files_printer_thumbnail():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     source = str(request.args.get("source", "") or "").strip().lower() or None
     try:
         file_path, _ = _validate_printer_storage_path(request.args.get("path"), source=source)
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         preview_url = mqtt.get_cached_stored_file_preview_url(file_path)
@@ -3938,7 +3324,7 @@ def app_api_files_printer_thumbnail():
 
 @app.post("/api/files/printer/print")
 def app_api_files_printer_print():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     source = str(payload.get("source", "") or "").strip().lower() or None
     if source is not None and source not in {"onboard", "usb"}:
@@ -3949,7 +3335,7 @@ def app_api_files_printer_print():
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
             return {"error": "Printer is already busy with another print job"}, 409
         started = mqtt.start_stored_file(file_path)
@@ -4152,7 +3538,7 @@ def _add_camera_source_urls(integration, camera_config, base, suffix):
 
 def _enrich_camera_integration(camera_config, printer_index):
     integration = dict(camera_config.get("integration") or {})
-    ffmpeg_path = _ffmpeg_path()
+    ffmpeg_path = runtime._ffmpeg_path()
     integration["ffmpeg_available"] = bool(ffmpeg_path)
     api_key = app.config.get("api_key")
     integration["api_key_required"] = bool(api_key)
@@ -4174,11 +3560,11 @@ def _enrich_camera_integration(camera_config, printer_index):
 @app.get("/api/settings/camera")
 def app_api_settings_camera():
     config = app.config["config"]
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
         if not cfg:
             return {"error": "No printers configured"}, 400
-        camera_config = _resolve_camera_settings(cfg, printer_index=printer_index)
+        camera_config = runtime._resolve_camera_settings(cfg, printer_index=printer_index)
     return {"camera": _enrich_camera_integration(camera_config, printer_index)}
 
 
@@ -4193,7 +3579,7 @@ def app_api_settings_camera_update():
     if not isinstance(camera_payload, dict):
         return {"error": "Invalid camera payload"}, 400
 
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     with config.modify() as cfg:
         if not cfg:
             return {"error": "No printers configured"}, 400
@@ -4229,7 +3615,7 @@ def app_api_settings_launcher_bat():
 @app.get("/api/settings/timelapse")
 def app_api_settings_timelapse():
     config = app.config["config"]
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
         if not cfg:
             return {"error": "No printers configured"}, 400
@@ -4243,7 +3629,7 @@ def app_api_settings_timelapse():
 @app.post("/api/settings/timelapse")
 def app_api_settings_timelapse_update():
     config = app.config["config"]
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return {"error": "Invalid JSON payload"}, 400
@@ -4266,7 +3652,7 @@ def app_api_settings_timelapse_update():
             return {"error": str(exc)}, 400
 
     # Reload all printer-local timelapse helpers.
-    for _, mqtt in iter_mqtt_services():
+    for _, mqtt in runtime.iter_mqtt_services():
         if mqtt and mqtt.timelapse:
             mqtt.timelapse.reload_config(config)
 
@@ -4321,7 +3707,7 @@ def app_api_settings_mqtt_update():
         cfg.home_assistant = new_config
 
     # Reload all printer-local Home Assistant bridges.
-    for _, mqtt in iter_mqtt_services():
+    for _, mqtt in runtime.iter_mqtt_services():
         if mqtt and mqtt.ha:
             mqtt.ha.reload_config(config)
 
@@ -4331,7 +3717,7 @@ def app_api_settings_mqtt_update():
 @app.get("/api/settings/filament-service")
 def app_api_settings_filament_service():
     config = app.config["config"]
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
         if not cfg:
             return {"error": "No printers configured"}, 400
@@ -4354,7 +3740,7 @@ def app_api_settings_filament_service_update():
     if not isinstance(fs_payload, dict):
         return {"error": "Invalid filament_service payload"}, 400
 
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     all_metal_hotend = None
     if "all_metal_hotend" in fs_payload:
         all_metal_hotend = _filament_service_bool(fs_payload.pop("all_metal_hotend"))
@@ -4494,7 +3880,7 @@ def _gcode_unsafe_while_printing(line):
 
 @app.post("/api/printer/gcode")
 def app_api_printer_gcode():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     if not payload or "gcode" not in payload:
         return {"error": "Missing gcode"}, 400
@@ -4516,7 +3902,7 @@ def app_api_printer_gcode():
 
     normalized_gcode = "\n".join(lines)
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             unsafe = [line for line in lines if _gcode_unsafe_while_printing(line)]
             if unsafe:
@@ -4528,13 +3914,13 @@ def app_api_printer_gcode():
 
 @app.post("/api/printer/home")
 def app_api_printer_home():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     axis = str(payload.get("axis", "all")).lower()
     if axis not in {"all", "xy", "z"}:
         return {"error": "Invalid home axis"}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             return {"error": "Motion commands blocked while printing"}, 409
         mqtt.send_home(axis)
@@ -4544,7 +3930,7 @@ def app_api_printer_home():
 
 @app.post("/api/printer/control")
 def app_api_printer_control():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     if not payload or "value" not in payload:
         return {"error": "Missing value"}, 400
@@ -4556,7 +3942,7 @@ def app_api_printer_control():
     if value not in {0, 2, 3, 4}:
         return {"error": "Invalid control value"}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if value == 0 and not (mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print):
             return {"error": "No active print to restart"}, 409
         mqtt.send_print_control(value)
@@ -4566,8 +3952,8 @@ def app_api_printer_control():
 
 @app.post("/api/printer/autolevel")
 def app_api_printer_autolevel():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             return {"error": "Auto-leveling blocked while printing"}, 409
         mqtt.send_auto_leveling()
@@ -4600,8 +3986,8 @@ def _reset_backoff_for_new_viewer(mqtt_svc):
 @app.post("/api/mqtt/reconnect")
 def app_api_mqtt_reconnect():
     """Cancel MQTT reconnect back-off and attempt connection immediately."""
-    printer_index = _requested_printer_index()
-    mqtt_svc = get_mqtt_service(printer_index)
+    printer_index = runtime._requested_printer_index()
+    mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is None:
         return jsonify({"status": "no_service"}), 404
     if hasattr(mqtt_svc, "reset_reconnect_backoff"):
@@ -4611,8 +3997,8 @@ def app_api_mqtt_reconnect():
 
 @app.get("/api/printer/z-offset")
 def app_api_printer_z_offset():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         state = mqtt.get_z_offset_state()
         if not state.get("available"):
             try:
@@ -4627,8 +4013,8 @@ def app_api_printer_z_offset():
 
 @app.post("/api/printer/z-offset/refresh")
 def app_api_printer_z_offset_refresh():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if getattr(mqtt, "_silent_reconnect_count", 0) > 0:
             # The watchdog has seen at least one full silent period since the last message:
             # the printer is off or offline, so do not wait out the refresh timeout.
@@ -4646,14 +4032,14 @@ def app_api_printer_z_offset_refresh():
 
 @app.post("/api/printer/z-offset")
 def app_api_printer_z_offset_set():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
         target_mm = _parse_z_offset_mm(payload, "target_mm")
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         try:
             return _set_printer_z_offset(mqtt, target_mm)
         except ValueError as exc:
@@ -4664,14 +4050,14 @@ def app_api_printer_z_offset_set():
 
 @app.post("/api/printer/z-offset/nudge")
 def app_api_printer_z_offset_nudge():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
         delta_mm = _parse_z_offset_mm(payload, "delta_mm")
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         try:
             current = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
             target_mm = round(current["mm"] + delta_mm, 2)
@@ -4710,7 +4096,7 @@ def _read_bed_leveling_grid(printer_index=None):
         if not cfg:
             return None, ({"error": "No printers configured"}, 503)
 
-    printer_index = _service_printer_index(printer_index)
+    printer_index = runtime._service_printer_index(printer_index)
     insecure = app.config.get("insecure", False)
 
     try:
@@ -4846,7 +4232,7 @@ def _probe_printer_storage_files(
     except (TypeError, ValueError):
         return None, ({"error": "Invalid storage source"}, 400)
 
-    printer_index = _service_printer_index(printer_index)
+    printer_index = runtime._service_printer_index(printer_index)
     insecure = app.config.get("insecure", False)
 
     client = None
@@ -5055,7 +4441,7 @@ def _read_printer_report(name, printer_index=None, client=None):
         config = app.config.get("config")
         if not config:
             raise ConnectionError("No configuration loaded")
-        printer_index = _service_printer_index(printer_index)
+        printer_index = runtime._service_printer_index(printer_index)
         insecure = app.config.get("insecure", False)
 
     try:
@@ -5100,8 +4486,8 @@ def _build_command_group(commands, keys):
 
 
 def _read_printer_settings_summary(printer_index=None):
-    printer_index = _service_printer_index(printer_index)
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._service_printer_index(printer_index)
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         live_z_offset = mqtt.get_z_offset_state()
         if not live_z_offset.get("available"):
             try:
@@ -5201,10 +4587,10 @@ def app_api_printer_bed_leveling():
     response and returns the grid with statistics. Takes up to ~15 seconds.
     Do not call this during an active print.
     """
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     # get_mqtt_service (not borrow_mqtt): read-only check that must not start
     # a stopped service or fail when no service is registered yet.
-    mqtt_svc = get_mqtt_service(printer_index)
+    mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
         return {"error": "Cannot read bed leveling data while printing"}, 409
     data, err = _read_bed_leveling_grid(printer_index=printer_index)
@@ -5215,8 +4601,8 @@ def app_api_printer_bed_leveling():
 
 @app.get("/api/printer/settings-summary")
 def app_api_printer_settings_summary():
-    printer_index = _requested_printer_index()
-    mqtt_svc = get_mqtt_service(printer_index)
+    printer_index = runtime._requested_printer_index()
+    mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
         return {"error": "Cannot read printer settings while printing"}, 409
     try:
@@ -5229,7 +4615,7 @@ def app_api_printer_settings_summary():
 
 def _octoprint_status():
     """(state, online) of the requested printer without waiting for its MQTT service."""
-    mqtt = get_mqtt_service(_requested_printer_index())
+    mqtt = runtime.get_mqtt_service(runtime._requested_printer_index())
     if mqtt is None or not web.octoprint.is_online(mqtt.last_message_time):
         return {}, False
     return mqtt.get_state(), True
@@ -5250,11 +4636,11 @@ def app_api_octoprint_job():
 
 @app.get("/api/printer/runtime-state")
 def app_api_printer_runtime_state():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", **state}
 
 
@@ -5274,7 +4660,7 @@ def app_api_printer_bed_leveling_last():
 
     if not _log_dir:
         return {"error": "No log directory configured (set ANKERCTL_LOG_DIR)"}, 404
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     bed_dir = os.path.join(_log_dir, "bed_leveling")
     files = sorted(glob.glob(os.path.join(bed_dir, f"*_p{printer_index}.bed")))
     if not files:
@@ -5303,18 +4689,18 @@ def _validate_selected_printer_camera(camera_settings, *, stream_state=True):
         return None
 
     printer_index = camera_settings.get("printer_index", app.config.get("printer_index", 0))
-    if not _printer_video_supported(printer_index=printer_index):
+    if not runtime._printer_video_supported(printer_index=printer_index):
         return {"error": "Printer camera is not supported for the selected printer"}, 400
 
     if not stream_state:
         return None
 
-    vq = get_video_service(printer_index)
+    vq = runtime.get_video_service(printer_index)
     if not vq:
         return {"error": "Video service not available"}, 503
     if not getattr(vq, "video_enabled", False):
         return {"error": "Enable printer video before taking a snapshot"}, 409
-    if not _video_has_recent_frame(vq):
+    if not runtime._video_has_recent_frame(vq):
         return {
             "error": (
                 "Printer video is enabled, but no live camera frames are available yet. "
@@ -5331,7 +4717,7 @@ def _capture_selected_camera_snapshot_temp(
     if camera_error is not None:
         raise ValueError(camera_error)
 
-    ffmpeg_path = _ffmpeg_path()
+    ffmpeg_path = runtime._ffmpeg_path()
     if not ffmpeg_path:
         raise RuntimeError("ffmpeg not installed")
 
@@ -5362,7 +4748,7 @@ def app_api_camera_frame():
     """Return a current frame from the selected camera as an inline JPEG."""
     from flask import after_this_request, send_file
 
-    camera_settings = _resolve_camera_settings(printer_index=_requested_printer_index())
+    camera_settings = runtime._resolve_camera_settings(printer_index=runtime._requested_printer_index())
     if not camera_settings.get("effective_source"):
         return {"error": camera_settings.get("detail") or "No camera source is available"}, 400
 
@@ -5397,7 +4783,7 @@ def _prewarm_video_service(printer_index, timeout=8.0):
     Returns the VideoQueue instance so the caller can release the viewer session
     via viewer_disconnected() after the capture is complete.
     """
-    vq = get_video_service(printer_index)
+    vq = runtime.get_video_service(printer_index)
     if not vq:
         return None
     vq.viewer_connected()
@@ -5410,7 +4796,7 @@ def _prewarm_video_service(printer_index, timeout=8.0):
             return None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if _video_has_recent_frame(vq):
+        if runtime._video_has_recent_frame(vq):
             break
         time.sleep(0.15)
     return vq
@@ -5419,8 +4805,8 @@ def _prewarm_video_service(printer_index, timeout=8.0):
 @app.get("/api/camera/stream")
 def app_api_camera_stream():
     """Return a persistent MJPEG preview stream for both printer and external cameras."""
-    printer_index = _requested_printer_index()
-    camera_settings = _resolve_camera_settings(printer_index=printer_index)
+    printer_index = runtime._requested_printer_index()
+    camera_settings = runtime._resolve_camera_settings(printer_index=printer_index)
     effective_source = camera_settings.get("effective_source")
 
     fps_raw = request.args.get("fps", None)
@@ -5439,7 +4825,7 @@ def app_api_camera_stream():
         effective_source = web.camera.CAMERA_SOURCE_EXTERNAL
 
     if effective_source == web.camera.CAMERA_SOURCE_PRINTER:
-        ffmpeg_path = _ffmpeg_path()
+        ffmpeg_path = runtime._ffmpeg_path()
         if not ffmpeg_path:
             return {"error": "ffmpeg not installed"}, 500
 
@@ -5489,7 +4875,7 @@ def app_api_camera_stream():
         stream_url = web.camera.external_stream_url(camera_settings)
         if not stream_url:
             return {"error": "External camera has no stream URL configured."}, 400
-        ffmpeg_path = _ffmpeg_path()
+        ffmpeg_path = runtime._ffmpeg_path()
         if not ffmpeg_path:
             return {"error": "ffmpeg not installed"}, 500
         try:
@@ -5549,8 +4935,8 @@ def app_api_snapshot():
 
     from flask import after_this_request, send_file
 
-    printer_index = _requested_printer_index()
-    camera_settings = _resolve_camera_settings(printer_index=printer_index)
+    printer_index = runtime._requested_printer_index()
+    camera_settings = runtime._resolve_camera_settings(printer_index=printer_index)
     if not camera_settings.get("effective_source"):
         return {"error": camera_settings.get("detail") or "No camera source is available"}, 400
 
@@ -5593,7 +4979,7 @@ def app_api_snapshot():
         return send_file(temp_path, mimetype="image/jpeg", as_attachment=False)
 
     taken_at = datetime.now().astimezone()
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         timelapse = getattr(mqtt, "timelapse", None) if mqtt else None
         if timelapse:
             try:
@@ -5615,7 +5001,7 @@ def app_api_history():
     Query params:
       filter: "active" (default) | "all" | <integer printer index>
     """
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     limit = request.args.get("limit", 50, type=int)
     offset = request.args.get("offset", 0, type=int)
     limit = max(1, min(limit, 500))
@@ -5647,7 +5033,7 @@ def app_api_history():
         except Exception:
             pass
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"entries": [], "total": 0}
         entries = mqtt.history.get_history(limit=limit, offset=offset, printer_index=history_filter)
@@ -5679,7 +5065,7 @@ def app_api_history():
 @app.delete("/api/history")
 def app_api_history_clear():
     """Clear print history within the current history filter scope."""
-    requested_printer_index = _requested_printer_index()
+    requested_printer_index = runtime._requested_printer_index()
     filter_arg = (request.args.get("filter") or "active").lower()
     if filter_arg == "all":
         clear_printer_index = None
@@ -5690,7 +5076,7 @@ def app_api_history_clear():
             clear_printer_index = int(filter_arg)
         except (TypeError, ValueError):
             clear_printer_index = requested_printer_index
-    with borrow_mqtt(requested_printer_index) as mqtt:
+    with runtime.borrow_mqtt(requested_printer_index) as mqtt:
         if mqtt.history.has_active_entry(printer_index=clear_printer_index):
             return {"error": "Cannot clear history while a print is in progress"}, 409
         mqtt.history.clear(printer_index=clear_printer_index)
@@ -5699,7 +5085,7 @@ def app_api_history_clear():
 
 @app.post("/api/history/delete")
 def app_api_history_delete_selected():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     raw_ids = payload.get("ids")
     if not isinstance(raw_ids, list):
@@ -5717,7 +5103,7 @@ def app_api_history_delete_selected():
     if not entry_ids:
         return {"error": "No history entries were selected"}, 400
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         entries = [mqtt.history.get_entry(entry_id) for entry_id in entry_ids]
@@ -5737,8 +5123,8 @@ def app_api_history_delete_selected():
 def app_api_history_thumbnail(entry_id):
     from flask import send_file
 
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         entry = mqtt.history.get_entry(entry_id)
@@ -5766,9 +5152,9 @@ def app_api_history_thumbnail(entry_id):
 @app.post("/api/history/<int:entry_id>/reprint")
 def app_api_history_reprint(entry_id):
     user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("app_root"))[0]
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
 
-    with borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
@@ -5863,7 +5249,7 @@ def app_api_filaments_delete(profile_id):
 @app.post("/api/filaments/<int:profile_id>/apply")
 def app_api_filaments_apply(profile_id):
     """Send M104/M140 GCode to the printer for the given filament profile."""
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     profile = app.filaments.get(profile_id)
     if profile is None:
         return {"error": "Profile not found"}, 404
@@ -5880,7 +5266,7 @@ def app_api_filaments_apply(profile_id):
         return {"error": "Invalid temperature values in filament profile"}, 422
     gcode = f"M104 S{nozzle}\nM140 S{bed}"
     try:
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
             mqtt.send_gcode(gcode)
     except RuntimeError as exc:
@@ -5901,19 +5287,19 @@ def app_api_filaments_duplicate(profile_id):
 
 @app.get("/api/filaments/service/swap")
 def app_api_filament_service_swap_state():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     return _serialize_filament_swap_state(_filament_swap_state_get(printer_index=printer_index))
 
 
 @app.post("/api/filaments/service/preheat")
 def app_api_filament_service_preheat():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     try:
         profile = _filament_service_profile(payload, "profile_id")
         temp_c = _filament_service_temp(profile, printer_index=printer_index)
         gcode = f"M104 S{temp_c}"
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
             mqtt.send_gcode(gcode)
     except ValueError as exc:
@@ -5937,7 +5323,7 @@ def app_api_filament_service_preheat():
 
 @app.post("/api/filaments/service/move")
 def app_api_filament_service_move():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     action = str(payload.get("action", "")).strip().lower()
     if action not in {"extrude", "retract"}:
@@ -5965,7 +5351,7 @@ def app_api_filament_service_move():
             delta_mm,
             feedrate_mm_min=feedrate_mm_min,
         )
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
             current_temp = mqtt.nozzle_temp
             wait_for_heat = current_temp is None or current_temp < (temp_c - FILAMENT_SERVICE_HEAT_TOLERANCE_C)
@@ -5998,7 +5384,7 @@ def app_api_filament_service_move():
 
 @app.post("/api/filaments/service/swap/start")
 def app_api_filament_service_swap_start():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
 
     config = app.config["config"]
@@ -6140,7 +5526,7 @@ def app_api_filament_service_swap_start():
         return {"error": "A filament swap is already in progress"}, 409
 
     try:
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
             if allow_legacy_swap:
                 _filament_swap_start_background(_run_legacy_swap_unload, swap_state["token"], printer_index)
@@ -6166,7 +5552,7 @@ def app_api_filament_service_swap_start():
 
 @app.post("/api/filaments/service/swap/confirm")
 def app_api_filament_service_swap_confirm():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     swap_state = _filament_swap_state_get(printer_index=printer_index)
     if swap_state is None:
@@ -6176,7 +5562,7 @@ def app_api_filament_service_swap_confirm():
         return {"error": "Swap token mismatch"}, 409
     if swap_state.get("phase") in _FILAMENT_SWAP_RUNNING_PHASES:
         return {"error": "Swap stage is still running; wait for it to finish first"}, 409
-    printer_index = _service_printer_index(swap_state.get("printer_index", printer_index))
+    printer_index = runtime._service_printer_index(swap_state.get("printer_index", printer_index))
 
     if swap_state.get("mode") == "manual":
         completed_swap = _filament_swap_state_clear(swap_state["token"], printer_index=printer_index)
@@ -6200,7 +5586,7 @@ def app_api_filament_service_swap_confirm():
     if claimed is None:
         return {"error": "Swap stage is still running; wait for it to finish first"}, 409
     try:
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             _assert_filament_service_ready(mqtt)
     except RuntimeError as exc:
         _filament_swap_state_update(
@@ -6239,7 +5625,7 @@ def app_api_filament_service_swap_confirm():
 
 @app.post("/api/filaments/service/swap/cancel")
 def app_api_filament_service_swap_cancel():
-    printer_index = _requested_printer_index()
+    printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     swap_state = _filament_swap_state_get(printer_index=printer_index)
     if swap_state is None:
@@ -6247,7 +5633,7 @@ def app_api_filament_service_swap_cancel():
     provided_token = payload.get("token")
     if provided_token and provided_token != swap_state["token"]:
         return {"error": "Swap token mismatch"}, 409
-    printer_index = _service_printer_index(swap_state.get("printer_index", printer_index))
+    printer_index = runtime._service_printer_index(swap_state.get("printer_index", printer_index))
     cancelled_swap = _filament_swap_state_clear(swap_state["token"], printer_index=printer_index)
     # Wait for the background worker to notice the cancellation so its final
     # GCode sends cannot interleave with a swap started right after this call.
@@ -6261,7 +5647,7 @@ def app_api_filament_service_swap_cancel():
                 if app.filament_swap_threads.get(printer_index) is swap_thread:
                     app.filament_swap_threads.pop(printer_index, None)
     try:
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             if mqtt:
                 mqtt.send_gcode("M104 S0")
     except Exception as exc:
@@ -6280,8 +5666,8 @@ def app_api_filament_service_swap_cancel():
 @app.get("/api/timelapses")
 def app_api_timelapses():
     """List available timelapse videos."""
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         videos = mqtt.timelapse.list_videos()
@@ -6292,8 +5678,8 @@ def app_api_timelapses():
 @app.get("/api/timelapse-snapshots")
 def app_api_timelapse_snapshots():
     """List available timelapse snapshot collections and frames."""
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         collections = mqtt.timelapse.list_snapshots()
@@ -6303,68 +5689,68 @@ def app_api_timelapse_snapshots():
 
 @app.post("/api/timelapse/current/start")
 def app_api_timelapse_current_start():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         try:
             filename = mqtt.start_timelapse_for_current_print()
         except RuntimeError as exc:
             return {"error": str(exc)}, 409
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", "filename": filename, **state}
 
 
 @app.post("/api/timelapse/current/dismiss")
 def app_api_timelapse_current_dismiss():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         mqtt.dismiss_timelapse_start_offer()
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", **state}
 
 
 @app.post("/api/timelapse/current/pause")
 def app_api_timelapse_current_pause():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         try:
             filename = mqtt.pause_timelapse_for_current_print()
         except RuntimeError as exc:
             return {"error": str(exc)}, 409
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", "filename": filename, **state}
 
 
 @app.post("/api/timelapse/current/resume")
 def app_api_timelapse_current_resume():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         try:
             filename = mqtt.resume_timelapse_for_current_print()
         except RuntimeError as exc:
             return {"error": str(exc)}, 409
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", "filename": filename, **state}
 
 
 @app.post("/api/timelapse/current/stop")
 def app_api_timelapse_current_stop():
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
             return {"error": "Service unavailable"}, 503
         try:
             filename = mqtt.stop_timelapse_for_current_print()
         except RuntimeError as exc:
             return {"error": str(exc)}, 409
-        state = _build_runtime_state_payload(mqtt, printer_index=printer_index)
+        state = runtime._build_runtime_state_payload(mqtt, printer_index=printer_index)
     return {"status": "ok", "filename": filename, **state}
 
 
@@ -6375,8 +5761,8 @@ def app_api_timelapse_download(filename):
 
     if "/" in filename or "\\" in filename or ".." in filename:
         return jsonify({"error": "invalid filename"}), 400
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         path = mqtt.timelapse.get_video_path(filename)
@@ -6393,8 +5779,8 @@ def app_api_timelapse_delete(filename):
     """Delete a timelapse video."""
     if "/" in filename or "\\" in filename or ".." in filename:
         return jsonify({"error": "invalid filename"}), 400
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         captures_dir = os.path.realpath(mqtt.timelapse._captures_dir)
@@ -6422,8 +5808,8 @@ def app_api_timelapse_snapshot_download(collection_id, filename):
     ):
         return jsonify({"error": "invalid filename"}), 400
 
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         path = mqtt.timelapse.get_snapshot_path(collection_id, filename)
@@ -6449,8 +5835,8 @@ def app_api_timelapse_snapshot_collection_delete(collection_id):
     if "/" in collection_id or "\\" in collection_id or ".." in collection_id:
         return jsonify({"error": "invalid filename"}), 400
 
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         try:
@@ -6476,8 +5862,8 @@ def app_api_timelapse_snapshot_delete(collection_id, filename):
     ):
         return jsonify({"error": "invalid filename"}), 400
 
-    printer_index = _requested_printer_index()
-    with borrow_mqtt(printer_index) as mqtt:
+    printer_index = runtime._requested_printer_index()
+    with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt or not mqtt.timelapse:
             return {"error": "Service unavailable"}, 503
         try:
@@ -6502,16 +5888,16 @@ def register_services(app):
         supported_indexes = []
         camera_supported_indexes = []
         for index, printer in enumerate(getattr(cfg, "printers", [])):
-            if printer.model in UNSUPPORTED_PRINTERS:
+            if printer.model in runtime.UNSUPPORTED_PRINTERS:
                 continue
             supported_indexes.append(index)
-            if printer.model not in PRINTERS_WITHOUT_CAMERA:
+            if printer.model not in runtime.PRINTERS_WITHOUT_CAMERA:
                 camera_supported_indexes.append(index)
 
-    wanted_mqtt_services = {mqtt_service_name(index) for index in supported_indexes}
-    wanted_video_services = {video_service_name(index) for index in camera_supported_indexes}
-    wanted_pppp_services = {pppp_service_name(index) for index in camera_supported_indexes}
-    for name, svc in list(iter_mqtt_services()):
+    wanted_mqtt_services = {runtime.mqtt_service_name(index) for index in supported_indexes}
+    wanted_video_services = {runtime.video_service_name(index) for index in camera_supported_indexes}
+    wanted_pppp_services = {runtime.pppp_service_name(index) for index in camera_supported_indexes}
+    for name, svc in list(runtime.iter_mqtt_services()):
         if name in wanted_mqtt_services:
             continue
         if app.svc.refs.get(name, 0) > 0:
@@ -6530,8 +5916,8 @@ def register_services(app):
         app.svc.unregister(name)
 
     for prefix, legacy_name, wanted_names, label in (
-        (VIDEO_SERVICE_PREFIX, LEGACY_VIDEO_SERVICE_NAME, wanted_video_services, "video"),
-        (PPPP_SERVICE_PREFIX, LEGACY_PPPP_SERVICE_NAME, wanted_pppp_services, "PPPP"),
+        (runtime.VIDEO_SERVICE_PREFIX, runtime.LEGACY_VIDEO_SERVICE_NAME, wanted_video_services, "video"),
+        (runtime.PPPP_SERVICE_PREFIX, runtime.LEGACY_PPPP_SERVICE_NAME, wanted_pppp_services, "PPPP"),
     ):
         for name, svc in list(getattr(app.svc, "svcs", {}).items()):
             if not (name.startswith(prefix) or name == legacy_name):
@@ -6558,16 +5944,16 @@ def register_services(app):
         app.svc.register("filetransfer", web.service.filetransfer.FileTransferService())
 
     for printer_index in camera_supported_indexes:
-        pppp_name = pppp_service_name(printer_index)
+        pppp_name = runtime.pppp_service_name(printer_index)
         if pppp_name not in app.svc:
             app.svc.register(pppp_name, web.service.pppp.PPPPService(printer_index=printer_index))
 
-        video_name = video_service_name(printer_index)
+        video_name = runtime.video_service_name(printer_index)
         if video_name not in app.svc:
             app.svc.register(video_name, web.service.video.VideoQueue(printer_index=printer_index))
 
     for printer_index in supported_indexes:
-        name = mqtt_service_name(printer_index)
+        name = runtime.mqtt_service_name(printer_index)
         if name in app.svc:
             continue
         svc = web.service.mqtt.MqttQueue(printer_index=printer_index)
@@ -6646,8 +6032,8 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
         active_model = None
         if cfg and printer_index < len(cfg.printers):
             active_model = cfg.printers[printer_index].model
-            video_supported = active_model not in PRINTERS_WITHOUT_CAMERA
-        unsupported = active_model in UNSUPPORTED_PRINTERS if active_model else False
+            video_supported = active_model not in runtime.PRINTERS_WITHOUT_CAMERA
+        unsupported = active_model in runtime.UNSUPPORTED_PRINTERS if active_model else False
         app.config["config"] = config
         app.config["login"] = bool(cfg)
         app.config["printer_index"] = printer_index
@@ -6658,7 +6044,9 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
         app.config["unsupported_device"] = unsupported
         app.config.update(kwargs)
         has_supported_printer = (
-            any(printer.model not in UNSUPPORTED_PRINTERS for printer in getattr(cfg, "printers", [])) if cfg else False
+            any(printer.model not in runtime.UNSUPPORTED_PRINTERS for printer in getattr(cfg, "printers", []))
+            if cfg
+            else False
         )
         if cfg and has_supported_printer:
             register_services(app)
@@ -6680,8 +6068,8 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
 
     @app.get("/api/debug/state")
     def app_api_debug_state():
-        printer_index = _requested_printer_index()
-        with borrow_mqtt(printer_index) as mqtt:
+        printer_index = runtime._requested_printer_index()
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             if not mqtt:
                 return {"error": "Service unavailable"}, 503
             return mqtt.get_state()
@@ -6690,8 +6078,8 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
     def app_api_debug_config():
         payload = request.get_json(silent=True) or {}
         debug_logging = payload.get("debug_logging")
-        printer_index = _requested_printer_index()
-        with borrow_mqtt(printer_index) as mqtt:
+        printer_index = runtime._requested_printer_index()
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             if not mqtt:
                 return {"error": "Service unavailable"}, 503
             if debug_logging is not None:
@@ -6703,15 +6091,15 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
         payload = request.get_json(silent=True) or {}
         event_type = payload.get("type")
         event_payload = payload.get("payload") or {}
-        printer_index = _requested_printer_index()
-        mqtt_svc = get_mqtt_service(printer_index)
+        printer_index = runtime._requested_printer_index()
+        mqtt_svc = runtime.get_mqtt_service(printer_index)
         if (
             event_type in ("start", "finish", "fail")
             and mqtt_svc is not None
             and getattr(mqtt_svc, "is_printing", False)
         ):
             return {"error": "Cannot simulate print lifecycle events while a real print is in progress"}, 409
-        with borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
             if not mqtt:
                 return {"error": "Service unavailable"}, 503
             mqtt.simulate_event(event_type, event_payload)
@@ -6776,14 +6164,14 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
     @app.post("/api/debug/services/<name>/test")
     def app_api_debug_service_test(name):
         """Run a quick connectivity probe for a PPPP service."""
-        if name != LEGACY_PPPP_SERVICE_NAME and not name.startswith(PPPP_SERVICE_PREFIX):
+        if name != runtime.LEGACY_PPPP_SERVICE_NAME and not name.startswith(runtime.PPPP_SERVICE_PREFIX):
             return {"error": f"Test not supported for service '{name}'"}, 400
 
         import web.service.pppp as pppp_svc
 
         config = app.config["config"]
         idx = app.config["printer_index"]
-        if name.startswith(PPPP_SERVICE_PREFIX):
+        if name.startswith(runtime.PPPP_SERVICE_PREFIX):
             try:
                 idx = int(name.split(":", 1)[1])
             except (TypeError, ValueError):
@@ -6801,8 +6189,8 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
 
         Delegates to _read_bed_leveling_grid() for the actual work.
         """
-        printer_index = _requested_printer_index()
-        mqtt_svc = get_mqtt_service(printer_index)
+        printer_index = runtime._requested_printer_index()
+        mqtt_svc = runtime.get_mqtt_service(printer_index)
         if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
             return {"error": "Cannot read bed leveling data while printing"}, 409
         data, err = _read_bed_leveling_grid(printer_index=printer_index)
@@ -6812,8 +6200,8 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
 
     @app.get("/api/debug/printer-report/<name>")
     def app_api_debug_printer_report(name):
-        printer_index = _requested_printer_index()
-        mqtt_svc = get_mqtt_service(printer_index)
+        printer_index = runtime._requested_printer_index()
+        mqtt_svc = runtime.get_mqtt_service(printer_index)
         if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
             return {"error": "Cannot read printer report while printing"}, 409
         try:
@@ -6944,8 +6332,8 @@ def _block_unsupported_device():
         return None
 
     # Block printer-control paths
-    if any(path.startswith(prefix) for prefix in _PRINTER_CONTROL_PREFIXES) and _printer_is_unsupported(
-        printer_index=_requested_printer_index()
+    if any(path.startswith(prefix) for prefix in _PRINTER_CONTROL_PREFIXES) and runtime._printer_is_unsupported(
+        printer_index=runtime._requested_printer_index()
     ):
         return jsonify({"error": "Active device is not supported by ankerctl"}), 503
 

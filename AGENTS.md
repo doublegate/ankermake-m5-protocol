@@ -75,7 +75,7 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app; `__init__.py` holds the routes, `web/lib/service.py` the service framework |
+| `web/` | Flask app; `__init__.py` creates the app and holds the routes (being split into blueprints, T-06.1-01), `runtime.py` the shared runtime state (bound app, per-printer service names and access, printer selection, ffmpeg lookup), `web/lib/service.py` the service framework |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
 | `templates/` | transwarp codegen templates — nothing to do with Flask |

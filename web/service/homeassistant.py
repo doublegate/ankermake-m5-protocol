@@ -17,6 +17,7 @@ import urllib.request
 import paho.mqtt.client as paho_mqtt
 
 from cli.model import printer_model_name
+from web import runtime
 from web.lib.outbound import BlockedURL, NoRedirectHandler, check_configured_url
 
 log = logging.getLogger("homeassistant")
@@ -356,10 +357,8 @@ class HomeAssistantService:
     def _handle_light_command(self, payload):
         """Forward light on/off command to the printer via the web service."""
         try:
-            import web
-
             turn_on = payload.upper() == "ON"
-            if web.set_printer_light_state(turn_on, self._printer_index):
+            if runtime.set_printer_light_state(turn_on, self._printer_index):
                 with self._lock:
                     self._state["light"] = turn_on
                     self._publish_state()
@@ -668,9 +667,7 @@ class HomeAssistantService:
         # The camera token, not the API key: these URLs are stored in Home Assistant, where
         # everyone who can see the integration can read them (SEC-08).
         try:
-            import web
-
-            camera_token = web.app.config.get("camera_token") or ""
+            camera_token = runtime.app.config.get("camera_token") or ""
         except Exception:
             camera_token = ""
         if camera_token:

@@ -4,8 +4,8 @@ import threading
 import time
 
 from libflagship.pppp import P2PCmdType, P2PSubCmdType, Xzyh
+from web import runtime
 
-from .. import app
 from ..lib.service import RunState, Service, ServiceRestartSignal, ServiceStoppedError
 from .pppp import PPPPService
 
@@ -87,12 +87,11 @@ class VideoQueue(Service):
         return f"VideoQueue[{getattr(self, 'printer_index', 0)}]"
 
     def _service_printer_index(self):
-        return int(getattr(self, "printer_index", app.config.get("printer_index", 0) or 0))
+        return int(getattr(self, "printer_index", runtime.app.config.get("printer_index", 0) or 0))
 
     def _pppp_service_name(self):
-        import web
 
-        return web.resolve_pppp_service_name(self._service_printer_index())
+        return runtime.resolve_pppp_service_name(self._service_printer_index())
 
     def _video_requested(self):
         return bool(
@@ -126,7 +125,7 @@ class VideoQueue(Service):
 
     def _recovery_state_details(self, pppp=None):
         pppp = pppp if pppp is not None else getattr(self, "pppp", None)
-        pppp_service = getattr(getattr(app, "svc", None), "svcs", {}).get(self._pppp_service_name())
+        pppp_service = getattr(getattr(runtime.app, "svc", None), "svcs", {}).get(self._pppp_service_name())
         pppp_service_state = getattr(pppp_service, "state", None)
         return (
             f"printer_index={self._service_printer_index()}, "
@@ -191,7 +190,7 @@ class VideoQueue(Service):
     def _live_auth_data(self):
         """Return the live-view auth payload without logging sensitive values."""
         try:
-            with app.config["config"].open() as cfg:
+            with runtime.app.config["config"].open() as cfg:
                 if not cfg:
                     return None
                 printer_index = self._service_printer_index()
@@ -339,14 +338,14 @@ class VideoQueue(Service):
                 self.pppp.await_ready()
             except ServiceStoppedError:
                 with contextlib.suppress(Exception):
-                    app.svc.put(self._pppp_service_name(), self.pppp)
+                    runtime.app.svc.put(self._pppp_service_name(), self.pppp)
                 self._pppp_ref_held = False
                 self.pppp = None
             else:
                 return self.pppp
 
         pppp_name = self._pppp_service_name()
-        pppp_svc = getattr(app.svc, "svcs", {}).get(pppp_name)
+        pppp_svc = getattr(runtime.app.svc, "svcs", {}).get(pppp_name)
         if self._awaiting_pppp_recycle and pppp_svc is not None:
             effectively_stopped = (
                 not getattr(pppp_svc, "wanted", False)
@@ -372,8 +371,8 @@ class VideoQueue(Service):
                 # Replace the managed PPPP service with a fresh instance so a
                 # new connection attempt is guaranteed to start from a clean
                 # thread/service object instead of reusing stale state.
-                app.svc.replace_service(pppp_name, PPPPService(printer_index=self._service_printer_index()))
-                pppp_svc = app.svc.svcs.get(pppp_name)
+                runtime.app.svc.replace_service(pppp_name, PPPPService(printer_index=self._service_printer_index()))
+                pppp_svc = runtime.app.svc.svcs.get(pppp_name)
 
             self._awaiting_pppp_recycle = False
             self._pppp_recycle_requested_at = None
@@ -382,7 +381,7 @@ class VideoQueue(Service):
         # Important: during a recycle handoff, do not block waiting for PPPP to
         # become ready. Borrow it in non-ready mode and let worker_start/
         # worker_run observe the connection state naturally.
-        self.pppp = app.svc.get(pppp_name, ready=False)
+        self.pppp = runtime.app.svc.get(pppp_name, ready=False)
         self._pppp_ref_held = True
         return self.pppp
 
@@ -522,7 +521,7 @@ class VideoQueue(Service):
                 )
                 self._awaiting_pppp_recycle = True
                 self._pppp_recycle_requested_at = time.monotonic()
-                app.svc.put(self._pppp_service_name(), self.pppp)
+                runtime.app.svc.put(self._pppp_service_name(), self.pppp)
                 self._pppp_ref_held = False
 
             self.pppp = None
@@ -729,14 +728,14 @@ class VideoQueue(Service):
         release_pppp = (
             (not self.wanted)
             or (not self._video_requested())
-            or getattr(app.svc, "shutting_down", False)
+            or getattr(runtime.app.svc, "shutting_down", False)
             or self._recycle_pppp_on_restart
         )
         if self.pppp and self._pppp_ref_held and release_pppp:
             if self._recycle_pppp_on_restart:
                 log.info("%s: releasing PPPP so it can be recycled for video recovery", self.name)
                 self._awaiting_pppp_recycle = True
-            app.svc.put(self._pppp_service_name(), self.pppp)
+            runtime.app.svc.put(self._pppp_service_name(), self.pppp)
             self._pppp_ref_held = False
             self.pppp = None
         elif self.pppp and self._pppp_ref_held:

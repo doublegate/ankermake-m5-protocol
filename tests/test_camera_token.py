@@ -30,7 +30,7 @@ def secured(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("path", ["/api/camera/stream", "/api/camera/frame", "/api/snapshot", "/video"])
 def test_camera_token_opens_camera_reads(secured, path, monkeypatch):
-    monkeypatch.setattr(web, "_printer_video_supported", lambda printer_index=None: False)
+    monkeypatch.setattr(web.runtime, "_printer_video_supported", lambda printer_index=None: False)
     assert secured.get(f"{path}?camera_token={CAMERA_TOKEN}").status_code != 401
 
 
