@@ -58,6 +58,7 @@ def test_worker_stop_closes_the_client():
 
 
 def test_repeated_reconnects_leave_no_descriptors_behind():
+    import contextlib
     import gc
     import os
 
@@ -66,20 +67,35 @@ def test_repeated_reconnects_leave_no_descriptors_behind():
     if not os.path.isdir("/proc/self/fd"):
         pytest.skip("counts descriptors through /proc (Linux); the socket-pair test covers the rest")
 
-    def open_fds():
-        return len(os.listdir("/proc/self/fd"))
+    def open_objects():
+        # What each descriptor refers to ("socket:[inode]", a path, ...). Descriptor numbers are
+        # reused, the socket inodes of the pair are not while it is still open anywhere.
+        found = []
+        for fd in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(OSError):  # closed meanwhile, e.g. the listdir descriptor itself
+                found.append(os.readlink(f"/proc/self/fd/{fd}"))
+        return found
 
+    iterations = 20
+    pair_sockets = set()
     gc.disable()  # the leak showed only because the cyclic collector rarely ran
     try:
-        before = open_fds()
-        for _ in range(20):
+        before = len(open_objects())
+        for _ in range(iterations):
             client = _client()
             client._mqtt.loop(timeout=0)  # paho creates its wake-up socket pair here
             pair = (client._mqtt._sockpairR, client._mqtt._sockpairW)
             assert None not in pair
+            pair_sockets.update(os.readlink(f"/proc/self/fd/{s.fileno()}") for s in pair)
             client.close()
             assert all(s.fileno() == -1 for s in pair)
             del client
-        assert open_fds() - before <= 1
+        after = open_objects()
+        # Exact: none of the socket pairs is still open under any descriptor.
+        assert pair_sockets.isdisjoint(after)
+        # Coarse, for any other per-reconnect leak: the count covers the whole process, and
+        # threads left by earlier tests open and close files meanwhile (+2 seen on the slow
+        # armv7 job). The original bug leaked 2 per reconnect, 40 here; one per reconnect is 20.
+        assert len(after) - before < iterations // 2
     finally:
         gc.enable()

@@ -52,9 +52,13 @@ point at that repository. 1.11.2 is the first release of this fork
   `offline/setup-certs.sh --renew`, `offline/setup-users.sh` and the printer probe
   (documentation/local-mqtt-broker.md) before `docker compose up`.
 
-||||||| bfd50ae
 ### Changed (internal)
 
+- Two tests that failed now and then on the slow armv7 job no longer depend on what other
+  threads do: the Apprise snapshot test records only its own `time.sleep` calls (the patch is
+  process-wide, and threads left by earlier tests sleep too), and the MQTT reconnect test checks
+  that each socket pair's sockets are gone by inode instead of counting every descriptor in the
+  process.
 - `benchmarks/bench_web_server.py` measures the whole process tree on kernels without `/proc/<pid>/task/<pid>/children` (CONFIG_PROC_CHILDREN; the Raspberry Pi OS kernel lacks it). On the Pi it counted only gunicorn's master: 1 process and 19 MiB PSS instead of 2 and 37 MiB.
 
 ## [1.17.0] - 2026-12-12
