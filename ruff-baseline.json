@@ -234,7 +234,7 @@
   "web/service/filetransfer.py::I001": 2,
   "web/service/history.py::E501": 6,
   "web/service/history.py::I001": 1,
-  "web/service/history.py::S608": 12,
+  "web/service/history.py::S608": 10,
   "web/service/history.py::SIM105": 3,
   "web/service/history.py::SIM117": 11,
   "web/service/history.py::UP017": 8,

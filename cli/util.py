@@ -6,7 +6,6 @@ import time
 import click
 import json
 import logging as log
-from flask import make_response, abort
 
 from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
 
@@ -145,6 +144,9 @@ def parse_http_bool(str):
 
 
 def http_abort(code, message):
+    # Imported here: only the web server calls this, and Flask costs every CLI command ~44 ms.
+    from flask import abort, make_response
+
     response = make_response(f"{message}")
     response.status_code = code
     abort(response)

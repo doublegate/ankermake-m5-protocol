@@ -1,10 +1,5 @@
 $(function () {
     /**
-     * Updates the Copywrite year on document ready
-     */
-    $("#copyYear").text(new Date().getFullYear());
-
-    /**
      * Redirect page when modal dialog is shown
      */
     var popupModal = document.getElementById("popupModal");
@@ -229,6 +224,26 @@ $(function () {
      * @param {string} str
      * @returns {string} HTML-escaped string
      */
+    /**
+     * Wrap a polling callback so it does nothing while the browser tab is hidden (T-05.2-04).
+     * A background tab used to keep about one request a second going to the Pi indefinitely.
+     */
+    function whenVisible(fn) {
+        return function () {
+            if (document.hidden) return undefined;
+            return fn.apply(this, arguments);
+        };
+    }
+
+    /**
+     * Whether the temperature chart needs rebuilding: a new newest sample (compared by identity:
+     * once the buffer is full its length stays the same), another time window, or 30 s passed
+     * so old points still leave the window (T-05.2-04).
+     */
+    function tempChartNeedsRedraw(rendered, latest, windowSec, now) {
+        return latest !== rendered.latest || windowSec !== rendered.windowSec || now - rendered.at >= 30000;
+    }
+
     // Escapes all five HTML-significant characters. Serialising a text node through innerHTML
     // (the previous approach) never escapes quotes, so values placed in quoted attributes could
     // break out of them (SEC-01).
@@ -254,6 +269,8 @@ $(function () {
     let _printerAlertLastId = 0;
     let _printerAlertPollStarted = false;
     let _printerRuntimeLoading = false;
+    // During a reconnect back-off the server answers 503 with Retry-After: no polls until then.
+    let _printerRuntimeRetryAt = 0;
     let _printerRuntimePollInterval = null;
     const _activeStickyAlerts = new Set();
 
@@ -462,7 +479,7 @@ $(function () {
         if (_homeConsoleInterval) {
             return;
         }
-        _homeConsoleInterval = setInterval(pollHomeConsoleUpdates, HOME_CONSOLE_POLL_MS);
+        _homeConsoleInterval = setInterval(whenVisible(pollHomeConsoleUpdates), HOME_CONSOLE_POLL_MS);
     }
 
     function stopHomeConsoleViewer() {
@@ -1102,13 +1119,24 @@ $(function () {
         renderTimelapseControls();
     }
 
+    /**
+     * Milliseconds a 503's Retry-After header asks the page to wait (capped at 5 minutes), or 0.
+     */
+    function retryAfterMs(status, header) {
+        if (status !== 503 || !header) return 0;
+        const seconds = Number(header);
+        return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 300) * 1000 : 0;
+    }
+
     async function loadPrinterRuntimeState() {
-        if (_printerRuntimeLoading) {
+        if (_printerRuntimeLoading || Date.now() < _printerRuntimeRetryAt) {
             return;
         }
         _printerRuntimeLoading = true;
         try {
             const resp = await fetch(withActivePrinterQuery("/api/printer/runtime-state"));
+            const wait = retryAfterMs(resp.status, resp.headers.get("Retry-After"));
+            _printerRuntimeRetryAt = wait ? Date.now() + wait : 0;
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) {
                 throw new Error(data.error || `HTTP ${resp.status}`);
@@ -1119,6 +1147,19 @@ $(function () {
         }
     }
 
+    document.addEventListener("visibilitychange", function () {
+        if (document.hidden) return;
+        // Shown again: refresh what the hidden tab skipped, instead of waiting a poll period.
+        if (_printerRuntimePollInterval) {
+            loadPrinterRuntimeState().catch(function (err) {
+                console.warn("Failed to load printer runtime state", err);
+            });
+        }
+        if (_homeConsoleInterval) {
+            pollHomeConsoleUpdates();
+        }
+    });
+
     function startPrinterRuntimePolling() {
         loadPrinterRuntimeState().catch(function (err) {
             console.warn("Failed to load printer runtime state", err);
@@ -1126,11 +1167,11 @@ $(function () {
         if (_printerRuntimePollInterval) {
             return;
         }
-        _printerRuntimePollInterval = setInterval(function () {
+        _printerRuntimePollInterval = setInterval(whenVisible(function () {
             loadPrinterRuntimeState().catch(function (err) {
                 console.warn("Failed to load printer runtime state", err);
             });
-        }, PRINTER_RUNTIME_POLL_MS);
+        }), PRINTER_RUNTIME_POLL_MS);
     }
 
     function getActivePrinterIndex() {
@@ -1222,11 +1263,11 @@ $(function () {
         if (window._intervalRegistry["printerAlertPoll"]) {
             clearInterval(window._intervalRegistry["printerAlertPoll"]);
         }
-        window._intervalRegistry["printerAlertPoll"] = setInterval(function () {
+        window._intervalRegistry["printerAlertPoll"] = setInterval(whenVisible(function () {
             pollPrinterAlerts().catch(function (err) {
                 console.warn("Failed to poll printer alerts", err);
             });
-        }, PRINTER_ALERT_POLL_MS);
+        }), PRINTER_ALERT_POLL_MS);
     }
 
     /**
@@ -1519,6 +1560,7 @@ $(function () {
 
     function triggerMqttReconnect(e) {
         if (e) e.preventDefault();
+        _printerRuntimeRetryAt = 0; // the back-off ends now; poll again at once
         fetch(withActivePrinterQuery("/api/mqtt/reconnect"), { method: "POST" }).catch(function (err) {
             console.warn("mqtt reconnect failed", err);
         });
@@ -1546,6 +1588,7 @@ $(function () {
 
         message: function (ev) {
             _mqttLastMessageAt = Date.now();
+            _printerRuntimeRetryAt = 0; // the printer is talking: no reconnect back-off to wait out
             let data = null;
             try {
                 data = JSON.parse(ev.data);
@@ -4433,8 +4476,15 @@ $(function () {
         if (window._intervalRegistry["tempChartRefresh"]) {
             clearInterval(window._intervalRegistry["tempChartRefresh"]);
         }
-        window._intervalRegistry["tempChartRefresh"] = setInterval(function () {
+        const tempChartRendered = { latest: null, windowSec: null, at: 0 };
+        window._intervalRegistry["tempChartRefresh"] = setInterval(whenVisible(function () {
             if (!tempChart || tempData.length === 0) return;
+            const now = Date.now();
+            const latest = tempData[tempData.length - 1];
+            if (!tempChartNeedsRedraw(tempChartRendered, latest, tempWindowSec, now)) return;
+            tempChartRendered.latest = latest;
+            tempChartRendered.windowSec = tempWindowSec;
+            tempChartRendered.at = now;
             const cutoff = Date.now() - tempWindowSec * 1000;
             const visible = tempData.filter((d) => d.t.getTime() >= cutoff);
             tempChart.data.labels = visible.map((d) => d.t.toLocaleTimeString());
@@ -4443,7 +4493,7 @@ $(function () {
             tempChart.data.datasets[2].data = visible.map((d) => d.bC);
             tempChart.data.datasets[3].data = visible.map((d) => d.bT);
             tempChart.update();
-        }, 2000);
+        }), 2000);
     }
 
     // Time window selector
@@ -5251,9 +5301,9 @@ $(function () {
             });
             loadTimelapses();
             if (!_timelapseVideoInterval) {
-                _timelapseVideoInterval = setInterval(function () {
+                _timelapseVideoInterval = setInterval(whenVisible(function () {
                     loadTimelapses();
-                }, 15000);
+                }), 15000);
             }
         });
         timelapseTabBtn.addEventListener("hidden.bs.tab", function () {
@@ -5273,9 +5323,9 @@ $(function () {
             });
             loadTimelapseSnapshots();
             if (!_timelapseSnapshotInterval) {
-                _timelapseSnapshotInterval = setInterval(function () {
+                _timelapseSnapshotInterval = setInterval(whenVisible(function () {
                     loadTimelapseSnapshots();
-                }, 15000);
+                }), 15000);
             }
         });
         snapshotsTabBtn.addEventListener("hidden.bs.tab", function () {
@@ -5821,7 +5871,7 @@ $(function () {
         if (dbgInspectorTab) {
             dbgInspectorTab.addEventListener("shown.bs.tab", function () {
                 dbgRefreshState();
-                dbgStateInterval = setInterval(dbgRefreshState, 3000);
+                dbgStateInterval = setInterval(whenVisible(dbgRefreshState), 3000);
             });
             dbgInspectorTab.addEventListener("hidden.bs.tab", function () {
                 if (dbgStateInterval) {
@@ -6105,7 +6155,7 @@ $(function () {
         if (dbgServicesTab) {
             dbgServicesTab.addEventListener("shown.bs.tab", function () {
                 dbgRefreshServices();
-                dbgServicesInterval = setInterval(dbgRefreshServices, 5000);
+                dbgServicesInterval = setInterval(whenVisible(dbgRefreshServices), 5000);
             });
             dbgServicesTab.addEventListener("hidden.bs.tab", function () {
                 if (dbgServicesInterval) {
@@ -6251,7 +6301,7 @@ $(function () {
             dbgLogAutoRefresh.addEventListener("change", function () {
                 if (this.checked) {
                     dbgLoadLogContent();
-                    dbgLogRefreshInterval = setInterval(dbgLoadLogContent, 5000);
+                    dbgLogRefreshInterval = setInterval(whenVisible(dbgLoadLogContent), 5000);
                 } else {
                     if (dbgLogRefreshInterval) {
                         clearInterval(dbgLogRefreshInterval);

@@ -32,8 +32,9 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.14.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0): **Python 3.13+**, locked dependencies, armv7 CI, current front-end libraries, a hardened container, BUG-19/BUG-21 fixes, single-use internal video tokens; validated on the reference Pi with a soak and a print day |
-| **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). `dev/v1.15`: v1.15.0 release candidates (performance); it merges into `main` at v1.15.0 |
+| **Latest release** | [v1.15.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.15.0): performance on a Pi 3B: PPPP packets at half the CPU, no retransmission burst after a stall, history pages in constant time, no config reads per request, one camera transcode for every viewer, a Pi-friendly timelapse encoder; the web footer shows the version |
+| **Previous release** | [v1.14.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0): **Python 3.13+**, locked dependencies, armv7 CI, current front-end libraries, a hardened container, BUG-19/BUG-21 fixes, single-use internal video tokens; validated on the reference Pi with a soak and a print day |
+| **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). Release candidates for the next release are built on a `dev/v1.x` branch that merges into `main` at release |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
 
@@ -42,15 +43,15 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | Release | Theme |
 |---|---|
 | v1.12.0 | Security and correctness, with coordinated disclosure to upstream |
-
-Version numbers match upstream's on purpose: each release here contains everything in upstream's
-release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
-the cloud safety net).
 | v1.13.0 | Cloud safety net: export, restore and manual configuration |
 | v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
 | v1.15.0 to v1.21.0 | Performance, code quality, operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
 | v2.0.0 | Breaking changes, with a migration guide |
 | v2.x to v3.0.0 | An API-first backend, Home Assistant (HACS), camera work, and a new web portal (provisional) |
+
+Version numbers match upstream's on purpose: each release here contains everything in upstream's
+release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
+the cloud safety net).
 
 What this fork changes relative to upstream is listed in the [CHANGELOG](CHANGELOG.md).
 Fixes that apply upstream are offered there too, as pull requests to Django1982.

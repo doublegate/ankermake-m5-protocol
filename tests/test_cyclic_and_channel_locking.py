@@ -65,6 +65,9 @@ def _blocked_while_held(lock, fn):
 def test_rx_ack_and_poll_take_the_tx_lock_used_by_reset_tx():
     chan = Channel(0)
     assert _blocked_while_held(chan._tx_lock, lambda: chan.rx_ack({0}))
+    # A poll with packets queued changes the queues, so it must wait for reset_tx(). An idle
+    # poll only reads two lengths and returns (test_pppp_hotpath.py), skipping the lock.
+    chan.write(b"queued", block=False)
     assert _blocked_while_held(chan._tx_lock, chan.poll)
 
 

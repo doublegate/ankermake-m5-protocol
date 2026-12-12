@@ -138,3 +138,22 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     import os
 
     os.remove(path)
+
+
+def test_no_code_puts_the_api_key_into_an_ffmpeg_header():
+    """ffmpeg's -headers land in its argv, readable by any local user (SEC-08); internal readers
+    use web._internal_video_header(). A branch written before that fix reintroduced the
+    pattern in a merge, so it is guarded here."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    pattern = re.compile(r"""["']X-Api-Key:\s*\{""")
+    offenders = [
+        f"{path.relative_to(root)}:{n}"
+        for top in ("web", "cli", "libflagship")
+        for path in sorted((root / top).rglob("*.py"))
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if pattern.search(line)
+    ]
+    assert offenders == []

@@ -13,6 +13,103 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-11
+
+**1.15.0, the performance release** (OctoPrint-RPi phase 5). It contains everything in
+1.15.0-rc.1 (below) and 1.14.0, plus the footer change in this section.
+
+- PPPP packet handling costs half the CPU, and a stalled transfer no longer sends a burst of
+  retransmissions when it recovers (on the Pi 3B: 510 → 250 µs of CPU per 720p packet; a 50 MiB
+  backlog drains in 3.7 s instead of 16.3 s, with 51,200 packets on the wire instead of 793,984).
+- Print history pages take constant time (schema version 3, migrated automatically; 64 → 6.3 ms
+  for page 3 of 5,000 rows on the Pi), and settings requests no longer read the configuration.
+- One camera transcode per stream for every viewer; timelapse assembly with x264 `veryfast` on
+  2 threads, configurable.
+- The page waits out a reconnect back-off (`Retry-After`), and a failed slicer upload releases
+  its memory at once.
+
+Released on the Pi 3B benchmarks and the 1.14.0 print day: the maintainer waived the printer-on
+staging run for this release, so the printer-on comparison with 1.14.0 (camera CPU, timelapse
+assembly, SD writes) is still to be measured.
+
+### Changed
+
+- **The web footer shows the release.** It reads "ankerctl v1.15.0 — Copyright ©2026 —
+  DoubleGate" (the version spelled as the release tag: a release candidate shows as
+  `v1.15.0-rc.1`), with "ankerctl" linking to this repository, above the credit to the original
+  Ankermgmt team. The version lives in `cli/version.py` as well as `pyproject.toml`, because the
+  Docker image and the native bundles do not ship `pyproject.toml`; a test fails if the two
+  disagree.
+
+## [1.15.0-rc.1] - 2026-12-09
+
+First release candidate of 1.15.0, the performance release (OctoPrint-RPi phase 5), on top of
+1.14.0-rc.1. Measured on the reference Raspberry Pi 3B against 1.14.0-rc.1: PPPP packet handling
+about 2x cheaper (a 50 MiB backlog drains 4.4x faster), history pages 8 to 10x faster at 5,000
+rows and no longer growing with the history, and no configuration file read per web request.
+A pre-release: 1.15.0 follows 1.14.0.
+
+### Changed
+
+- **One camera transcode per stream, shared by every viewer** (T-05.4-02). `/api/camera/stream`
+  used to start its own ffmpeg H.264 -> MJPEG transcode for each client (Home Assistant, Frigate
+  and a browser cost three on a Pi). Viewers of the same camera and settings now share one, which
+  stops 5 s after the last viewer leaves; a slow viewer skips frames instead of falling behind.
+- **Timelapse videos on a Pi** (T-05.4-03): assembled with x264's `veryfast` preset on 2 threads
+  with a 600 s timeout (was `medium` on every core with 120 s, which a long print could exceed on
+  a Pi 3B). New `TIMELAPSE_FFMPEG_PRESET`, `TIMELAPSE_FFMPEG_THREADS` and
+  `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC` override them.
+- **No timer wake-ups for stopped services** (T-05.4-01): they sleep until started instead of
+  waking ten times a second each; the PPPP loop cannot spin a core if its socket stops blocking.
+- **Faster print history** (T-05.3-01, T-05.3-02). A history page checks each archive with one
+  `lstat()` instead of four `realpath()` calls and two `exists()`, and reads one printer's rows in
+  order from a new `(printer_index, id)` index (schema version 3) instead of sorting every matching
+  row; `idx_task_id`, redundant with the task/printer index, is dropped. Pruning finds the cut-off
+  with one index seek, and a print start skips its prune while another one runs. Measured with
+  `benchmarks/bench_history.py`: a page 1.2 -> 0.30 ms at 500 rows and 2.4 -> 0.32 ms at 5,000
+  (no longer growing with the history), a no-op prune 10.6 -> 6.8 ms at 5,000 rows. Writes per
+  print grow slightly (33 -> 37 KiB of WAL).
+- **Lighter web requests** (T-05.2-01..04). The configuration is parsed once per change of
+  `default.json` and copied out per caller, so steady-state requests no longer read it (were 1-2
+  reads each); config-reading routes are 1.3-1.55x faster (`benchmarks/bench_web_requests.py`).
+  Console-log and alert polls take only the new entries: an idle poll of a full 2,000-line log
+  50 -> 1 µs. ffmpeg is looked up once instead of on every page load and camera request (a missing
+  ffmpeg is looked up again after a minute). CLI commands no longer import Flask (about 44 ms).
+  In the browser, background tabs stop polling the Pi (about one request a second each) and
+  refresh as soon as they are shown again; the temperature chart redraws only for new samples.
+  While the printer connection waits out a reconnect back-off, the page polls printer state only
+  when the server's `Retry-After` says to (a 5-minute back-off cost about 60 polls); the
+  Reconnect button polls again at once.
+- **PPPP packet handling costs half the CPU** (T-05.1-01, T-05.1-02). Sending no longer
+  re-parses every outgoing packet, and packets are formatted for the log only when DEBUG is
+  on. Idle channels skip their lock and clock on every poll. Channel queues use a deque and a
+  heap instead of `list.pop(0)` and re-sorting. Measured with `benchmarks/bench_pppp_hotpath.py`
+  on a workstation: a simulated 720p stream 35.9 -> 17.7 µs of CPU per packet, `send` 12.9 ->
+  5.1 µs, `recv` 8.7 -> 4.8 µs, idle poll 8.1 -> 2.8 µs, draining a 50 MiB backlog 489 -> 201 ms.
+
+### Fixed
+
+- **A restore can no longer hang.** Restoring a backup into a database another connection is
+  reading (rollback-journal mode) made SQLite's backup retry forever, holding the backup lock
+  so that later exports, restores and manual saves waited too. The copy now gives up after the
+  same 10 s as the lock check before it, with "database is locked", and leaves the database
+  as it was.
+- **A redirected Apprise notification is not reported as sent.** Redirects are not followed
+  (SSRF hardening, 1.12.0), but the HTTP library counts a 3xx as success: such notifications
+  were reported as delivered, and a redirected attachment was attached as its redirect page.
+  Both now fail with "redirect not followed".
+- A directory whose name matches a history entry's archive no longer counts as a reprintable
+  archive; only a regular file does.
+- **A failed slicer upload releases its memory at once** (T-05.2-05). When the printer could
+  not be reached, the upload route kept the error, and through it the whole uploaded file, until
+  the next garbage-collection pass (measured on a Pi: ~45 MB after a 45 MiB upload). The error is
+  now answered outside the exception handler; a 20 MB test upload leaves 0.4 MB behind instead of
+  21 MB.
+- **No retransmission burst after a stall.** When packets were overdue by several intervals,
+  one poll resent each of them repeatedly (about 20 times after a 10 s stall), because a resent
+  packet was rescheduled from its old deadline. Each due packet now goes out once per poll and
+  is due again one interval later.
+
 ## [1.14.0] - 2026-12-11
 
 **1.14.0, the modernization release** (OctoPrint-RPi phase 4). It contains everything in

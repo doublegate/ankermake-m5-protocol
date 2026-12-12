@@ -29,6 +29,7 @@ Services:
 """
 import hashlib
 import hmac
+import itertools
 import json
 import logging
 import math
@@ -71,6 +72,36 @@ def _configure_access_log_noise():
         werkzeug_log.addFilter(_AccessLogNoiseFilter())
 
 
+def _tail_after(entries, *, limit, after_id):
+    """Select from a deque of entries with consecutive "id"s, oldest first: the last `limit`
+    entries, or those after `after_id`. Returns (selected copies, first_id, last_id, truncated).
+
+    The ids are consecutive, so "after after_id" is always a tail of known length: an idle poll
+    (nothing new) touches no entry, and a busy one copies only what it returns (T-05.2-02).
+    Call with the buffer's lock held.
+    """
+    first_id = entries[0]["id"] if entries else 0
+    last_id = entries[-1]["id"] if entries else 0
+    truncated = False
+    if after_id is None:
+        count = min(limit, len(entries))
+    else:
+        try:
+            after_id = int(after_id)
+        except (TypeError, ValueError):
+            after_id = 0
+        if entries and after_id < first_id - 1:
+            truncated = True
+        newer = max(0, last_id - max(after_id, first_id - 1)) if entries else 0
+        count = min(newer, len(entries))
+        if count > limit:
+            truncated = True
+            count = limit
+    selected = [dict(entry) for entry in itertools.islice(reversed(entries), count)]
+    selected.reverse()
+    return selected, first_id, last_id, truncated
+
+
 class _ConsoleLogBuffer:
     def __init__(self, max_lines=2000):
         self._entries = deque(maxlen=max_lines)
@@ -94,30 +125,10 @@ class _ConsoleLogBuffer:
     def snapshot(self, *, limit=200, after_id=None):
         limit = max(1, min(int(limit), self.max_lines or 1))
         with self._lock:
-            entries = list(self._entries)
-
-        first_id = entries[0]["id"] if entries else 0
-        last_id = entries[-1]["id"] if entries else 0
-        truncated = False
-
-        if after_id is None:
-            selected = entries[-limit:]
-        else:
-            try:
-                after_id = int(after_id)
-            except (TypeError, ValueError):
-                after_id = 0
-
-            if entries and after_id < first_id - 1:
-                truncated = True
-
-            selected = [entry for entry in entries if entry["id"] > after_id]
-            if len(selected) > limit:
-                truncated = True
-                selected = selected[-limit:]
+            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
 
         return {
-            "entries": [dict(entry) for entry in selected],
+            "entries": selected,
             "first_id": first_id,
             "last_id": last_id,
             "next_after": last_id,
@@ -225,30 +236,10 @@ class _PrinterAlertBuffer:
     def snapshot(self, *, limit=50, after_id=None):
         limit = max(1, min(int(limit), self.max_entries or 1))
         with self._lock:
-            entries = list(self._entries)
-
-        first_id = entries[0]["id"] if entries else 0
-        last_id = entries[-1]["id"] if entries else 0
-        truncated = False
-
-        if after_id is None:
-            selected = entries[-limit:]
-        else:
-            try:
-                after_id = int(after_id)
-            except (TypeError, ValueError):
-                after_id = 0
-
-            if entries and after_id < first_id - 1:
-                truncated = True
-
-            selected = [entry for entry in entries if entry["id"] > after_id]
-            if len(selected) > limit:
-                truncated = True
-                selected = selected[-limit:]
+            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
 
         return {
-            "entries": [dict(entry) for entry in selected],
+            "entries": selected,
             "first_id": first_id,
             "last_id": last_id,
             "next_after": last_id,
@@ -269,6 +260,7 @@ import cli.countrycodes
 import cli.mqtt
 import cli.redact  # noqa: E402 -- the module's late import block (see above)
 import cli.util
+import cli.version  # noqa: E402 -- the module's late import block (see above)
 import libflagship.httpapi
 import libflagship.logincache
 import web.camera
@@ -324,7 +316,31 @@ def _env_int(name, default, min_value=1, env=None):
     return env_int(name, default, min_value=min_value, env=env)
 
 
+_FFMPEG_MISS_RETRY_SEC = 60.0
+_ffmpeg_lookup = {"path": None, "checked_at": None}
+
+
+def _ffmpeg_path_cache_clear():
+    _ffmpeg_lookup.update(path=None, checked_at=None)
+
+
 def _ffmpeg_path():
+    """ffmpeg's path, looked up once (T-05.2-02): shutil.which() scans every PATH directory and
+    ran on each page load, camera request and timelapse frame. A found binary is re-checked
+    with one stat; a miss is looked up again after a minute, so installing ffmpeg needs no
+    restart."""
+    cached = _ffmpeg_lookup["path"]
+    if cached and os.path.isfile(cached):
+        return cached
+    checked_at = _ffmpeg_lookup["checked_at"]
+    if cached is None and checked_at is not None and time.monotonic() - checked_at < _FFMPEG_MISS_RETRY_SEC:
+        return None
+    found = _ffmpeg_path_uncached()
+    _ffmpeg_lookup.update(path=found, checked_at=time.monotonic())
+    return found
+
+
+def _ffmpeg_path_uncached():
     found = shutil.which("ffmpeg")
     if found:
         return found
@@ -344,6 +360,10 @@ def _ffmpeg_path():
                     return candidate
 
     return None
+
+
+# Static: serialised once instead of on every page load (T-05.2-02).
+_COUNTRY_CODES_JSON = json.dumps(cli.countrycodes.country_codes)
 
 
 def _ffmpeg_available():
@@ -3222,7 +3242,7 @@ def app_root():
             config_existing_email=config_existing_email,
             cloud_account=cloud_account,
             account_user_id_missing=account_user_id_missing,
-            country_codes=json.dumps(cli.countrycodes.country_codes),
+            country_codes=_COUNTRY_CODES_JSON,
             current_country=country,
             video_supported=printer_video_supported,
             printer_video_supported=printer_video_supported,
@@ -3690,6 +3710,11 @@ def _inject_reload_url():
     return {"reload_url": _reload_url}
 
 
+@app.context_processor
+def _inject_ankerctl_version():
+    return {"ankerctl_version": cli.version.display_version()}
+
+
 def _reinit_databases():
     """Re-open the databases a backup restore may have replaced; return failure descriptions.
 
@@ -3835,19 +3860,24 @@ def app_api_files_local():
     with app.config["config"].open() as cfg:
         rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
 
+    transfer_failed = False
     with app.svc.borrow("filetransfer") as ft:
         try:
             ft.send_file(fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=not no_act, printer_index=printer_index)
         except ConnectionError as E:
             log.error(f"Connection error: {E}")
-            # This message will be shown in i.e. PrusaSlicer, so attempt to
-            # provide a readable explanation.
-            cli.util.http_abort(
-                503,
-                "Cannot connect to printer!\n" \
-                "\n" \
-                "Please verify that printer is online, and on the same network as ankerctl."
-            )
+            transfer_failed = True
+    if transfer_failed:
+        # Answered outside the except block (T-05.2-05): raising there kept the exception in
+        # this frame, and its traceback held the upload buffer until the next GC pass.
+        # This message will be shown in i.e. PrusaSlicer, so attempt to
+        # provide a readable explanation.
+        cli.util.http_abort(
+            503,
+            "Cannot connect to printer!\n" \
+            "\n" \
+            "Please verify that printer is online, and on the same network as ankerctl."
+        )
 
     return {
         "status": "ok",
@@ -5443,30 +5473,36 @@ def app_api_camera_stream():
                 f"http://{flask_host}:{flask_port}/video"
                 f"?for_timelapse=1&printer_index={printer_index}"
             )
-            extra_headers = _internal_video_header()
+            subscription = None
             try:
-                proc = web.camera.open_printer_mjpeg_stream(
-                    ffmpeg_path,
-                    video_url,
-                    fps=fps or 5,
-                    scale=(1280, 720),
-                    quality=quality,
-                    extra_headers=extra_headers,
+                # One transcode per printer and setting, shared by every viewer (T-05.4-02).
+                subscription = web.camera.shared_mjpeg_streams.acquire(
+                    (web.camera.CAMERA_SOURCE_PRINTER, printer_index, fps or 5, quality),
+                    lambda: web.camera.open_printer_mjpeg_stream(
+                        ffmpeg_path,
+                        video_url,
+                        fps=fps or 5,
+                        scale=(1280, 720),
+                        quality=quality,
+                        # Called for each ffmpeg it starts: a fresh single-use token each time,
+                        # never the API key (SEC-08, T-02.9-02).
+                        extra_headers=_internal_video_header(),
+                    ),
                 )
-                try:
-                    for frame in web.camera.iter_mjpeg_frames(proc):
-                        yield (
-                            b"--frame\r\n"
-                            b"Content-Type: image/jpeg\r\n"
-                            b"Cache-Control: no-store\r\n"
-                            b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
-                            + frame + b"\r\n"
-                        )
-                finally:
-                    web.camera.stop_external_mjpeg_stream(proc)
+                for frame in subscription.frames():
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Cache-Control: no-store\r\n"
+                        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n"
+                        + frame + b"\r\n"
+                    )
             except web.camera.CameraCaptureError:
                 pass
             finally:
+                # A client disconnect closes this generator, not the inner frames() one.
+                if subscription is not None:
+                    subscription.release()
                 if prewarm_vq is not None:
                     prewarm_vq.viewer_disconnected()
 
@@ -5478,28 +5514,28 @@ def app_api_camera_stream():
         if not ffmpeg_path:
             return {"error": "ffmpeg not installed"}, 500
         try:
-            proc = web.camera.open_external_mjpeg_stream(
-                ffmpeg_path,
-                stream_url,
-                scale=(1280, 720),
+            # One transcode per camera URL, shared by every viewer (T-05.4-02).
+            subscription = web.camera.shared_mjpeg_streams.acquire(
+                (web.camera.CAMERA_SOURCE_EXTERNAL, stream_url),
+                lambda: web.camera.open_external_mjpeg_stream(
+                    ffmpeg_path,
+                    stream_url,
+                    scale=(1280, 720),
+                ),
             )
         except ValueError as exc:  # a stored URL that the URL checks now refuse
             return {"error": str(exc)}, 400
         except web.camera.CameraCaptureError as exc:
             return {"error": str(exc)}, 502
 
-        stop_once = threading.Lock()
-
-        def stop_stream():
-            # ffmpeg is already running here. If the body is never iterated
-            # (HEAD, early disconnect) generate()'s finally never runs, so the
-            # response's close hook reaps it too; whichever runs first wins.
-            if stop_once.acquire(blocking=False):
-                web.camera.stop_external_mjpeg_stream(proc)
+        # The subscription is held from here. If the body is never iterated (HEAD, early
+        # disconnect) generate()'s finally never runs, so the response's close hook releases it
+        # too; release() is idempotent.
+        stop_stream = subscription.release
 
         def generate():
             try:
-                for frame in web.camera.iter_mjpeg_frames(proc):
+                for frame in subscription.frames():
                     yield (
                         b"--frame\r\n"
                         b"Content-Type: image/jpeg\r\n"
