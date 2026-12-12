@@ -155,7 +155,7 @@ As of v1.16.0 development that is about 1,860 tests in ~110 files (`conftest.py`
 trusting this number. Skips are environment-gated (Node.js, the transwarp submodule); a growing
 skip count on a machine that should support those paths is worth investigating.
 
-`pytest` is pinned in `requirements-dev.txt` (`pip install -r requirements-dev.txt`). Check
+`pytest` and `coverage` are pinned in `requirements-dev.txt` (`pip install -r requirements-dev.txt`). Check
 `tests/conftest.py` for fixtures before adding new tests, and follow the existing
 `test_<module>.py` naming convention. Prefer tests that run the real code end to end and
 replace only a transport or an external guard: two PPPP sessions over loopback UDP
@@ -172,10 +172,16 @@ Routes that exist only with `ANKERCTL_DEV_MODE=true` are tested in
 Coverage (statement) is measured with `coverage.py`:
 
 ```bash
-pip install coverage
-coverage run --source=ankerctl,cli,libflagship,web -m pytest -q
-coverage report            # add -m for the missing lines; coverage html for htmlcov/
+pip install "$(grep '^coverage==' requirements-dev.txt | cut -d' ' -f1)"
+make coverage              # coverage run -m pytest, then coverage report --fail-under
+coverage html              # htmlcov/ with the missing lines
 ```
+
+CI's **Coverage floor** job runs `make coverage` on Python 3.13 and fails when total statement
+coverage of `ankerctl.py`, `cli/`, `libflagship/` and `web/` (`[tool.coverage.run]` in
+`pyproject.toml`) drops below `COVERAGE_FLOOR` in the `Makefile`: 83, the total measured when the
+floor was set (83.76%, v1.16.0 development), rounded down. Raise the floor when coverage rises;
+do not lower it to make a change pass.
 
 ### Manual Validation
 

@@ -9,6 +9,13 @@ requires-python = ">=3.13"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.coverage.run]
+source = ["ankerctl", "cli", "libflagship", "web"]
+
+[tool.coverage.report]
+skip_covered = true
+show_missing = true
+
 [tool.ruff]
 line-length = 120
 target-version = "py313"
