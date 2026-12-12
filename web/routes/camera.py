@@ -174,7 +174,8 @@ def _prewarm_video_service(printer_index, timeout=8.0):
         try:
             vq.start()
             vq.await_ready()
-        except Exception:
+        except Exception as exc:
+            log.debug(f"Video service did not start for the snapshot: {exc}")
             vq.viewer_disconnected()
             return None
     deadline = time.monotonic() + timeout

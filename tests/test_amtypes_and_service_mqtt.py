@@ -1,6 +1,8 @@
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from libflagship.amtypes import IPv4, String, u16le
 from libflagship.mqtt import MqttMsgType
 from web.service.mqtt import MqttQueue
@@ -19,6 +21,29 @@ def test_amtypes_round_trip():
     assert parsed_ip == "192.168.10.5"
     assert parsed_string.rstrip("\x00") == "hello"
     assert parsed_int == 32108
+
+
+@pytest.mark.parametrize("value", [float("nan"), "nan", "NaN", float("inf"), "-inf", "Infinity"])
+def test_non_finite_progress_is_unknown(value):
+    # A NaN or infinite progress from the printer must not crash message handling (int(nan)
+    # raised ValueError, int(inf) OverflowError); like any other unusable value it is unknown.
+    assert MqttQueue._normalize_progress(value) is None
+    assert MqttQueue._normalize_progress(value, max_value=200) is None
+    queue = object.__new__(MqttQueue)
+    queue._notifier = SimpleNamespace(progress_max=lambda: 0)
+    assert queue._extract_progress({"progress": value}) is None
+    assert queue._extract_progress({"job_progress": value}) is None
+
+
+@pytest.mark.parametrize("max_value", [float("nan"), float("inf"), "nan"])
+def test_non_finite_progress_max_is_ignored(max_value):
+    assert MqttQueue._normalize_progress(42, max_value=max_value) == 42
+
+
+@pytest.mark.parametrize("value", [float("nan"), "inf", float("-inf")])
+def test_safe_int_non_finite_is_none(value):
+    assert MqttQueue._safe_int(value) is None
+    assert MqttQueue._normalize_temp(value) is None
 
 
 def test_mqtt_queue_progress_and_extractors():

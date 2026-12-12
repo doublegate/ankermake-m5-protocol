@@ -167,8 +167,8 @@ def _requested_printer_index(default=None):
             printers = getattr(cfg, "printers", []) or []
             if 0 <= printer_index < len(printers):
                 return printer_index
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug(f"Could not read the config to check printer index {printer_index}: {exc}")
     return fallback
 
 
@@ -541,8 +541,10 @@ def _send_light_via_videoqueue_session(vq, light, printer_index=None, timeout=10
                 time.sleep(0.2)
     finally:
         target = borrowed if borrowed is not None else vq
-        with suppress(Exception):
+        try:
             target.set_light_control_enabled(previous_light_control)
+        except Exception as exc:
+            log.debug("Could not restore the VideoQueue light-control flag: %s", exc)
 
     if last_error is not None:
         log.warning("Printer light command via VideoQueue failed: %s", last_error)
@@ -555,7 +557,7 @@ def set_printer_light_state(light, printer_index=None):
     light = bool(light)
     vq = get_video_service(printer_index)
     if vq is not None:
-        with suppress(Exception):
+        with suppress(AttributeError):
             vq.saved_light_state = light
         active_pppp = getattr(vq, "pppp", None)
         if active_pppp is not None and getattr(active_pppp, "connected", False):
@@ -586,8 +588,8 @@ def set_printer_light_state(light, printer_index=None):
         if vq is not None:
             try:
                 return _call_videoqueue_light_state(vq, light)
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("VideoQueue light command failed; trying a borrowed VideoQueue: %s", exc)
         try:
             with borrow_videoqueue(printer_index) as vq:
                 return _call_videoqueue_light_state(vq, light)

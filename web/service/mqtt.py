@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -1113,7 +1114,7 @@ class MqttQueue(Service):
     def _safe_int(value):
         try:
             return int(float(value))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: int(inf); int(nan) is a ValueError
             return None
 
     @staticmethod
@@ -1129,10 +1130,14 @@ class MqttQueue(Service):
             number = float(value)
         except (TypeError, ValueError):
             return None
+        if not math.isfinite(number):
+            return None  # NaN or infinity from the printer: unknown, like any other unusable value
         if max_value is not None:
             try:
                 max_value = float(max_value)
             except (TypeError, ValueError):
+                max_value = None
+            if max_value is not None and not math.isfinite(max_value):
                 max_value = None
         if max_value is not None and max_value > 0:
             if number < 0:

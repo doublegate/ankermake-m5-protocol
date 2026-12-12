@@ -183,7 +183,7 @@ def mqtt_monitor(env, command_topics, sniff_topics):
                 name = MqttMsgType(cmdtype).name
                 if name.startswith("ZZ_MQTT_CMD_"):
                     name = name[len("ZZ_MQTT_CMD_") :].lower()
-            except Exception:
+            except ValueError:  # not a known MqttMsgType
                 name = "unknown"
             print(f"  [{cmdtype:4}] {name:20} {payload}")
 

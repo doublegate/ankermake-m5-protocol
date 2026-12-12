@@ -559,6 +559,15 @@ class ServiceManager:
         del self.svcs[name]
         del self.refs[name]
 
+    @staticmethod
+    def _wake_for_replacement(name, old):
+        """Set the old service's wake-up event so its loop notices it should stop."""
+        try:
+            if hasattr(old, "_event"):
+                old._event.set()
+        except Exception as exc:
+            log.debug("%s: waking the old service failed: %s", name, exc)
+
     def replace_service(self, name: str, svc: Service):
         if name not in self:
             raise KeyError(f"Trying to replace unknown service {name!r}")
@@ -568,22 +577,16 @@ class ServiceManager:
         replacing_current_thread = old is current_thread()
         try:
             old.stop()
-        except Exception:
-            with contextlib.suppress(Exception):
-                old.wanted = False
-        else:
-            with contextlib.suppress(Exception):
-                old.wanted = False
-        try:
-            if hasattr(old, "_event"):
-                old._event.set()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("%s: stop() of the old service failed: %s", name, exc)
+        with contextlib.suppress(AttributeError):
+            old.wanted = False
+        self._wake_for_replacement(name, old)
         try:
             if hasattr(old, "_force_close_api"):
                 old._force_close_api()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("%s: closing the old service's connection failed: %s", name, exc)
 
         if not stopped and replacing_current_thread:
             log.warning("%s: Replacement requested from the old service thread; skipping stop wait", name)
@@ -601,13 +604,9 @@ class ServiceManager:
                 _REPLACE_SERVICE_STOP_TIMEOUT_SECONDS,
             )
 
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(AttributeError):
             old.running = False
-        try:
-            if hasattr(old, "_event"):
-                old._event.set()
-        except Exception:
-            pass
+        self._wake_for_replacement(name, old)
         try:
             if hasattr(old, "join") and not replacing_current_thread:
                 old.join(timeout=_REPLACE_SERVICE_JOIN_TIMEOUT_SECONDS)

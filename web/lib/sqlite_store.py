@@ -88,7 +88,7 @@ class SqliteStore:
         conn = getattr(self, "_failed_conn", None)
         self._failed_conn = None
         if conn is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(sqlite3.Error):
                 conn.close()
 
     def _recreate_db_after_corruption(self, exc):
@@ -102,7 +102,7 @@ class SqliteStore:
             self._close_failed_connection()
             raise exc
         if self._conn is not None:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(sqlite3.Error):
                 self._conn.close()
             self._conn = None
         quarantine_database(db_path, self._LABEL)
@@ -127,7 +127,7 @@ class SqliteStore:
         with self._lock:
             self._close_failed_connection()
             if self._conn is not None:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(sqlite3.Error):
                     self._conn.close()
             self.degraded = str(exc)
             self._log.error(self._DEGRADED_MESSAGE, os.fspath(self._db_file()), exc)
@@ -154,7 +154,7 @@ class SqliteStore:
                 raise
             old, self._conn = self._conn, new
             if old is not None:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(sqlite3.Error):
                     old.close()
 
     @contextlib.contextmanager
@@ -183,6 +183,6 @@ class SqliteStore:
         """Close the persistent connection. Call from worker_stop / teardown."""
         with self._lock:
             if self._conn is not None:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(sqlite3.Error):
                     self._conn.close()
                 self._conn = None

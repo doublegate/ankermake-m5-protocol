@@ -112,23 +112,27 @@ def probe_pppp(config, printer_index) -> bool:
 
         discovered = cli.pppp.lan_search(config)
         return any(result.get("duid") == printer.p2p_duid for result in discovered)
-    except Exception:
+    except Exception as exc:
+        log.debug("PPPP probe of printer %s failed: %s", printer_index, exc)
         return False
 
 
 def _release_api_resources(api):
     """Best-effort close of an api's UDP socket and packet dump file."""
-    try:
-        if getattr(api, "sock", None):
-            with contextlib.suppress(Exception):
-                api.sock.shutdown(2)
-            api.sock.close()
-    except Exception:
-        pass
+    sock = getattr(api, "sock", None)
+    if sock:
+        # OSError: ENOTCONN (a UDP socket has no connection to shut down) or already closed;
+        # AttributeError: a socket-like object without shutdown()/close().
+        with contextlib.suppress(AttributeError, OSError):
+            sock.shutdown(2)
+        with contextlib.suppress(AttributeError, OSError):
+            sock.close()
     close_dumper = getattr(getattr(api, "dumper", None), "close", None)
     if close_dumper is not None:
-        with contextlib.suppress(Exception):
+        try:
             close_dumper()
+        except Exception as exc:
+            log.debug("Closing the PPPP packet dump failed: %s", exc)
 
 
 class PPPPService(Service):
@@ -207,15 +211,15 @@ class PPPPService(Service):
         try:
             if getattr(api, "state", None) == PPPPState.Connected:
                 api.send(PktClose())
-        except Exception:
-            pass
-        with contextlib.suppress(Exception):
+        except Exception as exc:
+            log.debug("Sending PPPP close before the forced close failed: %s", exc)
+        with contextlib.suppress(AttributeError):
             api.state = PPPPState.Disconnected
         _release_api_resources(api)
         try:
             del self._api
-        except Exception:
-            with contextlib.suppress(Exception):
+        except AttributeError:
+            with contextlib.suppress(AttributeError):
                 self._api = None
 
     def stop(self):

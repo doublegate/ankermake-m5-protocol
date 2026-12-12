@@ -668,7 +668,8 @@ class HomeAssistantService:
         # everyone who can see the integration can read them (SEC-08).
         try:
             camera_token = runtime.app.config.get("camera_token") or ""
-        except Exception:
+        except Exception as exc:  # the message names the failure, never the token
+            log.debug(f"HA: no camera token available for the camera URLs: {type(exc).__name__}")
             camera_token = ""
         if camera_token:
             params += f"&camera_token={camera_token}"

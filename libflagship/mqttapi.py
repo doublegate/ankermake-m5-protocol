@@ -1,4 +1,3 @@
-import contextlib
 import json
 import logging as log
 import ssl
@@ -190,8 +189,10 @@ class AnkerMQTTBaseClient:
         reconnect then left two sockets open. reinitialise() is paho's public way to close them
         (it also resets the client, which is discarded after this). Safe to call twice.
         """
-        with contextlib.suppress(Exception):
+        try:
             self.disconnect()
+        except Exception as exc:  # the broker may already be gone; the sockets are closed below anyway
+            log.debug(f"MQTT disconnect before close failed: {exc}")
         self._mqtt.reinitialise()
 
     def loop(self):

@@ -104,7 +104,7 @@ def _is_url(value):
 def _attachment_name_from_url(url):
     try:
         parsed = urlparse(url)
-    except Exception:
+    except (AttributeError, TypeError, ValueError):  # not a string, or not a parseable URL
         return "attachment"
     name = os.path.basename(parsed.path)
     return name or "attachment"
@@ -342,7 +342,7 @@ class AppriseClient:
             return False, str(err)
         finally:
             for fp in file_handles:
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(OSError):
                     fp.close()
             for path in temp_paths:
                 with contextlib.suppress(OSError):

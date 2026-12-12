@@ -1,4 +1,3 @@
-import contextlib
 import logging
 import threading
 import time
@@ -337,8 +336,10 @@ class VideoQueue(Service):
             try:
                 self.pppp.await_ready()
             except ServiceStoppedError:
-                with contextlib.suppress(Exception):
+                try:
                     runtime.app.svc.put(self._pppp_service_name(), self.pppp)
+                except Exception as exc:
+                    log.debug("%s: returning the stopped PPPP service failed: %s", self.name, exc)
                 self._pppp_ref_held = False
                 self.pppp = None
             else:
@@ -501,8 +502,10 @@ class VideoQueue(Service):
 
         self._in_place_recovery = True
         try:
-            with contextlib.suppress(Exception):
+            try:
                 self.api_stop_live()
+            except Exception as exc:
+                log.debug("%s: stopping the live stream before recovery failed: %s", self.name, exc)
 
             old_pppp = self.pppp
             if old_pppp is not None:

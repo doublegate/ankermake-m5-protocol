@@ -98,7 +98,7 @@ def _iter_webview_decoded_fragments(data):
                 padded = candidate + (b"=" * (-len(candidate) % 4))
                 try:
                     decoded = base64.b64decode(padded, validate=False).decode("utf-8", "ignore")
-                except Exception:
+                except ValueError:  # binascii.Error: not base64 after all
                     continue
                 if not decoded or decoded in seen:
                     continue
@@ -109,7 +109,7 @@ def _iter_webview_decoded_fragments(data):
 def _session_from_json_payload(payload):
     try:
         obj = json.loads(payload)
-    except Exception:
+    except (TypeError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
 
     if not isinstance(obj, dict):
@@ -213,7 +213,8 @@ def _load_webview_session(data):
 def load(data, key=cachekey):
     try:
         raw = decrypt(data, key)
-    except Exception:
+    except (TypeError, ValueError):
+        # Not base64, not a whole number of AES blocks, or not UTF-8 once decrypted:
         # older versions of AnkerMake Slicer (now eufyMake Studio) saved unencrypted login
         # credentials in login, so attempt to decode the file contents as-is
         raw = data

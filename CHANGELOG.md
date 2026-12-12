@@ -15,12 +15,23 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- A NaN or infinite progress value from the printer no longer raises in MQTT message
+  handling (`int(nan)` / `int(inf)`): it reads as unknown, like any other unusable progress
+  value, and a non-finite progress scale is ignored. Temperatures got the same guard.
 - Timelapse snapshots now reach the web server on the port it was started with
   (`webserver run --port`): they read only `FLASK_PORT` and fell back to 4470, unlike the
   snapshot button and the Apprise snapshots (T-06.2-03, QUAL-05).
 
 ### Changed (internal)
 
+- No broad exception handler swallows an error silently any more (T-06.3-01, QUAL-06): the
+  44 sites that caught `Exception` (or used `contextlib.suppress(Exception)`) without
+  re-raising, logging or passing the error on now catch the narrow exception they expect
+  (`OSError` from closing a socket, `ValueError` from parsing, `sqlite3.Error` from closing a
+  connection, `AttributeError` for best-effort attribute updates) or log it at debug level
+  (warning when an upload's G-code cannot be scanned for the print-time marker).
+  `tests/test_no_silent_exception_swallowing.py` keeps it that way, and ruff's `S110`/`S112`
+  are no longer ignored. No behaviour change otherwise.
 - One module for local camera snapshots (T-06.2-03, QUAL-05): `web/snapshot.py` builds the
   ffmpeg capture against the local `/video` route (host and port, temp file, a fresh
   single-use internal token per ffmpeg run) for the snapshot route, the Apprise notifier and
