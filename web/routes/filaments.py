@@ -7,6 +7,7 @@ import time
 from secrets import token_urlsafe as token
 
 from flask import Blueprint, request
+from flask.typing import ResponseReturnValue
 
 import cli.model
 from web import filament_swap, runtime
@@ -16,13 +17,13 @@ bp = Blueprint("filaments", __name__)
 
 
 @bp.get("/api/filaments")
-def app_api_filaments_list():
+def app_api_filaments_list() -> ResponseReturnValue:
     """List all filament profiles."""
     return {"filaments": runtime.app.filaments.list_all()}
 
 
 @bp.post("/api/filaments")
-def app_api_filaments_create():
+def app_api_filaments_create() -> ResponseReturnValue:
     """Create a new filament profile."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -35,7 +36,7 @@ def app_api_filaments_create():
 
 
 @bp.put("/api/filaments/<int:profile_id>")
-def app_api_filaments_update(profile_id):
+def app_api_filaments_update(profile_id: int) -> ResponseReturnValue:
     """Update an existing filament profile."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -50,7 +51,7 @@ def app_api_filaments_update(profile_id):
 
 
 @bp.delete("/api/filaments/<int:profile_id>")
-def app_api_filaments_delete(profile_id):
+def app_api_filaments_delete(profile_id: int) -> ResponseReturnValue:
     """Delete a filament profile."""
     deleted = runtime.app.filaments.delete(profile_id)
     if not deleted:
@@ -59,7 +60,7 @@ def app_api_filaments_delete(profile_id):
 
 
 @bp.post("/api/filaments/<int:profile_id>/apply")
-def app_api_filaments_apply(profile_id):
+def app_api_filaments_apply(profile_id: int) -> ResponseReturnValue:
     """Send M104/M140 GCode to the printer for the given filament profile."""
     printer_index = runtime._requested_printer_index()
     profile = runtime.app.filaments.get(profile_id)
@@ -78,7 +79,7 @@ def app_api_filaments_apply(profile_id):
         return {"error": "Invalid temperature values in filament profile"}, 422
     gcode = f"M104 S{nozzle}\nM140 S{bed}"
     try:
-        with runtime.borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_request_mqtt(printer_index) as mqtt:
             filament_swap._assert_filament_service_ready(mqtt)
             mqtt.send_gcode(gcode)
     except RuntimeError as exc:
@@ -89,7 +90,7 @@ def app_api_filaments_apply(profile_id):
 
 
 @bp.post("/api/filaments/<int:profile_id>/duplicate")
-def app_api_filaments_duplicate(profile_id):
+def app_api_filaments_duplicate(profile_id: int) -> ResponseReturnValue:
     """Duplicate a filament profile."""
     profile = runtime.app.filaments.duplicate(profile_id)
     if profile is None:
@@ -98,7 +99,7 @@ def app_api_filaments_duplicate(profile_id):
 
 
 @bp.get("/api/filaments/service/swap")
-def app_api_filament_service_swap_state():
+def app_api_filament_service_swap_state() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     return filament_swap._serialize_filament_swap_state(
         filament_swap._filament_swap_state_get(printer_index=printer_index)
@@ -106,14 +107,14 @@ def app_api_filament_service_swap_state():
 
 
 @bp.post("/api/filaments/service/preheat")
-def app_api_filament_service_preheat():
+def app_api_filament_service_preheat() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     try:
         profile = filament_swap._filament_service_profile(payload, "profile_id")
         temp_c = filament_swap._filament_service_temp(profile, printer_index=printer_index)
         gcode = f"M104 S{temp_c}"
-        with runtime.borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_request_mqtt(printer_index) as mqtt:
             filament_swap._assert_filament_service_ready(mqtt)
             mqtt.send_gcode(gcode)
     except ValueError as exc:
@@ -136,7 +137,7 @@ def app_api_filament_service_preheat():
 
 
 @bp.post("/api/filaments/service/move")
-def app_api_filament_service_move():
+def app_api_filament_service_move() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     action = str(payload.get("action", "")).strip().lower()
@@ -167,7 +168,7 @@ def app_api_filament_service_move():
             delta_mm,
             feedrate_mm_min=feedrate_mm_min,
         )
-        with runtime.borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_request_mqtt(printer_index) as mqtt:
             filament_swap._assert_filament_service_ready(mqtt)
             current_temp = mqtt.nozzle_temp
             wait_for_heat = current_temp is None or current_temp < (
@@ -298,7 +299,7 @@ def _legacy_swap_feedrates():
 
 
 @bp.post("/api/filaments/service/swap/start")
-def app_api_filament_service_swap_start():
+def app_api_filament_service_swap_start() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
 
@@ -375,7 +376,7 @@ def app_api_filament_service_swap_start():
     if allow_legacy_swap:
         swap_state["message"] = (
             f"Guided automatic swap will preheat to {manual_swap_preheat_temp_c}°C, "
-            f"set {unload_profile['name']} to {unload_temp_c}°C, then home, "
+            f"set {unload_profile['name']} to {unload_temp_c}°C, then home, "  # type: ignore[index]  # set with allow_legacy_swap
             f"wait {home_pause_s:g}s, raise Z, "
             f"extrude {prime_length_mm} mm, and retract {unload_length_mm} mm."
         )
@@ -390,7 +391,7 @@ def app_api_filament_service_swap_start():
         return {"error": "A filament swap is already in progress"}, 409
 
     try:
-        with runtime.borrow_mqtt(printer_index) as mqtt:
+        with runtime.borrow_request_mqtt(printer_index) as mqtt:
             filament_swap._assert_filament_service_ready(mqtt)
             if allow_legacy_swap:
                 filament_swap._filament_swap_start_background(
@@ -417,7 +418,7 @@ def app_api_filament_service_swap_start():
 
 
 @bp.post("/api/filaments/service/swap/confirm")
-def app_api_filament_service_swap_confirm():
+def app_api_filament_service_swap_confirm() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     swap_state = filament_swap._filament_swap_state_get(printer_index=printer_index)
@@ -492,7 +493,7 @@ def app_api_filament_service_swap_confirm():
 
 
 @bp.post("/api/filaments/service/swap/cancel")
-def app_api_filament_service_swap_cancel():
+def app_api_filament_service_swap_cancel() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     swap_state = filament_swap._filament_swap_state_get(printer_index=printer_index)

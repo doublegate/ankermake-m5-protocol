@@ -153,7 +153,7 @@ class AnkerConfigManager(BaseConfigManager):
         return self._borrow("default", write=True)
 
     def open(self) -> AbstractContextManager[Config]:
-        return self._borrow("default", write=False, default_factory=lambda: Config(account=None, printers=[]))  # type: ignore[arg-type]  # no account yet
+        return self._borrow("default", write=False, default_factory=lambda: Config(account=None, printers=[]))
 
     def get_api_key(self) -> str | None:
         """Load the API key from config. Returns None if not set."""
@@ -324,7 +324,8 @@ def import_config_from_server(config: AnkerConfigManager, login_data: Mapping[st
     if recovered_token and recovered_token != auth_token:
         log.info("Recovered full auth token from eufyMake Studio session cache.")
         auth_token = recovered_token
-        cfg.account.auth_token = recovered_token
+        if cfg.account is not None:
+            cfg.account.auth_token = recovered_token
 
     # keep any user preferences and printer IPs
     existing = config.load("default", None)

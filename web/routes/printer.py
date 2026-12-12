@@ -13,6 +13,7 @@ import threading
 import time
 
 from flask import Blueprint, jsonify, request
+from flask.typing import ResponseReturnValue
 
 import cli.util
 import web.octoprint
@@ -72,7 +73,7 @@ def _gcode_unsafe_while_printing(line):
 
 
 @bp.post("/api/printer/gcode")
-def app_api_printer_gcode():
+def app_api_printer_gcode() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     if not payload or "gcode" not in payload:
@@ -95,7 +96,7 @@ def app_api_printer_gcode():
 
     normalized_gcode = "\n".join(lines)
 
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             unsafe = [line for line in lines if _gcode_unsafe_while_printing(line)]
             if unsafe:
@@ -106,14 +107,14 @@ def app_api_printer_gcode():
 
 
 @bp.post("/api/printer/home")
-def app_api_printer_home():
+def app_api_printer_home() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     axis = str(payload.get("axis", "all")).lower()
     if axis not in {"all", "xy", "z"}:
         return {"error": "Invalid home axis"}, 400
 
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             return {"error": "Motion commands blocked while printing"}, 409
         mqtt.send_home(axis)
@@ -122,7 +123,7 @@ def app_api_printer_home():
 
 
 @bp.post("/api/printer/control")
-def app_api_printer_control():
+def app_api_printer_control() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     if not payload or "value" not in payload:
@@ -135,7 +136,7 @@ def app_api_printer_control():
     if value not in {0, 2, 3, 4}:
         return {"error": "Invalid control value"}, 400
 
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if value == 0 and not (mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print):
             return {"error": "No active print to restart"}, 409
         mqtt.send_print_control(value)
@@ -144,9 +145,9 @@ def app_api_printer_control():
 
 
 @bp.post("/api/printer/autolevel")
-def app_api_printer_autolevel():
+def app_api_printer_autolevel() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
             return {"error": "Auto-leveling blocked while printing"}, 409
         mqtt.send_auto_leveling()
@@ -181,7 +182,7 @@ def _reset_backoff_for_new_viewer(mqtt_svc):
 
 
 @bp.post("/api/mqtt/reconnect")
-def app_api_mqtt_reconnect():
+def app_api_mqtt_reconnect() -> ResponseReturnValue:
     """Cancel MQTT reconnect back-off and attempt connection immediately."""
     printer_index = runtime._requested_printer_index()
     mqtt_svc = runtime.get_mqtt_service(printer_index)
@@ -193,9 +194,9 @@ def app_api_mqtt_reconnect():
 
 
 @bp.get("/api/printer/z-offset")
-def app_api_printer_z_offset():
+def app_api_printer_z_offset() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         state = mqtt.get_z_offset_state()
         if not state.get("available"):
             try:
@@ -209,9 +210,9 @@ def app_api_printer_z_offset():
 
 
 @bp.post("/api/printer/z-offset/refresh")
-def app_api_printer_z_offset_refresh():
+def app_api_printer_z_offset_refresh() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if getattr(mqtt, "_silent_reconnect_count", 0) > 0:
             # The watchdog has seen at least one full silent period since the last message:
             # the printer is off or offline, so do not wait out the refresh timeout.
@@ -228,7 +229,7 @@ def app_api_printer_z_offset_refresh():
 
 
 @bp.post("/api/printer/z-offset")
-def app_api_printer_z_offset_set():
+def app_api_printer_z_offset_set() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
@@ -246,7 +247,7 @@ def app_api_printer_z_offset_set():
 
 
 @bp.post("/api/printer/z-offset/nudge")
-def app_api_printer_z_offset_nudge():
+def app_api_printer_z_offset_nudge() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
@@ -254,7 +255,7 @@ def app_api_printer_z_offset_nudge():
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         try:
             current = mqtt.refresh_z_offset(timeout=printer_ops.Z_OFFSET_REFRESH_TIMEOUT_S)
             target_mm = round(current["mm"] + delta_mm, 2)
@@ -271,7 +272,7 @@ def app_api_printer_z_offset_nudge():
 
 
 @bp.get("/api/printer/bed-leveling")
-def app_api_printer_bed_leveling():
+def app_api_printer_bed_leveling() -> ResponseReturnValue:
     """Read the bilinear bed leveling grid from the printer.
 
     Opens a short-lived MQTT connection, sends M420 V, parses the BL-Grid
@@ -291,7 +292,7 @@ def app_api_printer_bed_leveling():
 
 
 @bp.get("/api/printer/settings-summary")
-def app_api_printer_settings_summary():
+def app_api_printer_settings_summary() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
@@ -313,7 +314,7 @@ def _octoprint_status():
 
 
 @bp.get("/api/printer")
-def app_api_octoprint_printer():
+def app_api_octoprint_printer() -> ResponseReturnValue:
     state, online = _octoprint_status()
     if not online:
         return {"error": "Printer is not operational"}, 409
@@ -321,12 +322,12 @@ def app_api_octoprint_printer():
 
 
 @bp.get("/api/job")
-def app_api_octoprint_job():
+def app_api_octoprint_job() -> ResponseReturnValue:
     return web.octoprint.job_payload(*_octoprint_status())
 
 
 @bp.get("/api/printer/runtime-state")
-def app_api_printer_runtime_state():
+def app_api_printer_runtime_state() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -336,7 +337,7 @@ def app_api_printer_runtime_state():
 
 
 @bp.get("/api/printer/alerts")
-def app_api_printer_alerts():
+def app_api_printer_alerts() -> ResponseReturnValue:
     buffer = logbuffers._get_printer_alert_buffer()
     limit = request.args.get("limit", 20, type=int)
     after = request.args.get("after", None, type=int)
@@ -344,7 +345,7 @@ def app_api_printer_alerts():
 
 
 @bp.get("/api/printer/bed-leveling/last")
-def app_api_printer_bed_leveling_last():
+def app_api_printer_bed_leveling_last() -> ResponseReturnValue:
     """Return the most recently saved bed leveling grid for the requested printer."""
     import glob
     import re

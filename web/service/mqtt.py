@@ -2231,7 +2231,7 @@ class MqttQueue(Service):
         self._timelapse.finish_capture(final=True)  # type: ignore[union-attr]  # has_active_capture() check above: not None
         return filename
 
-    def simulate_event(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    def simulate_event(self, event_type: str | None, payload: dict[str, Any] | None = None) -> None:
         """Simulate an MQTT event for testing.
 
         Supported event types:

@@ -9,18 +9,19 @@ import os
 import threading
 
 from flask import Blueprint, request
+from flask.typing import ResponseReturnValue
 
 from web import logbuffers, printer_ops, runtime, util
 
 
-def app_api_console_logs():
+def app_api_console_logs() -> ResponseReturnValue:
     buffer = logbuffers._get_console_log_buffer()
     limit = max(1, min(request.args.get("limit", 200, type=int), 1000))
     after_id = request.args.get("after", default=None, type=int)
     return buffer.snapshot(limit=limit, after_id=after_id)
 
 
-def app_api_debug_state():
+def app_api_debug_state() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     with runtime.borrow_mqtt(printer_index) as mqtt:
         if not mqtt:
@@ -28,7 +29,7 @@ def app_api_debug_state():
         return mqtt.get_state()
 
 
-def app_api_debug_config():
+def app_api_debug_config() -> ResponseReturnValue:
     payload = request.get_json(silent=True) or {}
     debug_logging = payload.get("debug_logging")
     printer_index = runtime._requested_printer_index()
@@ -40,7 +41,7 @@ def app_api_debug_config():
     return {"status": "ok"}
 
 
-def app_api_debug_simulate():
+def app_api_debug_simulate() -> ResponseReturnValue:
     payload = request.get_json(silent=True) or {}
     event_type = payload.get("type")
     event_payload = payload.get("payload") or {}
@@ -55,7 +56,7 @@ def app_api_debug_simulate():
     return {"status": "ok"}
 
 
-def app_api_debug_logs_list():
+def app_api_debug_logs_list() -> ResponseReturnValue:
     import glob
 
     if not runtime._log_dir:
@@ -64,7 +65,7 @@ def app_api_debug_logs_list():
     return {"files": sorted([os.path.basename(f) for f in files])}
 
 
-def app_api_debug_logs_content(filename):
+def app_api_debug_logs_content(filename: str) -> ResponseReturnValue:
     import collections
 
     if not runtime._log_dir:
@@ -91,7 +92,7 @@ def app_api_debug_logs_content(filename):
         return util._internal_error(e, "Could not read the log file")
 
 
-def app_api_debug_services():
+def app_api_debug_services() -> ResponseReturnValue:
     result = {}
     for name, svc in runtime.app.svc.svcs.items():
         result[name] = {
@@ -103,7 +104,7 @@ def app_api_debug_services():
     return {"services": result}
 
 
-def app_api_debug_service_restart(name):
+def app_api_debug_service_restart(name: str) -> ResponseReturnValue:
     if name not in runtime.app.svc.svcs:
         return {"error": f"Unknown service: {name}"}, 404
     svc = runtime.app.svc.svcs[name]
@@ -111,7 +112,7 @@ def app_api_debug_service_restart(name):
     return {"status": "restarting"}
 
 
-def app_api_debug_service_test(name):
+def app_api_debug_service_test(name: str) -> ResponseReturnValue:
     """Run a quick connectivity probe for a PPPP service."""
     if name != runtime.LEGACY_PPPP_SERVICE_NAME and not name.startswith(runtime.PPPP_SERVICE_PREFIX):
         return {"error": f"Test not supported for service '{name}'"}, 400
@@ -133,7 +134,7 @@ def app_api_debug_service_test(name):
     return {"result": "ok" if ok else "fail"}
 
 
-def app_api_debug_bed_leveling():
+def app_api_debug_bed_leveling() -> ResponseReturnValue:
     """Read the bed leveling grid from the printer (debug endpoint).
 
     Delegates to _read_bed_leveling_grid() for the actual work.
@@ -148,7 +149,7 @@ def app_api_debug_bed_leveling():
     return data
 
 
-def app_api_debug_printer_report(name):
+def app_api_debug_printer_report(name: str) -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):

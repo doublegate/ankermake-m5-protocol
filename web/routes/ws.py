@@ -11,6 +11,7 @@ import time
 
 from flask import Blueprint
 from flask_sock import Sock
+from simple_websocket import Server
 from simple_websocket.errors import ConnectionClosed
 
 import web.service.video
@@ -25,7 +26,7 @@ sock = Sock()
 
 
 @sock.route("/ws/mqtt", bp=bp)
-def mqtt(sock):
+def mqtt(sock: Server) -> None:
     """
     Handles receiving and sending messages on the 'mqttqueue' stream service through websocket
     """
@@ -58,7 +59,7 @@ def mqtt(sock):
 
 
 @sock.route("/ws/video", bp=bp)
-def video(sock):
+def video(sock: Server) -> None:
     """
     Handles receiving and sending messages on the 'videoqueue' stream service through websocket.
 
@@ -295,7 +296,7 @@ class _PpppStateView:
 
 
 @sock.route("/ws/pppp-state", bp=bp)
-def pppp_state(sock):
+def pppp_state(sock: Server) -> None:
     """
     Provides the status of the 'pppp' stream service through websocket.
 
@@ -373,7 +374,7 @@ def pppp_state(sock):
 
 
 @sock.route("/ws/upload", bp=bp)
-def upload(sock):
+def upload(sock: Server) -> None:
     """
     Provides upload progress updates through websocket
     """
@@ -395,7 +396,7 @@ def upload(sock):
 
 
 @sock.route("/ws/ctrl", bp=bp)
-def ctrl(sock):
+def ctrl(sock: Server) -> None:
     """
     Handles controlling of light and video quality through websocket
     """

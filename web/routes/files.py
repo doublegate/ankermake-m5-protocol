@@ -6,6 +6,7 @@ import logging
 import os
 
 from flask import Blueprint, request, url_for
+from flask.typing import ResponseReturnValue
 
 import cli.mqtt
 import cli.util
@@ -18,7 +19,7 @@ bp = Blueprint("files", __name__)
 
 
 @bp.post("/api/files/local")
-def app_api_files_local():
+def app_api_files_local() -> ResponseReturnValue:
     """
     Handles the uploading of files to Flask server
 
@@ -93,7 +94,7 @@ def app_api_files_local():
 
 
 @bp.get("/api/files/printer")
-def app_api_files_printer():
+def app_api_files_printer() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     source = str(request.args.get("source", "onboard") or "onboard").strip().lower()
     if source not in {"onboard", "usb"}:
@@ -135,7 +136,7 @@ def app_api_files_printer():
 
 
 @bp.get("/api/files/printer/thumbnail")
-def app_api_files_printer_thumbnail():
+def app_api_files_printer_thumbnail() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     source = str(request.args.get("source", "") or "").strip().lower() or None
     try:
@@ -158,7 +159,7 @@ def app_api_files_printer_thumbnail():
 
 
 @bp.post("/api/files/printer/print")
-def app_api_files_printer_print():
+def app_api_files_printer_print() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     source = str(payload.get("source", "") or "").strip().lower() or None
@@ -170,7 +171,7 @@ def app_api_files_printer_print():
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
-    with runtime.borrow_mqtt(printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
         if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
             return {"error": "Printer is already busy with another print job"}, 409
         started = mqtt.start_stored_file(file_path)

@@ -37,6 +37,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Fixed
 
+- A configuration without an account no longer raises `AttributeError`: `mqtt_open()` (the MQTT
+  CLI commands and the web services) says the configuration has no account, and the account part
+  of the configuration overview reads "(none)" (T-07.6-04).
 - **SIGTERM (`systemctl stop`, `docker stop` without the image's STOPSIGNAL) stops ankerctl
   cleanly.** It used to kill the process outright, skipping the services' shutdown: the
   printer's PPPP session was left to time out and MQTT and Home Assistant were not told. Now
@@ -112,6 +115,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Type checking covers the rest of the code (T-07.6-04): every Flask view in `web/routes/` and
+  every CLI command in `ankerctl.py` is annotated, and `make typecheck` (mypy) now checks
+  `web/routes/` and `ankerctl.py` too. `Config.account` is typed `Account | None`, which it can
+  be (an empty install; a restored backup may hold printers without an account). Routes that use
+  the MQTT service without a None check borrow it through `runtime.borrow_request_mqtt()`
+  (unchanged behaviour: a 503 when the service is missing).
 - `make lint` (ruff) now enforces a cyclomatic-complexity ceiling: rule `C901` with
   `max-complexity = 20` in `pyproject.toml`, and no per-function exemptions (T-07.6-02). The
   highest function today is at 19 (ruff's McCabe count).

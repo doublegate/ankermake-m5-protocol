@@ -18,11 +18,12 @@ show_missing = true
 
 [tool.mypy]
 # `make typecheck` (CI: "Type check (mypy)"): the annotated public interfaces of cli/, libflagship/
-# and web/ (T-06.5-05, QUAL-12). Flask view modules (web/routes/) and the app module are not
-# annotated yet and are only followed, not reported. mypy is pinned in requirements-dev.txt.
+# and web/ (T-06.5-05, QUAL-12), the Flask views in web/routes/ and the CLI commands in
+# ankerctl.py (T-07.6-04). The app module (web/__init__.py) is only followed, not reported.
+# mypy is pinned in requirements-dev.txt.
 python_version = "3.13"
-files = ["cli", "libflagship", "web"]
-exclude = ['^libflagship/(amtypes|mqtt|pppp)\.py$', '^web/__init__\.py$', '^web/routes/']
+files = ["ankerctl.py", "cli", "libflagship", "web"]
+exclude = ['^libflagship/(amtypes|mqtt|pppp)\.py$', '^web/__init__\.py$']
 follow_imports = "silent"
 ignore_missing_imports = true
 

@@ -8,6 +8,7 @@ import secrets
 import uuid
 import webbrowser
 from os import environ, path
+from typing import BinaryIO
 
 import click
 from rich import print  # you need python3
@@ -35,7 +36,7 @@ from libflagship.util import enhex
 log = logging.getLogger("main")
 
 
-def mqtt_topic_direction(topic):
+def mqtt_topic_direction(topic: str) -> str:
     if "/device/maker/" in topic:
         return "app->printer"
     if "/phone/maker/" in topic:
@@ -44,10 +45,19 @@ def mqtt_topic_direction(topic):
 
 
 class Environment:
-    def __init__(self):
+    """What the CLI group passes to its commands (set up in main())."""
+
+    config: cli.config.AnkerConfigManager
+    insecure: bool
+    mqtt_ca_cert: str | None
+    level: int
+    pppp_dump: str | None
+    printer_index: int
+
+    def __init__(self) -> None:
         self.mqtt_ca_cert = cli.model.default_mqtt_ca_cert()
 
-    def load_config(self, required=True):
+    def load_config(self, required: bool = True) -> None:
         with self.config.open() as config:
             if not getattr(config, "printers", False):
                 msg = (
@@ -59,7 +69,7 @@ class Environment:
                 else:
                     log.warning(msg)
 
-    def upgrade_config_if_needed(self):
+    def upgrade_config_if_needed(self) -> None:
         try:
             with self.config.open():
                 pass
@@ -100,7 +110,15 @@ pass_env = click.make_pass_decorator(Environment)
     help="Select printer number",
 )
 @click.pass_context
-def main(ctx, pppp_dump, insecure, mqtt_ca_cert, verbose, quiet, printer):
+def main(
+    ctx: click.Context,
+    pppp_dump: str | None,
+    insecure: bool,
+    mqtt_ca_cert: str | None,
+    verbose: int,
+    quiet: int,
+    printer: int,
+) -> None:
     ctx.ensure_object(Environment)
     env = ctx.obj
     levels = {
@@ -142,7 +160,7 @@ def main(ctx, pppp_dump, insecure, mqtt_ca_cert, verbose, quiet, printer):
 
 @main.group("mqtt", help="Low-level mqtt api access")
 @pass_env
-def mqtt(env):
+def mqtt(env: Environment) -> None:
     env.load_config()
 
 
@@ -158,7 +176,7 @@ def mqtt(env):
     help="Also subscribe to broad app-to-printer topic wildcards when broker ACLs permit it.",
 )
 @pass_env
-def mqtt_monitor(env, command_topics, sniff_topics):
+def mqtt_monitor(env: Environment, command_topics: bool, sniff_topics: bool) -> None:
     """
     Connect to mqtt broker, and show low-level events in realtime.
     """
@@ -195,7 +213,9 @@ def mqtt_monitor(env, command_topics, sniff_topics):
 @click.argument("args", type=cli.util.json_key_value, nargs=-1, metavar="[key=value] ...")
 @click.option("--force", "-f", default=False, is_flag=True, help="Allow dangerous commands")
 @pass_env
-def mqtt_send(env, command_type, args, force):
+def mqtt_send(
+    env: Environment, command_type: MqttMsgType, args: tuple[tuple[str, int | float | str], ...], force: bool
+) -> None:
     """
     Send raw command to printer via mqtt.
 
@@ -259,7 +279,9 @@ def mqtt_send(env, command_type, args, force):
     help="Seconds to keep collecting after the first response.",
 )
 @pass_env
-def mqtt_file_list_probe(env, source, source_value, timeout, window):
+def mqtt_file_list_probe(
+    env: Environment, source: str, source_value: int | None, timeout: float, window: float
+) -> None:
     """
     Probe the printer's storage file-list command (0x03f1).
 
@@ -296,7 +318,7 @@ def mqtt_file_list_probe(env, source, source_value, timeout, window):
 @mqtt.command("rename-printer")
 @click.argument("newname", type=str, required=True, metavar="<newname>")
 @pass_env
-def mqtt_rename_printer(env, newname):
+def mqtt_rename_printer(env: Environment, newname: str) -> None:
     """
     Set a new nickname for your printer
     """
@@ -325,7 +347,7 @@ def mqtt_rename_printer(env, newname):
     "M503 when no print is running.",
 )
 @pass_env
-def mqtt_gcode_dump(env, gcode, window, drain):
+def mqtt_gcode_dump(env: Environment, gcode: str, window: float, drain: int) -> None:
     """
     Send a GCode command and collect ALL ring-buffer output.
 
@@ -374,7 +396,7 @@ def mqtt_gcode_dump(env, gcode, window, drain):
 
 @mqtt.command("gcode")
 @pass_env
-def mqtt_gcode(env):
+def mqtt_gcode(env: Environment) -> None:
     """
     Interactive gcode command line. Send gcode command to the printer, and print the
     response.
@@ -404,13 +426,13 @@ def mqtt_gcode(env):
 
 
 @main.group("pppp", help="Low-level pppp api access")
-def pppp():
+def pppp() -> None:
     pass
 
 
 @pppp.command("lan-search")
 @pass_env
-def pppp_lan_search(env):
+def pppp_lan_search(env: Environment) -> None:
     """
     Attempt to find available printers on local LAN.
 
@@ -433,7 +455,7 @@ def pppp_lan_search(env):
     "--upload-rate-mbps", type=int, default=None, help="Upload rate limit in Mbps (choices: 5, 10, 25, 50, 100)"
 )
 @pass_env
-def pppp_print_file(env, file, no_act, upload_rate_mbps):
+def pppp_print_file(env: Environment, file: BinaryIO, no_act: bool, upload_rate_mbps: int | None) -> None:
     """
     Transfer print job to printer, and start printing.
 
@@ -477,7 +499,7 @@ def pppp_print_file(env, file, no_act, upload_rate_mbps):
     "--max-size", "-m", required=True, type=cli.util.FileSizeType(), help="Stop capture at this size (kb, mb, gb, etc)"
 )
 @pass_env
-def pppp_capture_video(env, file, max_size):
+def pppp_capture_video(env: Environment, file: BinaryIO, max_size: int) -> None:
     """
     Capture video stream from printer camera.
 
@@ -494,6 +516,8 @@ def pppp_capture_video(env, file, max_size):
         with tqdm(unit="b", total=max_size, unit_scale=True, unit_divisor=1024) as bar:
             while True:
                 d = api.recv_xzyh(chan=1)
+                if d is None:  # only with a timeout; this call waits for data
+                    continue
                 size += len(d.data)
                 file.write(d.data)
                 bar.set_postfix(size=cli.util.pretty_size(size), refresh=False)
@@ -511,14 +535,14 @@ def pppp_capture_video(env, file, max_size):
 
 
 @main.group("http", help="Low-level http api access")
-def http():
+def http() -> None:
     pass
 
 
 @http.command("calc-check-code")
 @click.argument("duid", required=True)
 @click.argument("mac", required=True)
-def http_calc_check_code(duid, mac):
+def http_calc_check_code(duid: str, mac: str) -> None:
     """
     Calculate printer 'check code' for http api version 1
 
@@ -534,7 +558,7 @@ def http_calc_check_code(duid, mac):
 @http.command("calc-sec-code")
 @click.argument("duid", required=True)
 @click.argument("mac", required=True)
-def http_calc_sec_code(duid, mac):
+def http_calc_sec_code(duid: str, mac: str) -> None:
     """
     Calculate printer 'security code' for http api version 2
 
@@ -548,7 +572,7 @@ def http_calc_sec_code(duid, mac):
     print(f"sec_code: {sec_code}")
 
 
-def _find_login_file():
+def _find_login_file() -> BinaryIO | None:
     """Auto-detect login cache from default install locations."""
     import os
 
@@ -600,7 +624,7 @@ def _find_login_file():
 
 @main.group("config", help="View and update configuration")
 @click.pass_context
-def config(ctx):
+def config(ctx: click.Context) -> None:
     if ctx.invoked_subcommand in {"import", "decode", "set-password", "remove-password", "login", "export", "manual"}:
         return
 
@@ -612,7 +636,7 @@ def config(ctx):
 @click.argument("fd", required=False, type=click.File("rb"), metavar="path/to/login.json")
 @click.option("--show-secrets", is_flag=True, help="Print full auth_token/user_id instead of redacting them")
 @pass_env
-def config_decode(env, fd, show_secrets):
+def config_decode(env: Environment, fd: BinaryIO | None, show_secrets: bool) -> None:
     """
     Decode a `login.json` file and print its contents.
     """
@@ -646,7 +670,7 @@ def config_decode(env, fd, show_secrets):
 )
 @click.option("--yes", "-y", is_flag=True, help="With --input: replace an existing configuration without asking")
 @pass_env
-def config_import(env, fd, backup_file, yes):
+def config_import(env: Environment, fd: BinaryIO | None, backup_file: BinaryIO | None, yes: bool) -> None:
     """
     Import printer and account information from login.json or slicer cache
 
@@ -680,7 +704,7 @@ def config_import(env, fd, backup_file, yes):
     log.info("Finished import")
 
 
-def _backup_passphrase(confirm):
+def _backup_passphrase(confirm: bool) -> str:
     """Passphrase from ANKERCTL_BACKUP_PASSPHRASE, else a hidden prompt (never a CLI argument)."""
     passphrase = environ.get(cli.backup.PASSPHRASE_ENVVAR)
     if passphrase:
@@ -700,7 +724,7 @@ def _backup_passphrase(confirm):
     "--encrypt", is_flag=True, help=f"Encrypt with a passphrase (prompted, or from ${cli.backup.PASSPHRASE_ENVVAR})"
 )
 @pass_env
-def config_export(env, output, encrypt):
+def config_export(env: Environment, output: str, encrypt: bool) -> None:
     """
     Back up the configuration, print history and filament profiles to one archive.
 
@@ -720,7 +744,7 @@ def config_export(env, output, encrypt):
     )
 
 
-def _config_restore(env, backup_file, yes):
+def _config_restore(env: Environment, backup_file: BinaryIO, yes: bool) -> None:
     blob = backup_file.read(cli.backup.MAX_ARCHIVE_BYTES + 1)
     passphrase = _backup_passphrase(confirm=False) if cli.backup.is_encrypted(blob) else None
     exists = env.config.config_path("default").exists()
@@ -785,7 +809,20 @@ def _config_restore(env, backup_file, yes):
 )
 @click.option("--yes", "-y", is_flag=True, help="Replace an existing configuration without asking")
 @pass_env
-def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p_key, user_id, email, yes):
+def config_manual(
+    env: Environment,
+    sn: str,
+    p2p_duid: str,
+    ip_addr: str,
+    region: str,
+    model: str,
+    name: str,
+    mqtt_key: str,
+    p2p_key: str,
+    user_id: str,
+    email: str,
+    yes: bool,
+) -> None:
     """
     Create the configuration from values you hold, with no AnkerMake cloud call.
 
@@ -831,7 +868,7 @@ def config_manual(env, sn, p2p_duid, ip_addr, region, model, name, mqtt_key, p2p
 @click.argument("email", required=False)
 @click.argument("password", required=False)
 @pass_env
-def config_login(env, country, email, password):
+def config_login(env: Environment, country: str | None, email: str | None, password: str | None) -> None:
     """
     Fetch configuration by logging in with provided credentials.
     """
@@ -908,7 +945,7 @@ def config_login(env, country, email, password):
 
 @config.command("show")
 @pass_env
-def config_show(env):
+def config_show(env: Environment) -> None:
     """Show current config"""
 
     log.info(f"Loading config from {env.config.config_path('default')}")
@@ -916,7 +953,7 @@ def config_show(env):
 
     # read config from json file named `ankerctl/default.json`
     with env.config.open() as cfg:
-        if not cfg:
+        if not cfg or cfg.account is None:  # a Config is false without an account
             log.error("No printers configured. Run 'config import' to populate.")
             return
 
@@ -950,7 +987,7 @@ def config_show(env):
 @config.command("set-password")
 @click.argument("key", required=False)
 @pass_env
-def config_set_password(env, key):
+def config_set_password(env: Environment, key: str | None) -> None:
     """
     Set an API key for web server authentication.
 
@@ -974,7 +1011,7 @@ def config_set_password(env, key):
 
 @config.command("remove-password")
 @pass_env
-def config_remove_password(env):
+def config_remove_password(env: Environment) -> None:
     """
     Remove the API key and disable authentication.
     """
@@ -988,7 +1025,7 @@ WEB_SERVER_CHOICES = ("auto", "gunicorn", "werkzeug")
 
 @main.group("webserver", help="Built-in webserver support")
 @pass_env
-def webserver(env):
+def webserver(env: Environment) -> None:
     env.load_config(False)
 
 
@@ -1012,7 +1049,7 @@ def webserver(env):
     help="gunicorn request threads; each websocket or camera stream holds one [default: 32]",
 )
 @pass_env
-def webserver_run(env, host, port, server, threads):
+def webserver_run(env: Environment, host: str, port: int, server: str, threads: int | None) -> None:
     import web
     from web import server as web_server
 

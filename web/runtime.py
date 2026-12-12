@@ -388,6 +388,16 @@ def borrow_mqtt(
 
 
 @contextmanager
+def borrow_request_mqtt(printer_index: int | None = None) -> Iterator["MqttQueue"]:
+    """borrow_mqtt() for a route: inside a request it never yields None (it raises
+    ServiceUnavailableError, a 503), and this says so to the type checker (T-07.6-04)."""
+    with borrow_mqtt(printer_index) as mqtt:
+        if mqtt is None:
+            raise ServiceUnavailableError("The printer's MQTT service is not available")
+        yield mqtt
+
+
+@contextmanager
 def borrow_pppp(printer_index: int | None = None, ready: bool = True) -> Iterator["PPPPService"]:
     last_error = None
     for name in _pppp_service_candidates(printer_index):

@@ -157,8 +157,10 @@ make install-tools
   (`[tool.ruff.lint.mccabe]`). There are no per-function exemptions: split a function that
   grows past it (characterization tests first, as in T-07.6-01/02) instead of adding a `noqa`.
 - **Types:** every public function and method in `cli/`, the hand-written `libflagship/` modules
-  and `web/` (except the Flask views in `web/routes/` and `web/__init__.py`) is annotated
-  (T-06.5-05). `make typecheck` runs mypy (pinned in `requirements-dev.txt`, configured in
+  and `web/` (except `web/__init__.py`) is annotated (T-06.5-05), and so are the Flask views in
+  `web/routes/` (they return `flask.typing.ResponseReturnValue`) and the CLI commands in
+  `ankerctl.py` (T-07.6-04). A route that uses the printer's MQTT service without a None check
+  borrows it with `runtime.borrow_request_mqtt()`, which never yields None (503 instead). `make typecheck` runs mypy (pinned in `requirements-dev.txt`, configured in
   `[tool.mypy]` in `pyproject.toml`) over that scope; CI's "Type check (mypy)" job runs it as a
   blocking gate. Annotate new public functions; use Python 3.13 syntax (`list[str]`,
   `X | None`), keep project-module imports that exist only for annotations under
