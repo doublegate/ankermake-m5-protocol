@@ -36,6 +36,8 @@ build-local.sh
 # blanket *.spec rule must NOT be added here or packaging silently breaks.
 /build/
 /dist/
+# scripts/source_archives.py writes the release's source archives here.
+/release/
 *.egg-info/
 
 # Windows (MSVC) build outputs, e.g. from compiling examples/ankernet_probe.cpp: the

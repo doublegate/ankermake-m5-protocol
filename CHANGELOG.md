@@ -25,9 +25,34 @@ point at that repository. 1.11.2 is the first release of this fork
   `400 {"error": "The upload has no file"}`. Before, the first was sent to the printer as a
   file with an empty name, and the second got werkzeug's HTML error page (T-07.6-05).
 
+- Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
+  version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
+  gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the
+  lock check). The GitHub release waits for the Docker images; the add-on manifest is bumped
+  after the release. Images carry the commit in `org.opencontainers.image.revision`.
+- Release source archives hold exactly the files git tracks (the `transwarp` submodule
+  included) and the build fails on any compiled binary in them; they no longer include ignored
+  or generated files from the build checkout.
+- Native bundles: a `linux-arm64` bundle joins linux-amd64, windows-amd64 and both macOS ones,
+  and each bundle's smoke test now starts its web server and fetches `/api/health`,
+  `/api/version` and the main page (the old `--help` check never imported the web package).
+  The bundles still do not include ffmpeg: install it separately for snapshots and timelapses.
+- The release workflow runs as a dry run (nothing pushed or released) on pull requests that
+  change packaging, and by hand.
+
 - `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.
+
+### Changed (internal)
+
+- `PPPPService.worker_run()`, the PPPP hot path tuned in 1.15.0, is split into steps
+  (`_connected_api`, `_poll`, `_drain_socket`, `_dispatch_drw`, `_read_stream_head`,
+  `_read_aabb_reply`): cyclomatic complexity 31 (radon) to 9, pinned first by
+  `tests/test_pppp_worker_run_paths.py` (28 tests over every branch). `benchmarks/bench_pppp_hotpath.py`
+  gains a `service_stream_cpu_us_per_pkt` case that streams XZYH video frames through
+  `worker_run()` itself: 44.3 us per packet before and 44.7 after (median of 8 interleaved runs,
+  run-to-run spread 1.8 us), the same within noise (T-07.6-01).
 
 ## [1.16.0] - 2026-12-12
 

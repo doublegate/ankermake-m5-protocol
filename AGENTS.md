@@ -214,7 +214,16 @@ Things that have actually cost time here. Most are not visible from the code.
 
 - **Default branch here is `main`; upstream's is `master`.** `ci.yml` triggers on both, so it
   works either way — but re-check after any merge from upstream, and note that the release
-  workflow is tag-only (`v**`), so nothing publishes on a branch push.
+  workflow publishes only on a tag push (`v**`). On pull requests that touch packaging (and by
+  hand) it runs as a dry run: the gate, source archives, native bundles and the multi-arch
+  image build, with nothing pushed or released.
+
+- **Release tags are checked before anything is built** (`scripts/release_check.py`): the tag
+  must spell `pyproject.toml`'s version (`1.17.0rc1` -> `v1.17.0-rc.1`), a final tag must be on
+  `main`, a pre-release on `main` or `dev/**`. The publishing jobs then wait for the full gate
+  (tests on 3.13/3.14/3.15, lint, mypy, the coverage floor, the lock check). Source archives
+  hold the tracked files only and fail on any compiled binary (`scripts/source_archives.py`);
+  each native bundle must serve `/api/health`, `/api/version` and `/` (`scripts/smoke_bundle.py`).
 
 <<< MC-PROJECT-END >>>
 
