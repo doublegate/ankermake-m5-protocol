@@ -140,8 +140,10 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 ### Adding a New MQTT Command Type
 
 1. Check if type exists in `libflagship/mqtt.py` (MqttMsgType enum)
-2. If new type needed, add to `specification/mqtt.stf` and run `make update`
-3. Implement handler following existing patterns
+2. If new type needed, add to `specification/mqtt.stf` and run `make update` (regenerates
+   `libflagship/mqtt.py` and `static/js/core/mqtt-msg-type.js`)
+3. Implement handler following existing patterns, comparing `commandType` against the enum name
+   (`MqttMsgType.ZZ_MQTT_CMD_...`), never against a bare number
 
 ### Adding a New Web Route
 

@@ -25,7 +25,7 @@ version: 1.0.0
 - `libflagship/mqtt.py`
 - `libflagship/pppp.py`
 - `libflagship/amtypes.py`
-- `static/libflagship.js`
+- `static/js/core/mqtt-msg-type.js`
 
 ## Workflow für Protokolländerungen
 

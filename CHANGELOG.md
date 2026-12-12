@@ -24,6 +24,17 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- MQTT command types are named from the specification everywhere (T-06.5-01, ARCH-06). The three
+  types the fork handles but the catalog lacked are in `specification/mqtt.stf` (and so in
+  `libflagship.mqtt.MqttMsgType`): `ZZ_MQTT_CMD_STOP_COMPLETE` (1057),
+  `ZZ_MQTT_CMD_FILAMENT_RUNOUT` (1085) and `ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR` (1086). The MQTT
+  service and the web UI compare `commandType` against those names instead of bare numbers: the
+  transwarp JS template now generates the ES module `static/js/core/mqtt-msg-type.js`, which the
+  Home tab imports, and the never-loaded `static/libflagship.js` is gone.
+  `tests/test_command_type_names.py` cross-checks the spec, the Python enum and the JS module and
+  fails on a numeric comparison. Only visible difference: `ankerctl mqtt monitor` labels those
+  three types by name instead of `unknown`, and `mqtt send` accepts the three names.
+||||||| 2943ee7
 - Dead code and tracked build artifacts are gone (T-06.5-02, T-06.5-03; ARCH-08, ARCH-10,
   QUAL-13, QUAL-15). Removed without callers anywhere (code, tests, templates, the HA add-on):
   `cli.mqtt.mqtt_query`, `libflagship.notifications.events.is_known_event`,
