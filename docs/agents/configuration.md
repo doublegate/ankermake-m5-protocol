@@ -92,9 +92,19 @@ ones below are supported.
 | Variable | Default | Description |
 |---|---|---|
 | `ANKERCTL_LOG_DIR` | /logs if that directory exists, else unset | Directory for the log files (`ankerctl.log`, `mqtt.log`, `web.log`, ...). Set but empty: no file logging. |
+| `ANKERCTL_LOG_MAX_MB` | `10` | Each log file in `ANKERCTL_LOG_DIR` is renamed to `<name>.1` at this size, in MB; `0`: never rotate (then use the logrotate file in `packaging/linux/`). |
+| `ANKERCTL_LOG_BACKUPS` | `4` | Rotated files kept per log file (`<name>.1` ... `<name>.N`), minimum 1. |
 | `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `ANKERCTL_CONSOLE_BUFFER_LINES` | `2000` | Lines kept for the web console (`GET /api/console/logs`), minimum 100. |
 | `ANKERCTL_PRINTER_ALERT_BUFFER_SIZE` | `100` | Printer alerts kept in memory (`GET /api/printer/alerts`), minimum 10. |
+
+#### Disk space
+
+On a Raspberry Pi the archive, the timelapses, the logs and the databases share the SD card, and a full card breaks the databases. The quotas are off by default, so an upgrade deletes nothing; see also `PRINT_HISTORY_MAX_ARCHIVE_MB`, `TIMELAPSE_MAX_STORAGE_MB` and `ANKERCTL_LOG_MAX_MB`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANKERCTL_MIN_FREE_MB` | `64` | Free space to keep, in MB: below it an upload is not archived, and timelapse frames, timelapse videos and saved snapshots are not written (logged once). `0`: no floor. |
 
 #### Print history
 
@@ -102,10 +112,11 @@ ones below are supported.
 |---|---|---|
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
+| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts. |
 
 #### Timelapse
 
-Defaults for settings stored in the config file (see *Config file vs environment*), except `TIMELAPSE_FFMPEG_*` and `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`.
+Defaults for settings stored in the config file (see *Config file vs environment*), except `TIMELAPSE_FFMPEG_*`, `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`, `TIMELAPSE_MAX_STORAGE_MB` and `TIMELAPSE_KEEP_RAW_FRAMES`.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -118,6 +129,8 @@ Defaults for settings stored in the config file (see *Config file vs environment
 | `TIMELAPSE_CAMERA_SOURCE` | `follow` | Camera for the timelapse: `follow` (the Home tab's choice), `printer` or `external`. |
 | `TIMELAPSE_FFMPEG_PRESET` | `veryfast` | x264 preset for assembling the video (`ultrafast` ... `veryslow`). |
 | `TIMELAPSE_FFMPEG_THREADS` | `2` | Encoder threads; `0` lets x264 use every core. |
+| `TIMELAPSE_MAX_STORAGE_MB` | 0 (no quota) | Most MB of finished timelapse media kept per printer (videos, their frames, saved snapshots). Over it the oldest go first; the newest video with its frames, the newest snapshot collection and a capture in progress are never removed. |
+| `TIMELAPSE_KEEP_RAW_FRAMES` | `true` | Keep a print's JPG frames (Snapshots tab) after its video is assembled; `false` deletes them once the video exists. Frames of a print without a video are always kept. |
 | `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC` | `600` | Give up assembling a video after this many seconds (at least 60 is used). |
 
 #### Home Assistant

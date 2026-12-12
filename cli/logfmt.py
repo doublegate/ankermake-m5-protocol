@@ -1,9 +1,16 @@
 import logging
+import logging.handlers
 import threading
 
 import click
 
 import cli.redact
+from cli.env import env_int
+
+# Log files rotate by size (T-07.2-01, OPS-06): each file is renamed to <name>.1 at this many MB
+# and this many old files are kept, so six log files on an SD card stay bounded.
+_DEFAULT_LOG_MAX_MB = 10
+_DEFAULT_LOG_BACKUPS = 4
 
 
 class ColorFormatter(logging.Formatter):
@@ -48,6 +55,18 @@ class ExitOnExceptionHandler(logging.StreamHandler):
             raise SystemExit(127)
 
 
+def log_rotation() -> tuple[int, int]:
+    """(max bytes, backups) of a log file: ANKERCTL_LOG_MAX_MB (0: never rotate), ANKERCTL_LOG_BACKUPS."""
+    max_mb = env_int("ANKERCTL_LOG_MAX_MB", _DEFAULT_LOG_MAX_MB, min_value=0) or 0
+    backups = env_int("ANKERCTL_LOG_BACKUPS", _DEFAULT_LOG_BACKUPS, min_value=1) or _DEFAULT_LOG_BACKUPS
+    return max_mb * 1024 * 1024, backups
+
+
+def _log_file_handler(path: str) -> logging.Handler:
+    max_bytes, backups = log_rotation()
+    return logging.handlers.RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups)
+
+
 def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logging.Logger:
     handlers: list[logging.Handler] = [ExitOnExceptionHandler()]
     cli.redact.install()  # every record is redacted before any handler writes it (SEC-08)
@@ -58,7 +77,7 @@ def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logg
         os.makedirs(log_dir, exist_ok=True)
 
         # Root logger file handler (everything)
-        root_handler = logging.FileHandler(os.path.join(log_dir, "ankerctl.log"))
+        root_handler = _log_file_handler(os.path.join(log_dir, "ankerctl.log"))
         root_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
         handlers.append(root_handler)
 
@@ -73,7 +92,7 @@ def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logg
 
         for name, filename in loggers.items():
             logger = logging.getLogger(name)
-            handler = logging.FileHandler(os.path.join(log_dir, filename))
+            handler = _log_file_handler(os.path.join(log_dir, filename))
             handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s]: %(message)s"))
             logger.addHandler(handler)
             # We keep propagate=True so logs also go to root handler (stdout + ankerctl.log)

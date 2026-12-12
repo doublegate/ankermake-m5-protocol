@@ -6,7 +6,7 @@ Docker (T-07.1-03, audit FEAT-13 and OPS-18):
 | File | Install as | Purpose |
 |---|---|---|
 | [`ankerctl.service`](ankerctl.service) | `/etc/systemd/system/ankerctl.service` | the service: gunicorn, graceful stop, memory and CPU limits, sandboxing |
-| [`ankerctl.logrotate`](ankerctl.logrotate) | `/etc/logrotate.d/ankerctl` | rotation of the log files, only with `ANKERCTL_LOG_DIR` |
+| [`ankerctl.logrotate`](ankerctl.logrotate) | `/etc/logrotate.d/ankerctl` | optional: logrotate instead of ankerctl's own rotation (see *Logs*) |
 | [`../../.env.example`](../../.env.example) | `/etc/ankerctl.env`, mode 0600 | every environment variable, generated from `cli/env_registry.py` |
 
 ## Install
@@ -22,7 +22,6 @@ sudo /opt/ankerctl/.venv/bin/pip install -r /opt/ankerctl/requirements.lock
 sudo install -m 0600 -o root -g root /opt/ankerctl/.env.example /etc/ankerctl.env
 sudoedit /etc/ankerctl.env        # ANKERCTL_API_KEY at least; see below
 sudo install -m 0644 /opt/ankerctl/packaging/linux/ankerctl.service /etc/systemd/system/
-sudo install -m 0644 /opt/ankerctl/packaging/linux/ankerctl.logrotate /etc/logrotate.d/ankerctl
 sudo systemctl daemon-reload
 sudo systemctl enable --now ankerctl
 ```
@@ -78,8 +77,19 @@ reboot; `/sys/fs/cgroup/cgroup.controllers` then lists `memory`, and
 
 By default ankerctl logs to stderr, which systemd keeps in the journal (`journalctl -u ankerctl`).
 With `ANKERCTL_LOG_DIR=/var/log/ankerctl` it also writes files there (the unit creates the
-directory); `ankerctl.logrotate` rotates them weekly or at 10 MB, keeping four. On an SD card
-leave `ANKERCTL_LOG_DIR` unset.
+directory) and rotates each one itself at `ANKERCTL_LOG_MAX_MB` (10 MB), keeping
+`ANKERCTL_LOG_BACKUPS` (four) old files. To let logrotate do it instead (by age, compressed), set
+`ANKERCTL_LOG_MAX_MB=0` and install `ankerctl.logrotate` as `/etc/logrotate.d/ankerctl`; do not
+run both, or each file is rotated twice. On an SD card leave `ANKERCTL_LOG_DIR` unset.
+
+## Disk space
+
+The G-code archive, the timelapse videos and frames, the logs and the databases share the SD
+card, and a full card breaks the databases. Below `ANKERCTL_MIN_FREE_MB` (64 MB) free, ankerctl
+stops archiving uploads and writing timelapse frames, videos and saved snapshots, and logs it
+once. Byte quotas are off by default (an upgrade deletes nothing); on a Pi set, for example,
+`PRINT_HISTORY_MAX_ARCHIVE_MB=2048` and `TIMELAPSE_MAX_STORAGE_MB=4096` in `/etc/ankerctl.env`
+to remove the oldest archived G-code and timelapses beyond that.
 
 ## Backups
 

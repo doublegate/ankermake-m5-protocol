@@ -34,6 +34,17 @@ point at that repository. 1.11.2 is the first release of this fork
   Both need the API key when one is set (`X-Api-Key`, or `?apikey=` for that request only; a
   camera token does not open them) and name printers by index and disks by role, never by
   serial, address, path or file name. `GET /api/health` stays public and unchanged.
+- **Bounded disk use** (T-07.2-01, OPS-06, FEAT-05). Log files in `ANKERCTL_LOG_DIR` now rotate
+  by size: each is renamed to `<name>.1` at `ANKERCTL_LOG_MAX_MB` (default 10) and
+  `ANKERCTL_LOG_BACKUPS` (default 4) old files are kept; `ANKERCTL_LOG_MAX_MB=0` turns it off for
+  logrotate. Optional byte quotas, off by default so an upgrade deletes nothing:
+  `PRINT_HISTORY_MAX_ARCHIVE_MB` removes the stored G-code of the oldest prints (their history
+  entries stay; a running print's file is never removed) and `TIMELAPSE_MAX_STORAGE_MB` the
+  oldest timelapse videos, frames and saved snapshots of a printer (never the newest video, the
+  newest collection or a capture in progress). `TIMELAPSE_KEEP_RAW_FRAMES=false` deletes a
+  print's frames once its video exists. The free-space floor the G-code archive kept (64 MB) is
+  now `ANKERCTL_MIN_FREE_MB` and also stops timelapse frames, videos and saved snapshots, logged
+  once until space recovers.
 
 ### Fixed
 
