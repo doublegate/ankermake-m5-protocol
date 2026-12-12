@@ -70,7 +70,7 @@ api.stop()
 ```python
 # Frontend: AutoWebSocket class with auto-reconnect in ankersrv.js
 # Backend: service.notify() → ServiceManager.stream() → WebSocket
-@sock.route("/ws/mqtt")
+@sock.route("/ws/mqtt", bp=bp)  # web/routes/ws.py: routes live on blueprint `ws`
 def mqtt_ws(sock):
     for data in app.svc.stream("mqttqueue"):
         sock.send(json.dumps(data))
@@ -135,7 +135,8 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 
 ### Adding a New Web Route
 
-1. Add Flask route function in `web/__init__.py`
+1. Add the route to the blueprint for its area in `web/routes/` (`@bp.get(...)`, `@bp.post(...)`);
+   a new area gets a new module there, registered in `web/__init__.py`
 2. If it modifies state, make it POST/PUT/DELETE (auth enforced automatically)
 3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS` (`web/auth.py`)
 4. If it's a debug-only route, add it inside the `ANKERCTL_DEV_MODE` branch of

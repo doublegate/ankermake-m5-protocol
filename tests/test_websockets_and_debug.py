@@ -7,7 +7,7 @@ from simple_websocket.errors import ConnectionClosed
 
 import web as web_module
 from cli.model import Account, Config, Printer
-from web import _pppp_probe_interval
+from web.routes.ws import _pppp_probe_interval
 
 API_KEY = "secret-key-123456"
 
@@ -91,7 +91,8 @@ def _base_config():
 
 
 def _ws_handler(module, name):
-    return module.app.view_functions[name].__closure__[0].cell_contents
+    """The websocket handler function behind route ``name`` of blueprint ``ws``."""
+    return module.app.view_functions[f"ws.{name}"].__closure__[0].cell_contents
 
 
 def _install_app_state(module, **values):
@@ -448,7 +449,7 @@ def test_pppp_probe_helper_and_state_websocket_emit_status(monkeypatch):
     monkeypatch.setattr("web.time.monotonic", lambda: 100.0)
 
     try:
-        web_module._maybe_start_pppp_probe("test")
+        web_module.routes.ws._maybe_start_pppp_probe("test")
         with web_module.app.pppp_probe_lock:
             thread = web_module.app.pppp_probe["thread"]
         if thread is not None:
@@ -463,7 +464,7 @@ def test_pppp_probe_helper_and_state_websocket_emit_status(monkeypatch):
         )
         web_module.app.svc = services
         monkeypatch.setattr(
-            "web._maybe_start_pppp_probe",
+            "web.routes.ws._maybe_start_pppp_probe",
             lambda reason="scheduled", printer_index=None: None,
         )
         monkeypatch.setattr("web.time.sleep", lambda seconds: None)
@@ -512,7 +513,7 @@ def test_pppp_state_websocket_marks_stale_probe_success_dormant_without_reprobe(
             }
         )
         web_module.app.svc = services
-        monkeypatch.setattr("web._maybe_start_pppp_probe", record_probe)
+        monkeypatch.setattr("web.routes.ws._maybe_start_pppp_probe", record_probe)
         monkeypatch.setattr("web.time.time", lambda: 120.0)
         monkeypatch.setattr("web.time.monotonic", lambda: 120.0)
         monkeypatch.setattr("web.time.sleep", lambda seconds: None)
@@ -554,7 +555,7 @@ def test_pppp_probe_helper_skips_when_services_are_already_recovering(monkeypatc
     monkeypatch.setattr("web.service.pppp.probe_pppp", lambda config, idx: calls.append((config, idx)) or True)
 
     try:
-        web_module._maybe_start_pppp_probe("test", printer_index=0)
+        web_module.routes.ws._maybe_start_pppp_probe("test", printer_index=0)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
         with web_module.app.pppp_probe_lock:
