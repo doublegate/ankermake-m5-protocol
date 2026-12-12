@@ -176,7 +176,13 @@ class FileUploadInfo:
 
     @classmethod
     def from_data(
-        cls, data: bytes, filename: "str | PathLike[str]", user_name: str, user_id: str, machine_id: str, type: int = 0
+        cls,
+        data: bytes | bytearray,
+        filename: "str | PathLike[str]",
+        user_name: str,
+        user_id: str,
+        machine_id: str,
+        type: int = 0,
     ) -> Self:
         return cls(
             name=cls.sanitize_filename(os.path.basename(filename)),

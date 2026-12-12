@@ -25,7 +25,8 @@ lint:
 	@$(PYTHON) -m ruff format --check .
 
 # mypy (pinned in requirements-dev.txt; scope and settings in [tool.mypy] in pyproject.toml) over
-# the annotated public interfaces of cli/, libflagship/ and web/. CI runs it as a blocking gate.
+# ankerctl.py's CLI commands and the annotated interfaces of cli/, libflagship/ and web/ (Flask views
+# included). CI runs it as a blocking gate.
 typecheck:
 	@$(PYTHON) -m mypy
 
