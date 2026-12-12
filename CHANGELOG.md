@@ -27,6 +27,13 @@ point at that repository. 1.11.2 is the first release of this fork
   graceful stop (`KillSignal=SIGTERM`, `KillMode=mixed`, `TimeoutStopSec=30`), `MemoryHigh=448M`,
   `MemoryMax=640M`, `CPUQuota=300%` and `TasksMax=256` sized from the Raspberry Pi 3B
   measurements, and sandboxing (T-07.1-03, T-07.1-04, FEAT-13, OPS-18).
+- **Monitoring endpoints** (T-07.2-02, FEAT-11): `GET /api/health/details` (JSON readiness:
+  200 when configured and running, 503 when not configured or stopping) and `GET /metrics`
+  (Prometheus text format 0.0.4) report service states, each printer's MQTT link age, print
+  progress and temperatures, free disk space, memory and uptime, without `ANKERCTL_DEV_MODE`.
+  Both need the API key when one is set (`X-Api-Key`, or `?apikey=` for that request only; a
+  camera token does not open them) and name printers by index and disks by role, never by
+  serial, address, path or file name. `GET /api/health` stays public and unchanged.
 
 ### Fixed
 

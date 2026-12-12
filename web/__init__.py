@@ -30,6 +30,7 @@ from web.routes import config as config_routes
 from web.routes import debug
 from web.routes import filaments as filaments_routes
 from web.routes import files as files_routes
+from web.routes import health as health_routes
 from web.routes import history as history_routes
 from web.routes import printer as printer_routes
 from web.routes import settings as settings_routes
@@ -312,6 +313,7 @@ app.register_blueprint(history_routes.bp)
 app.register_blueprint(camera_routes.bp)
 app.register_blueprint(files_routes.bp)
 app.register_blueprint(printer_routes.bp)
+app.register_blueprint(health_routes.bp)
 app.register_blueprint(auth.bp)
 
 # Authentication runs before every other request hook, so an unauthenticated request gets 401
