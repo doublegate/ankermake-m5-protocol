@@ -2,28 +2,20 @@
 temperature chart redraws only when there is something new."""
 
 import re
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
+from _frontend_js import module_url, run_module, source
 
-JS = (Path(__file__).resolve().parent.parent / "static" / "ankersrv.js").read_text()
-
-
-def _run_node(script):
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node is not installed")
-    return subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+JS = source()  # every module of the page
+HOME = source("tabs/home.js")
+UTIL = module_url("core/util.js")
 
 
 def test_when_visible_skips_hidden_tabs():
-    fn = re.search(r"function whenVisible\(fn\) \{.*?\n    \}", JS, re.S).group(0)
-    out = _run_node(
-        "const document = { hidden: false };\n"
-        + fn
-        + "\nlet calls = 0; const poll = whenVisible(function (x) { calls += x; return 'ran'; });"
+    out = run_module(
+        f"import {{ whenVisible }} from {UTIL!r};\n"
+        "globalThis.document = { hidden: false };"
+        "\nlet calls = 0; const poll = whenVisible(function (x) { calls += x; return 'ran'; });"
         "\nconst a = poll(1); document.hidden = true; const b = poll(10); document.hidden = false; poll(100);"
         "\nprocess.stdout.write(JSON.stringify([calls, a, b === undefined]));"
     )
@@ -49,7 +41,7 @@ def test_server_polls_pause_while_hidden(poll):
 
 
 def test_a_shown_tab_refreshes_at_once():
-    listener = re.search(r'document\.addEventListener\("visibilitychange".*?\n    \}\);', JS, re.S).group(0)
+    listener = re.search(r'document\.addEventListener\("visibilitychange".*?\n    \}\);', HOME, re.S).group(0)
     assert "loadPrinterRuntimeState()" in listener
     assert "pollHomeConsoleUpdates()" in listener
 
@@ -57,11 +49,8 @@ def test_a_shown_tab_refreshes_at_once():
 def test_the_temperature_chart_redraws_for_every_new_sample_and_window_change():
     """The buffer stays at its maximum length once full (one sample in, one out), so the
     redraw must key on the newest sample itself, and on the selected window."""
-    fn = re.search(r"function tempChartNeedsRedraw\(rendered, latest, windowSec, now\) \{.*?\n    \}", JS, re.S).group(
-        0
-    )
-    out = _run_node(
-        fn
+    out = run_module(
+        f"import {{ tempChartNeedsRedraw }} from {UTIL!r};\n"
         + """
 const a = {t: 1}, b = {t: 2};
 const r = {latest: a, windowSec: 300, at: 1000};
@@ -76,18 +65,21 @@ process.stdout.write(JSON.stringify([
 
 
 def test_the_temperature_chart_uses_the_redraw_check():
-    refresh = re.search(r'\["tempChartRefresh"\] = setInterval\(.*?\}\), 2000\);', JS, re.S).group(0)
+    chart = source("tabs/home-chart.js")
+    refresh = re.search(r'\["tempChartRefresh"\] = setInterval\(.*?\}\), 2000\);', chart, re.S).group(0)
     assert "tempChartNeedsRedraw(" in refresh
     assert "tempChartRenderedLength" not in refresh  # the length-based gate missed samples once full
 
 
-def _fn(name):
-    return re.search(rf"function {name}\([^)]*\) \{{.*?\n    \}}", JS, re.S).group(0)
+def _fn(name, js):
+    """A module-level function of ``js``, up to its closing brace in column 0."""
+    return re.search(rf"function {name}\([^)]*\) \{{.*?\n\}}", js, re.S).group(0)
 
 
 def test_retry_after_is_read_from_a_503_only():
-    out = _run_node(
-        _fn("retryAfterMs") + "\nprocess.stdout.write(JSON.stringify(["
+    out = run_module(
+        f"import {{ retryAfterMs }} from {UTIL!r};\n"
+        "process.stdout.write(JSON.stringify(["
         "retryAfterMs(503, '48'), retryAfterMs(503, '900'), retryAfterMs(503, null),"
         "retryAfterMs(503, 'soon'), retryAfterMs(503, '-3'), retryAfterMs(200, '48'), retryAfterMs(502, '48')]));"
     )
@@ -97,16 +89,16 @@ def test_retry_after_is_read_from_a_503_only():
 def test_runtime_polling_honours_retry_after():
     """During a reconnect back-off the page polled runtime-state every 5 s although each answer
     said when to come back: about 60 requests in a 5-minute back-off."""
-    body = _fn("loadPrinterRuntimeState")
+    body = _fn("loadPrinterRuntimeState", HOME)
     assert "Date.now() < _printerRuntimeRetryAt" in body
     assert 'retryAfterMs(resp.status, resp.headers.get("Retry-After"))' in body
-    reconnect = JS[JS.index('"/api/mqtt/reconnect"') - 400 : JS.index('"/api/mqtt/reconnect"')]
+    reconnect = HOME[HOME.index('"/api/mqtt/reconnect"') - 400 : HOME.index('"/api/mqtt/reconnect"')]
     assert "_printerRuntimeRetryAt = 0" in reconnect  # the Reconnect button polls again at once
 
 
 def test_live_mqtt_messages_end_the_polling_wait():
     """Another tab's reconnect can bring the printer back before this tab's Retry-After ends; a
     message on /ws/mqtt shows it is talking again (review of #40)."""
-    handler = JS[JS.index("sockets.mqtt = new AutoWebSocket(") :]
+    handler = HOME[HOME.index("sockets.mqtt = new AutoWebSocket(") :]
     message = handler[handler.index("message: function (ev) {") :][:400]
     assert "_printerRuntimeRetryAt = 0" in message

@@ -68,7 +68,7 @@ api.stop()
 ### WebSocket Stream Pattern
 
 ```python
-# Frontend: AutoWebSocket class with auto-reconnect in ankersrv.js
+# Frontend: AutoWebSocket class with auto-reconnect in static/js/core/websocket.js
 # Backend: service.notify() → ServiceManager.stream() → WebSocket
 @sock.route("/ws/mqtt")
 def mqtt_ws(sock):

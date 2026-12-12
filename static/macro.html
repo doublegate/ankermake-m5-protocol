@@ -2,6 +2,10 @@
     <script src="{{ url_for('static', filename=url) }}"></script>
 {%- endmacro %}
 
+{% macro static_module(url) -%}
+    <script type="module" src="{{ url_for('static', filename=url) }}"></script>
+{%- endmacro %}
+
 {% macro static_css(url) -%}
     <link rel="stylesheet" href="{{ url_for('static', filename=url) }}" />
 {%- endmacro %}
