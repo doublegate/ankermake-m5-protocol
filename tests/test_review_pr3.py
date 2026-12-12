@@ -114,7 +114,7 @@ def test_manual_snapshot_timestamp_is_offset_aware():
 
     import web
 
-    src = inspect.getsource(web.app_api_snapshot)
+    src = inspect.getsource(web.routes.camera.app_api_snapshot)
     assert "taken_at = datetime.now().astimezone()" in src
 
 

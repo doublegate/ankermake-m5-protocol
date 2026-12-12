@@ -1289,9 +1289,9 @@ def test_timelapse_current_routes_honor_requested_printer_index():
 
 
 def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
-    import web
+    import web.routes.camera
 
-    clock = fake_clock(web)  # the frame waits run on a fake clock instead of sleeping 8 s
+    clock = fake_clock(web.routes.camera)  # the frame waits run on a fake clock instead of sleeping 8 s
     client = app.test_client()
     old_values, old_svc = _install_app_state(video_supported=False, videoqueue=None)
 

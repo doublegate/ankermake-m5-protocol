@@ -6,7 +6,6 @@ import tempfile
 import threading
 import time
 
-import web
 import web.camera
 from cli.model import (
     default_apprise_config,
@@ -368,7 +367,7 @@ class AppriseNotifier:
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
                     temp_path = temp_file.name
 
-                host, port = web._local_web_host_port()
+                host, port = runtime._local_web_host_port()
                 web.camera.capture_camera_snapshot_to_file(
                     camera_settings,
                     ffmpeg_path,

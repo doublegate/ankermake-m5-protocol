@@ -15,6 +15,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The camera routes move into blueprint `camera` (`web/routes/camera.py`, T-06.1-01): `/video`,
+  `/api/camera/frame`, `/api/camera/stream` and `/api/snapshot` with their camera selection and
+  capture helpers. `_local_web_host_port` and the stream queue sizes move into `web/runtime.py`,
+  so the notification service no longer imports the `web` package. Pure move; endpoint names
+  gain the `camera.` prefix (no `url_for()` caller used them).
 - The file routes move into blueprint `files` (`web/routes/files.py`, T-06.1-01): the
   OctoPrint-compatible upload `/api/files/local`, the printer storage list and thumbnails, and
   printing a stored file. The preview image proxy (size and type checks, remembered gone

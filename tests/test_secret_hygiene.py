@@ -126,7 +126,7 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
 
     monkeypatch.setattr(web.camera, "_run_ffmpeg_snapshot", fake_run)
     monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: "ffmpeg")
-    path = web._capture_selected_camera_snapshot_temp(
+    path = web.routes.camera._capture_selected_camera_snapshot_temp(
         {"source": "printer", "effective_source": "printer", "printer_index": 0},
         require_active_stream=False,
     )

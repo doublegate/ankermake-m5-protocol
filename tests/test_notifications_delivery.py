@@ -490,7 +490,7 @@ def external_camera(monkeypatch):
         web_module.runtime, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": "external"}
     )
     monkeypatch.setattr(web_module.runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(web_module, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
+    monkeypatch.setattr(web_module.runtime, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
     monkeypatch.setattr(web_camera, "capture_camera_snapshot_to_file", capture)
     return state
 
