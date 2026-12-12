@@ -195,7 +195,7 @@ make install-tools
 python3 -m pytest tests/ -q
 ```
 
-As of v1.16.0 that is about 2,240 tests in ~130 files (`conftest.py` +
+As of v1.17.0 that is about 2,630 tests in ~150 files (`conftest.py` +
 `test_*.py`). The exact count will drift as the suite grows — re-run the command rather than
 trusting this number. Skips are environment-gated (Node.js, the transwarp submodule); a growing
 skip count on a machine that should support those paths is worth investigating.
