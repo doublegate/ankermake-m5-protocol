@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The settings routes move into blueprint `settings` (`web/routes/settings.py`, T-06.1-01):
+  notifications and the test message, camera, timelapse, MQTT and Home Assistant, filament
+  service and its advanced command file, the Windows launcher, with the secret masking and
+  destination checks they use. Pure move; endpoint names gain the `settings.` prefix. Two
+  tests that replaced `AppriseClient` with `raising=False` patched a name the route no longer
+  reads; they now patch `web.routes.settings` and fail loudly if it moves again.
 - The filament routes move into blueprint `filaments` (`web/routes/filaments.py`, T-06.1-01):
   profiles (list, create, update, delete, duplicate, apply) and the filament service (preheat,
   move, guided swap start, confirm, cancel). The filament service machinery (settings

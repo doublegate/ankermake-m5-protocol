@@ -13,7 +13,7 @@ from test_security_validation import _auth_headers
 import web
 from web import app
 
-MASK = web._SECRET_MASK
+MASK = web.routes.settings._SECRET_MASK
 
 
 @pytest.mark.parametrize(
@@ -58,7 +58,7 @@ def test_unchanged_destination_with_the_mask_still_saves(secured):  # noqa: F811
 @pytest.mark.parametrize("route", ["/api/notifications/settings", "/api/notifications/test"])
 def test_apprise_key_cannot_follow_a_new_server(secured, route, monkeypatch):  # noqa: F811
     sent = []
-    monkeypatch.setattr(web, "AppriseClient", lambda cfg: sent.append(cfg) or _NoSend(), raising=False)
+    monkeypatch.setattr(web.routes.settings, "AppriseClient", lambda cfg: sent.append(cfg) or _NoSend())
     resp = secured.post(
         route, json={"apprise": {"key": MASK, "server_url": "https://evil.example"}}, headers=_auth_headers()
     )
@@ -83,7 +83,7 @@ class _NoSend:
 )
 def test_an_omitted_secret_is_kept_too_so_it_cannot_follow_a_new_destination(secured, route, body, monkeypatch):  # noqa: F811
     """Leaving the secret out keeps the stored one exactly as posting the mask does."""
-    monkeypatch.setattr(web, "AppriseClient", lambda cfg: _NoSend(), raising=False)
+    monkeypatch.setattr(web.routes.settings, "AppriseClient", lambda cfg: _NoSend())
     resp = secured.post(route, json=body, headers=_auth_headers())
     assert resp.status_code == 400
 

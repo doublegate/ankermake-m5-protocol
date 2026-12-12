@@ -7,7 +7,7 @@ The directory is interpolated into a .bat file the operator runs.  cmd.exe expan
 
 import pytest
 
-from web import _build_windows_launcher_bat
+from web.routes.settings import _build_windows_launcher_bat
 
 
 @pytest.mark.parametrize(
