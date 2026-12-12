@@ -40,6 +40,9 @@
     "printer": [
       "_default_template_ctx_processor"
     ],
+    "settings": [
+      "_default_template_ctx_processor"
+    ],
     "timelapse": [
       "_default_template_ctx_processor"
     ]
@@ -342,7 +345,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_notifications_settings",
+      "endpoint": "settings.app_api_notifications_settings",
       "methods": [
         "GET"
       ],
@@ -350,7 +353,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_notifications_settings_update",
+      "endpoint": "settings.app_api_notifications_settings_update",
       "methods": [
         "POST"
       ],
@@ -358,7 +361,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_notifications_test",
+      "endpoint": "settings.app_api_notifications_test",
       "methods": [
         "POST"
       ],
@@ -502,7 +505,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_camera",
+      "endpoint": "settings.app_api_settings_camera",
       "methods": [
         "GET"
       ],
@@ -510,7 +513,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_camera_update",
+      "endpoint": "settings.app_api_settings_camera_update",
       "methods": [
         "POST"
       ],
@@ -518,7 +521,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_filament_service",
+      "endpoint": "settings.app_api_settings_filament_service",
       "methods": [
         "GET"
       ],
@@ -526,7 +529,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_filament_service_update",
+      "endpoint": "settings.app_api_settings_filament_service_update",
       "methods": [
         "POST"
       ],
@@ -534,7 +537,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_filament_service_advanced",
+      "endpoint": "settings.app_api_settings_filament_service_advanced",
       "methods": [
         "GET"
       ],
@@ -542,7 +545,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_filament_service_advanced_open",
+      "endpoint": "settings.app_api_settings_filament_service_advanced_open",
       "methods": [
         "POST"
       ],
@@ -550,7 +553,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_launcher_bat",
+      "endpoint": "settings.app_api_settings_launcher_bat",
       "methods": [
         "POST"
       ],
@@ -558,7 +561,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_mqtt",
+      "endpoint": "settings.app_api_settings_mqtt",
       "methods": [
         "GET"
       ],
@@ -566,7 +569,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_mqtt_update",
+      "endpoint": "settings.app_api_settings_mqtt_update",
       "methods": [
         "POST"
       ],
@@ -574,7 +577,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_timelapse",
+      "endpoint": "settings.app_api_settings_timelapse",
       "methods": [
         "GET"
       ],
@@ -582,7 +585,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_settings_timelapse_update",
+      "endpoint": "settings.app_api_settings_timelapse_update",
       "methods": [
         "POST"
       ],

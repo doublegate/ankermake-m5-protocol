@@ -81,12 +81,12 @@ def test_preview_sandbox_csp_survives_after_request():
 )
 def test_unc_host_rejects_cmd_metacharacters(path):
     with pytest.raises(ValueError):
-        web._build_windows_launcher_bat(path)
+        web.routes.settings._build_windows_launcher_bat(path)
 
 
 def test_unc_and_drive_paths_still_work():
-    assert web._build_windows_launcher_bat(r"\\nas\share\ankerctl")
-    assert web._build_windows_launcher_bat(r"C:\ankerctl")
+    assert web.routes.settings._build_windows_launcher_bat(r"\\nas\share\ankerctl")
+    assert web.routes.settings._build_windows_launcher_bat(r"C:\ankerctl")
 
 
 @pytest.mark.parametrize(

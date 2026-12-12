@@ -143,7 +143,7 @@ def test_notifications_settings_get_update_and_test(monkeypatch):
     cleaned = []
     created_configs = []
     monkeypatch.setattr("web.notifications.AppriseNotifier", FakeNotifier)
-    monkeypatch.setattr("web.AppriseClient", FakeClient)
+    monkeypatch.setattr("web.routes.settings.AppriseClient", FakeClient)
 
     try:
         unauthorized = client.get("/api/notifications/settings")
@@ -181,7 +181,7 @@ def test_notifications_test_rejects_malformed_nested_fields(monkeypatch):
 
     posts = []
     monkeypatch.setattr(
-        "web.AppriseClient._post",
+        "web.routes.settings.AppriseClient._post",
         lambda self, title, body, attachments=None: posts.append((title, body)) or (True, "sent"),
     )
 
@@ -575,7 +575,7 @@ def test_notifications_test_cleans_up_attachments_when_post_raises(monkeypatch):
             raise ValueError("transport exploded")
 
     monkeypatch.setattr("web.notifications.AppriseNotifier", FakeNotifier)
-    monkeypatch.setattr("web.AppriseClient", FakeClient)
+    monkeypatch.setattr("web.routes.settings.AppriseClient", FakeClient)
 
     try:
         tested = client.post(

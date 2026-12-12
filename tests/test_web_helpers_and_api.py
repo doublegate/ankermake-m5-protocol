@@ -9,7 +9,7 @@ import pytest
 import web as web_module
 from cli.model import Account, Config, Printer
 from libflagship import resolve_root_dir
-from web import _configure_request_limits, _deep_update, _resolve_apprise, app
+from web import _configure_request_limits, app
 from web.auth import _safe_same_site_redirect_target
 from web.config import ConfigImportError
 from web.filament_swap import (
@@ -31,6 +31,7 @@ from web.printer_ops import (
     _z_offset_mm_to_steps,
     _z_offset_steps_to_mm,
 )
+from web.routes.settings import _deep_update, _resolve_apprise
 from web.runtime import _env_int
 from web.util import flash_redirect
 

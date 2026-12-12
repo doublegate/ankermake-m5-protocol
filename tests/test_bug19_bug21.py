@@ -216,6 +216,6 @@ def test_ctrl_ignores_non_object_messages(payload):
 def test_integration_lists_both_sources_when_an_external_camera_is_configured():
     integration = {}
     camera_config = {"printer_supported": True, "external": {"configured": True}}
-    web._add_camera_source_urls(integration, camera_config, "https://pi.example", "?printer_index=0")
+    web.routes.settings._add_camera_source_urls(integration, camera_config, "https://pi.example", "?printer_index=0")
     assert integration["printer_stream_url"].endswith("&source=printer")
     assert integration["external_stream_url"].endswith("&source=external")
