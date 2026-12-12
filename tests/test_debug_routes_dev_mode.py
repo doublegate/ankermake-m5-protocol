@@ -229,3 +229,37 @@ def test_log_viewer_path_traversal_blocked(dev_web, monkeypatch, tmp_path):
     assert encoded.status_code != 200
     assert legit.status_code == 200
     assert legit.get_json()["content"] == "hello\n"
+
+
+# Dev mode adds exactly these routes to the inventory in tests/data/route_inventory.json and
+# changes nothing else (hooks, error handlers, the other rules).
+DEV_ONLY_RULES = {
+    ("/api/debug/bed-leveling", "app_api_debug_bed_leveling", ("GET",)),
+    ("/api/debug/config", "app_api_debug_config", ("POST",)),
+    ("/api/debug/logs", "app_api_debug_logs_list", ("GET",)),
+    ("/api/debug/logs/<filename>", "app_api_debug_logs_content", ("GET",)),
+    ("/api/debug/printer-report/<name>", "app_api_debug_printer_report", ("GET",)),
+    ("/api/debug/services", "app_api_debug_services", ("GET",)),
+    ("/api/debug/services/<name>/restart", "app_api_debug_service_restart", ("POST",)),
+    ("/api/debug/services/<name>/test", "app_api_debug_service_test", ("POST",)),
+    ("/api/debug/simulate", "app_api_debug_simulate", ("POST",)),
+    ("/api/debug/state", "app_api_debug_state", ("GET",)),
+}
+
+
+def test_dev_mode_route_inventory(dev_web):
+    import json
+
+    from test_route_inventory import SNAPSHOT, route_inventory
+
+    expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    current = route_inventory(dev_web.app)
+
+    def key(item):
+        return (item["rule"], item["endpoint"], tuple(item["methods"]), item["websocket"])
+
+    added = {key(item) for item in current["rules"]} - {key(item) for item in expected["rules"]}
+    removed = {key(item) for item in expected["rules"]} - {key(item) for item in current["rules"]}
+    assert added == {(*rule, False) for rule in DEV_ONLY_RULES}
+    assert removed == set()
+    assert {k: v for k, v in current.items() if k != "rules"} == {k: v for k, v in expected.items() if k != "rules"}

@@ -181,6 +181,13 @@ Routes that exist only with `ANKERCTL_DEV_MODE=true` are tested in
 `tests/test_debug_routes_dev_mode.py`, which reloads `web` once for the whole file; do not add
 `importlib.reload(web)` to other tests.
 
+`tests/test_route_inventory.py` pins every URL rule (path, endpoint, methods, websocket flag),
+the app-wide request hooks in their order, the context processors and the error handlers in
+`tests/data/route_inventory.json`. A change that adds, removes or moves a route fails it on
+purpose: regenerate the snapshot with
+`ANKERCTL_UPDATE_ROUTE_INVENTORY=1 python3 -m pytest tests/test_route_inventory.py` and review
+the diff in the same change.
+
 Coverage (statement) is measured with `coverage.py`:
 
 ```bash
