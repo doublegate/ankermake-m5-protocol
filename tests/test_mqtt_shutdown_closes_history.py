@@ -18,20 +18,37 @@ class FakeHistory:
         self.closed.set()
 
 
+class FakeTimelapse:
+    def __init__(self):
+        self.stopped = 0
+
+    def handle_mqtt_service_stopped(self):
+        self.stopped += 1
+
+    def shutdown(self):
+        pass
+
+
+class FakeClient:
+    def close(self):
+        pass
+
+
 class QuietMqtt(MqttQueue):
-    """MqttQueue's lifecycle without a broker: worker_init() only creates the history."""
+    """MqttQueue without a broker: worker_init() and worker_start() only create stand-ins for the
+    history, the timelapse service and the MQTT client. worker_stop() is the real one, so a
+    restart runs the production stop hook."""
 
     def worker_init(self):
         self._history = FakeHistory()
+        self._timelapse = FakeTimelapse()
+        self._ha = None
 
     def worker_start(self):
-        pass
+        self.client = FakeClient()
 
     def worker_run(self, timeout):
         self.idle(timeout=timeout)
-
-    def worker_stop(self):
-        pass
 
 
 def test_shutdown_closes_the_print_history():
@@ -60,6 +77,7 @@ def test_a_restart_keeps_the_print_history_open():
         svc.await_stopped(timeout=5)
         svc.start()
         assert svc.await_ready(timeout=5)
+        assert svc._timelapse.stopped == 1, "the real worker_stop() did not run"
         assert not history.closed.is_set()
     finally:
         manager.atexit(timeout=5)
