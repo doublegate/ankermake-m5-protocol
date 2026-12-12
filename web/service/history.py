@@ -277,7 +277,9 @@ class PrintHistory(SqliteStore):
                 )
             if self._max_archive_bytes > 0:
                 evicted = self._evict_archives_over_quota(conn)
-            self._delete_unreferenced_archives(conn)
+            # The evicted files are unreferenced inside this transaction only: leave them to the
+            # post-commit deletion, so a failed commit cannot orphan rows from their files.
+            self._delete_unreferenced_archives(conn, spare=evicted)
         # After the commit: a failed transaction must not leave rows pointing at deleted files.
         self._delete_archive_relpaths(evicted)
 
@@ -499,7 +501,7 @@ class PrintHistory(SqliteStore):
         entry["thumbnail_available"] = bool(thumbnail_on_disk or entry.get("preview_url"))
         return entry
 
-    def _delete_unreferenced_archives(self, conn):
+    def _delete_unreferenced_archives(self, conn, spare=()):
         archive_dir = self._archive_dir
         if not archive_dir or not os.path.isdir(archive_dir):
             return
@@ -512,6 +514,7 @@ class PrintHistory(SqliteStore):
             ).fetchall()
             if row[0]
         }
+        keep |= set(spare)
         keep |= {self._thumbnail_relpath(name) for name in keep if self._thumbnail_relpath(name)}
         for name in os.listdir(archive_dir):
             if name in keep:

@@ -7,6 +7,7 @@ import logging
 import logging.handlers
 import os
 import shutil
+import sqlite3
 import time
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -144,6 +145,40 @@ def test_archive_quota_never_removes_an_active_print(monkeypatch, tmp_path):
 
     assert os.listdir(tmp_path / "gcode_archive") == [active]
     assert all(not (tmp_path / "gcode_archive" / name).exists() for name in done)
+
+
+class _FailingCommit:
+    """A connection whose commit fails, as on a full or failing disk."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def commit(self):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_archive_quota_deletes_nothing_when_the_commit_fails(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANKERCTL_MIN_FREE_MB", "0")
+    db = tmp_path / "history.db"
+    history = PrintHistory(db_path=db)
+    names = [_archive_print(history, f"part{i}.gcode", f"t{i}") for i in range(3)]
+    old = time.time() - 2 * 3600  # past the grace period of the unreferenced-file sweep
+    for name in names:
+        os.utime(tmp_path / "gcode_archive" / name, (old, old))
+
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    settled = _settled_history(db)
+    real = settled._conn
+    settled._conn = _FailingCommit(real)
+    with pytest.raises(sqlite3.OperationalError):
+        settled._prune_locked()
+    settled._conn = real
+
+    assert sorted(os.listdir(tmp_path / "gcode_archive")) == sorted(names)
+    assert all(e["archive_relpath"] for e in settled.get_history(limit=10))
 
 
 def test_archive_upload_refuses_below_the_free_space_floor(monkeypatch, tmp_path):
