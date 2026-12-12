@@ -12,6 +12,7 @@ from contextlib import suppress
 from flask import Blueprint, Response, request
 
 import web.camera
+import web.snapshot
 from web import auth, runtime, util
 from web.lib.service import RunState, ServiceStoppedError
 
@@ -116,21 +117,13 @@ def _capture_selected_camera_snapshot_temp(
         if camera_error is not None:
             raise ValueError(camera_error)
 
-    temp_path = web.camera.create_temp_snapshot_file()
-    host, port = runtime._local_web_host_port()
-    extra_headers = auth._internal_video_header  # a fresh single-use token per ffmpeg run
-    web.camera.capture_camera_snapshot_to_file(
+    return web.snapshot.capture_local_snapshot_temp(
         camera_settings,
         ffmpeg_path,
-        temp_path,
-        host=host,
-        port=port,
         timeout=SNAPSHOT_FFMPEG_TIMEOUT_SEC,
         for_timelapse=for_timelapse,
         scale=scale,
-        extra_headers=extra_headers,
     )
-    return temp_path
 
 
 @bp.get("/api/camera/frame")
@@ -246,12 +239,7 @@ def app_api_camera_stream():
                     ),
                 )
                 for frame in subscription.frames():
-                    yield (
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n"
-                        b"Cache-Control: no-store\r\n"
-                        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n"
-                    )
+                    yield web.camera.mjpeg_part(frame)
             except web.camera.CameraCaptureError:
                 pass
             finally:
@@ -291,12 +279,7 @@ def app_api_camera_stream():
         def generate():
             try:
                 for frame in subscription.frames():
-                    yield (
-                        b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n"
-                        b"Cache-Control: no-store\r\n"
-                        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n"
-                    )
+                    yield web.camera.mjpeg_part(frame)
             finally:
                 stop_stream()
 

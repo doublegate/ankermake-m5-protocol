@@ -13,8 +13,20 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+- Timelapse snapshots now reach the web server on the port it was started with
+  (`webserver run --port`): they read only `FLASK_PORT` and fell back to 4470, unlike the
+  snapshot button and the Apprise snapshots (T-06.2-03, QUAL-05).
+
 ### Changed (internal)
 
+- One module for local camera snapshots (T-06.2-03, QUAL-05): `web/snapshot.py` builds the
+  ffmpeg capture against the local `/video` route (host and port, temp file, a fresh
+  single-use internal token per ffmpeg run) for the snapshot route, the Apprise notifier and
+  the timelapse, which each carried a copy; `web.camera.mjpeg_part()` frames the MJPEG parts
+  of both `/api/camera/stream` sources. Timeouts, frame waits, the shared MJPEG transcoder and
+  the token handling are unchanged.
 - The last routes leave `web/__init__.py` (T-06.1-01, ARCH-03, QUAL-02): the page, health,
   version, printer list, LAN search and switch, config upload, slicer import, login, manual
   setup, encrypted export and import, upload rate and server reload move into blueprint
