@@ -1,4 +1,5 @@
 // Home tab: the printer console viewer.
+import { apiFetch } from "../core/http.js";
 import { escapeHtml, whenVisible } from "../core/util.js";
 
 const HOME_CONSOLE_INITIAL_LIMIT = 200;
@@ -161,10 +162,9 @@ async function fetchHomeConsoleLogs(afterId = null, limit = HOME_CONSOLE_INITIAL
     if (afterId !== null && afterId !== undefined) {
         params.set("after", String(afterId));
     }
-    const resp = await fetch(`/api/console/logs?${params.toString()}`);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    const { data, error } = await apiFetch(`/api/console/logs?${params.toString()}`);
+    if (error) {
+        throw new Error(error);
     }
     return data;
 }

@@ -1,5 +1,6 @@
 // Home tab: live printer state over the MQTT/ctrl/video/upload sockets, print and motion
 // controls, runtime-state and alert polling, Z-offset and light controls.
+import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex, withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatBytes, getTemp, getTempRounded, getTime, retryAfterMs, whenVisible } from "../core/util.js";
@@ -172,12 +173,11 @@ export async function loadPrinterRuntimeState() {
     }
     _printerRuntimeLoading = true;
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/printer/runtime-state"));
+        const { resp, data, error } = await apiFetch(withActivePrinterQuery("/api/printer/runtime-state"));
         const wait = retryAfterMs(resp.status, resp.headers.get("Retry-After"));
         _printerRuntimeRetryAt = wait ? Date.now() + wait : 0;
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-            throw new Error(data.error || `HTTP ${resp.status}`);
+        if (error) {
+            throw new Error(error);
         }
         applyRuntimeState(data);
     } finally {
@@ -223,10 +223,9 @@ async function pollPrinterAlerts() {
     if (_printerAlertLastId > 0) {
         params.set("after", String(_printerAlertLastId));
     }
-    const resp = await fetch(`/api/printer/alerts?${params.toString()}`);
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    const { data, error } = await apiFetch(`/api/printer/alerts?${params.toString()}`);
+    if (error) {
+        throw new Error(error);
     }
 
     const notifyUser = _printerAlertPollStarted;
@@ -400,14 +399,12 @@ export function applyZOffsetState(zOffset, options = {}) {
 }
 
 export async function zOffsetRequest(url, payload = null) {
-    const resp = await fetch(withActivePrinterQuery(url), {
-        method: payload ? "POST" : "GET",
-        headers: payload ? { "Content-Type": "application/json" } : undefined,
-        body: payload ? JSON.stringify(payload) : undefined,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    const { data, error } = await apiFetch(
+        withActivePrinterQuery(url),
+        payload ? { method: "POST", json: payload } : { method: "GET" },
+    );
+    if (error) {
+        throw new Error(error);
     }
     return data;
 }
@@ -446,7 +443,7 @@ function _updateMqttReconnectButton() {
 function triggerMqttReconnect(e) {
     if (e) e.preventDefault();
     _printerRuntimeRetryAt = 0; // the back-off ends now; poll again at once
-    fetch(withActivePrinterQuery("/api/mqtt/reconnect"), { method: "POST" }).catch(function (err) {
+    apiFetch(withActivePrinterQuery("/api/mqtt/reconnect"), { method: "POST", parse: "none" }).catch(function (err) {
         console.warn("mqtt reconnect failed", err);
     });
     // Optimistically hide and reset timer so we don't double-trigger
@@ -542,27 +539,27 @@ function setLightActive(on) {
  */
 export function sendPrinterGCode(gcode) {
     if (!gcode) return;
-    fetch(withActivePrinterQuery("/api/printer/gcode"), {
+    apiFetch(withActivePrinterQuery("/api/printer/gcode"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gcode: gcode }),
+        json: { gcode: gcode },
+        parse: "none",
     }).catch((err) => console.error("Failed to send GCode:", err));
 }
 
 function sendPrinterHome(axis) {
     const targetAxis = axis || "all";
-    fetch(withActivePrinterQuery("/api/printer/home"), {
+    apiFetch(withActivePrinterQuery("/api/printer/home"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ axis: targetAxis }),
+        json: { axis: targetAxis },
+        parse: "none",
     }).catch((err) => console.error("Failed to send home command:", err));
 }
 
 function sendPrintControl(value) {
-    fetch(withActivePrinterQuery("/api/printer/control"), {
+    apiFetch(withActivePrinterQuery("/api/printer/control"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value: value }),
+        json: { value: value },
+        parse: "none",
     }).catch((err) => console.error("Failed to send print control:", err));
 }
 
@@ -1271,16 +1268,17 @@ export function init() {
         const btn = $(this);
         btn.prop("disabled", true);
         try {
-            const resp = await fetch(`/api/snapshot?printer_index=${encodeURIComponent(getActivePrinterIndex())}&save=1`);
-            if (!resp.ok) {
-                const data = await resp.json().catch(() => ({}));
-                const msg = data.error || `HTTP ${resp.status}`;
+            const { data: blob, error } = await apiFetch(
+                `/api/snapshot?printer_index=${encodeURIComponent(getActivePrinterIndex())}&save=1`,
+                { parse: "blob" },
+            );
+            if (error) {
+                const msg = error;
                 const banner = /^snapshot\b/i.test(msg) ? msg : `Snapshot failed: ${msg}`;
                 flash_message(banner, "warning");
                 return;
             }
 
-            const blob = await resp.blob();
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;

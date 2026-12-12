@@ -1,7 +1,8 @@
 // Setup tab: bed-leveling grid, snapshots and comparison, auto-leveling.
+import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex, withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
-import { escapeHtml, httpErrorMessage } from "../core/util.js";
+import { escapeHtml } from "../core/util.js";
 
 // ------------------------------------------------------------------
 // Bed Level Map — shared rendering utilities
@@ -283,8 +284,9 @@ async function bedLevelRead() {
     if (readBtn) readBtn.prop ? $(readBtn).prop("disabled", true) : (readBtn.disabled = true);
 
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/printer/bed-leveling"));
-        const data = await resp.json();
+        const { resp, data } = await apiFetch(withActivePrinterQuery("/api/printer/bed-leveling"), {
+            strict: "always",
+        });
 
         if (!resp.ok) {
             statusEl.innerHTML =
@@ -353,12 +355,13 @@ async function bedLevelCompare() {
             '<span class="spinner-border spinner-border-sm me-2" role="status"></span>' +
             "Reading live data from printer...</div>";
         try {
-            const resp = await fetch(withActivePrinterQuery("/api/printer/bed-leveling"));
-            const parsed = await resp.json();
-            if (!resp.ok) {
+            const { data: parsed, error } = await apiFetch(withActivePrinterQuery("/api/printer/bed-leveling"), {
+                strict: "always",
+            });
+            if (error) {
                 statusEl.innerHTML =
                     `<div class="alert alert-danger py-2 small mb-0">` +
-                    `Printer error: ${escapeHtml(httpErrorMessage(resp, parsed))}</div>`;
+                    `Printer error: ${escapeHtml(error)}</div>`;
                 return;
             }
             dataB = parsed;
@@ -426,8 +429,9 @@ async function bedLevelLoadLast() {
     if (gridEl) gridEl.style.display = "none";
 
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/printer/bed-leveling/last"));
-        const data = await resp.json();
+        const { resp, data } = await apiFetch(withActivePrinterQuery("/api/printer/bed-leveling/last"), {
+            strict: "always",
+        });
 
         if (!resp.ok) {
             statusEl.innerHTML =
@@ -534,8 +538,8 @@ export function init() {
         const btn = $(this);
         btn.prop("disabled", true).html('<i class="bi bi-hourglass-split"></i> Leveling...');
         try {
-            const resp = await fetch(withActivePrinterQuery("/api/printer/autolevel"), { method: "POST" });
-            if (resp.ok) {
+            const { error } = await apiFetch(withActivePrinterQuery("/api/printer/autolevel"), { method: "POST" });
+            if (!error) {
                 flash_message("Auto-Leveling started — the printer will now probe the bed.", "success");
 
                 // Start waiting for bed leveling to complete via MQTT state changes
@@ -562,9 +566,7 @@ export function init() {
                     }
                 }, BED_LEVEL_TIMEOUT_MS);
             } else {
-                const data = await resp.json().catch(() => ({}));
-                const msg = data.error ? data.error : `HTTP ${resp.status}`;
-                flash_message(`Auto-Leveling failed: ${msg}`, "danger");
+                flash_message(`Auto-Leveling failed: ${error}`, "danger");
             }
         } catch (err) {
             flash_message(`Auto-Leveling failed: ${err}`, "danger");

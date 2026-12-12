@@ -1,4 +1,5 @@
 // Home tab: camera state, the external camera preview, filament and timelapse status cards.
+import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex, withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import {
@@ -200,10 +201,9 @@ export function renderTimelapseActionCard() {
 }
 
 export async function sendTimelapseCurrentAction(endpoint, successMessage) {
-    const resp = await fetch(withActivePrinterQuery(endpoint), { method: "POST" });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    const { data, error } = await apiFetch(withActivePrinterQuery(endpoint), { method: "POST" });
+    if (error) {
+        throw new Error(error);
     }
     applyRuntimeState(data);
     if (successMessage) {
@@ -374,18 +374,18 @@ function scheduleExternalCameraPreview(delayMs) {
                 const elapsedMs = Date.now() - startedAt;
                 scheduleExternalCameraPreview(Math.max(0, refreshMs - elapsedMs));
             };
-            fetch(
+            apiFetch(
                 `/api/camera/frame?printer_index=${encodeURIComponent(getActivePrinterIndex())}&ts=${Date.now()}`,
                 {
                     cache: "no-store",
+                    parse: "blob",
                 },
             )
-                .then(async (resp) => {
+                .then(({ resp, data }) => {
                     if (!resp.ok) {
-                        const data = await resp.json().catch(() => ({}));
                         throw new Error(data.error || `External camera preview failed (HTTP ${resp.status})`);
                     }
-                    return resp.blob();
+                    return data;
                 })
                 .then((blob) => {
                     if (token !== _externalCameraPreviewToken) {

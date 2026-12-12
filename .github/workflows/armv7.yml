@@ -9,10 +9,21 @@ on:
     branches:
       - main
       - "dev/**"
+  # On pull requests only when something that decides what gets installed on the Pi changes:
+  # the suite is pure Python, so what armv7 catches is a dependency without an armv7 wheel.
+  # Every merge to main or dev/** still runs it (push), as do the weekly schedule and manual
+  # runs, so each merged change is tested on armv7 before a release.
   pull_request:
     branches:
       - main
       - "dev/**"
+    paths:
+      - "requirements*.txt"
+      - "requirements.lock"
+      - "pyproject.toml"
+      - "Dockerfile"
+      - ".docker-os-detect"
+      - ".github/workflows/armv7.yml"
   schedule:
     - cron: "17 5 * * 1"  # weekly: catches upstream wheel changes without a commit
   workflow_dispatch:

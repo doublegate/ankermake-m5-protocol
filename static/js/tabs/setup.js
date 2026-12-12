@@ -1,5 +1,6 @@
 // Setup tab: account login, notifications, config backup, printer settings, camera,
 // hotend, timelapse and MQTT settings.
+import { apiFetch } from "../core/http.js";
 import { withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, httpErrorMessage } from "../core/util.js";
@@ -102,10 +103,9 @@ async function loadPrinterSettingsSummary() {
     statusEl.className = "mb-3 text-muted small";
     statusEl.textContent = "Reading printer settings...";
 
-    const resp = await fetch(withActivePrinterQuery("/api/printer/settings-summary"));
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    const { data, error } = await apiFetch(withActivePrinterQuery("/api/printer/settings-summary"));
+    if (error) {
+        throw new Error(error);
     }
     renderPrinterSettingsSummary(data);
 }
@@ -156,10 +156,9 @@ async function loadCameraSettings() {
     }
     _cameraSettingsLoading = true;
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/settings/camera"));
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-            throw new Error(data.error || `HTTP ${resp.status}`);
+        const { data, error } = await apiFetch(withActivePrinterQuery("/api/settings/camera"));
+        if (error) {
+            throw new Error(error);
         }
         applyCameraRuntimeState(data.camera || {});
         applyCameraSettingsToForm(data.camera || {});
@@ -171,14 +170,12 @@ async function loadCameraSettings() {
 }
 
 async function saveCameraSettings(payload, successMessage = null) {
-    const resp = await fetch(withActivePrinterQuery("/api/settings/camera"), {
+    const { data, error } = await apiFetch(withActivePrinterQuery("/api/settings/camera"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ camera: payload }),
+        json: { camera: payload },
     });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    if (error) {
+        throw new Error(error);
     }
     applyCameraRuntimeState(data.camera || {});
     applyCameraSettingsToForm(data.camera || {});
@@ -244,10 +241,9 @@ async function loadHotendSettings() {
         return;
     }
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/settings/filament-service"));
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-            throw new Error(data.error || `HTTP ${resp.status}`);
+        const { data, error } = await apiFetch(withActivePrinterQuery("/api/settings/filament-service"));
+        if (error) {
+            throw new Error(error);
         }
         checkboxEl.checked = !!(data.filament_service || {}).all_metal_hotend;
         applyNozzleMaxTemp(data.filament_service);
@@ -343,14 +339,11 @@ export function init() {
         const loadAppriseSettings = async () => {
             setAppriseBusy(true);
             try {
-                const resp = await fetch("/api/notifications/settings");
-                if (resp.ok) {
-                    const data = await resp.json();
+                const { data, error } = await apiFetch("/api/notifications/settings", { strict: true });
+                if (!error) {
                     applyAppriseSettings(data.apprise || {});
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    const msg = data.error ? data.error : `HTTP ${resp.status}`;
-                    flash_message(`Failed to load notifications: ${msg}`, "danger");
+                    flash_message(`Failed to load notifications: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Failed to load notifications: ${err}`, "danger");
@@ -363,21 +356,17 @@ export function init() {
             setAppriseBusy(true);
             const payload = { apprise: buildAppriseConfig() };
             try {
-                const resp = await fetch("/api/notifications/settings", {
+                const { data, error } = await apiFetch("/api/notifications/settings", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    json: payload,
                 });
-                if (resp.ok) {
-                    const data = await resp.json().catch(() => ({}));
+                if (!error) {
                     if (data.apprise) {
                         applyAppriseSettings(data.apprise);
                     }
                     flash_message("Notification settings saved", "success");
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    const msg = data.error ? data.error : `HTTP ${resp.status}`;
-                    flash_message(`Failed to save notifications: ${msg}`, "danger");
+                    flash_message(`Failed to save notifications: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Failed to save notifications: ${err}`, "danger");
@@ -390,17 +379,14 @@ export function init() {
             setAppriseBusy(true);
             const payload = { apprise: buildAppriseConfig() };
             try {
-                const resp = await fetch("/api/notifications/test", {
+                const { data, error } = await apiFetch("/api/notifications/test", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    json: payload,
                 });
-                const data = await resp.json().catch(() => ({}));
-                if (resp.ok) {
+                if (!error) {
                     flash_message(data.message || "Test notification sent", "success");
                 } else {
-                    const msg = data.error ? data.error : `HTTP ${resp.status}`;
-                    flash_message(`Test notification failed: ${msg}`, "danger");
+                    flash_message(`Test notification failed: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Test notification failed: ${err}`, "danger");
@@ -448,13 +434,13 @@ export function init() {
             );
 
             try {
-                const resp = await fetch(url, {
+                const { resp, data, error } = await apiFetch(url, {
                     method: "POST",
                     body: form_data,
+                    strict: true,
                 });
 
                 if (resp.status < 300) {
-                    const data = await resp.json();
                     const input = $("#loginCaptchaText");
                     if ("redirect" in data) {
                         document.location = data["redirect"];
@@ -472,8 +458,7 @@ export function init() {
                         $("#captchaRow").show();
                     }
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    flash_message(`Login failed: ${httpErrorMessage(resp, data)}`, "danger");
+                    flash_message(`Login failed: ${error}`, "danger");
                 }
             } finally {
                 submitBtn.prop("disabled", false);
@@ -488,12 +473,11 @@ export function init() {
         form_data.append("upload_rate_mbps", rate);
 
         (async () => {
-            const resp = await fetch("/api/ankerctl/config/upload-rate", {
+            const { data, error } = await apiFetch("/api/ankerctl/config/upload-rate", {
                 method: "POST",
                 body: form_data,
             });
-            if (resp.ok) {
-                const data = await resp.json().catch(() => ({}));
+            if (!error) {
                 const effectiveRate = data.effective_upload_rate_mbps ?? rate;
                 const effectiveSource = data.effective_upload_rate_source || "config";
                 if (effectiveSource === "config") {
@@ -505,9 +489,7 @@ export function init() {
                     );
                 }
             } else {
-                const data = await resp.json().catch(() => ({}));
-                const msg = data.error ? data.error : `HTTP ${resp.status}`;
-                flash_message(`Failed to update upload rate: ${msg}`, "danger");
+                flash_message(`Failed to update upload rate: ${error}`, "danger");
             }
         })();
     });
@@ -520,18 +502,18 @@ export function init() {
             const btn = $("#exportConfig");
             btn.prop("disabled", true);
             try {
-                const resp = await fetch(form.attr("action"), {
+                const { resp, data, error } = await apiFetch(form.attr("action"), {
                     method: "POST",
                     body: new URLSearchParams(new FormData(form.get(0))),
+                    parse: "blob",
                 });
-                if (!resp.ok) {
-                    const data = await resp.json().catch(() => ({}));
-                    flash_message(`Export failed: ${httpErrorMessage(resp, data)}`, "danger");
+                if (error) {
+                    flash_message(`Export failed: ${error}`, "danger");
                     return;
                 }
                 const disposition = resp.headers.get("Content-Disposition") || "";
                 const match = /filename="([^"]+)"/.exec(disposition);
-                const url = URL.createObjectURL(await resp.blob());
+                const url = URL.createObjectURL(data);
                 const link = document.createElement("a");
                 link.href = url;
                 link.download = match ? match[1] : "ankerctl-backup.ankerctl";
@@ -556,11 +538,10 @@ export function init() {
             const btn = $("#importBackup");
             btn.prop("disabled", true);
             try {
-                const resp = await fetch(form.attr("action"), {
+                const { resp, data } = await apiFetch(form.attr("action"), {
                     method: "POST",
                     body: new FormData(form.get(0)),
                 });
-                const data = await resp.json().catch(() => ({}));
                 if (resp.ok && data.redirect) {
                     document.location = data.redirect;
                     return;
@@ -588,11 +569,10 @@ export function init() {
             const btn = $("#manualSave");
             btn.prop("disabled", true);
             try {
-                const resp = await fetch(form.attr("action"), {
+                const { resp, data } = await apiFetch(form.attr("action"), {
                     method: "POST",
                     body: new URLSearchParams(new FormData(form.get(0))),
                 });
-                const data = await resp.json().catch(() => ({}));
                 if (resp.ok && data.redirect) {
                     document.location = data.redirect;
                     return;
@@ -620,11 +600,10 @@ export function init() {
         status.text("Searching...");
 
         try {
-            const resp = await fetch("/api/printers/lan-search", { method: "POST" });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
+            const { data, error } = await apiFetch("/api/printers/lan-search", { method: "POST" });
+            if (error) {
                 status.text("");
-                flash_message(`LAN search failed: ${data.error || `HTTP ${resp.status}`}`, "danger");
+                flash_message(`LAN search failed: ${error}`, "danger");
                 return;
             }
 
@@ -864,10 +843,11 @@ export function init() {
         }
         btn.prop("disabled", true);
         try {
-            const resp = await fetch("/api/settings/launcher-bat", {
+            // A failure may be JSON or plain text: the body is read below.
+            const { resp } = await apiFetch("/api/settings/launcher-bat", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ install_dir: installDir }),
+                json: { install_dir: installDir },
+                parse: "none",
             });
             const data = await resp.blob();
             if (!resp.ok) {
@@ -907,16 +887,14 @@ export function init() {
         const checkboxEl = document.getElementById("printer-all-metal-hotend");
         btn.prop("disabled", true);
         try {
-            const resp = await fetch(withActivePrinterQuery("/api/settings/filament-service"), {
+            const { data, error } = await apiFetch(withActivePrinterQuery("/api/settings/filament-service"), {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+                json: {
                     filament_service: { all_metal_hotend: !!checkboxEl?.checked },
-                }),
+                },
             });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            if (error) {
+                throw new Error(error);
             }
             if (checkboxEl) {
                 checkboxEl.checked = !!(data.filament_service || {}).all_metal_hotend;
@@ -954,9 +932,10 @@ export function init() {
 
         const loadTimelapseSettings = async () => {
             try {
-                const resp = await fetch(withActivePrinterQuery("/api/settings/timelapse"));
+                const { resp, data } = await apiFetch(withActivePrinterQuery("/api/settings/timelapse"), {
+                    strict: true,
+                });
                 if (resp.ok) {
-                    const data = await resp.json();
                     const cfg = data.timelapse || {};
                     tlFields.enabled.prop("checked", Boolean(cfg.enabled));
                     tlFields.interval.val(cfg.interval || 30);
@@ -984,17 +963,15 @@ export function init() {
                 },
             };
             try {
-                const resp = await fetch(withActivePrinterQuery("/api/settings/timelapse"), {
+                const { error } = await apiFetch(withActivePrinterQuery("/api/settings/timelapse"), {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    json: payload,
                 });
-                if (resp.ok) {
+                if (!error) {
                     flash_message("Timelapse settings saved", "success");
                     loadTimelapseSettings(); // Reload to confirm
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    flash_message(`Failed to save: ${httpErrorMessage(resp, data)}`, "danger");
+                    flash_message(`Failed to save: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Error: ${err.message}`, "danger");
@@ -1026,9 +1003,8 @@ export function init() {
 
         const loadMqttSettings = async () => {
             try {
-                const resp = await fetch("/api/settings/mqtt");
+                const { resp, data } = await apiFetch("/api/settings/mqtt", { strict: true });
                 if (resp.ok) {
-                    const data = await resp.json();
                     const cfg = data.home_assistant || {};
                     mqttFields.enabled.prop("checked", Boolean(cfg.enabled));
                     mqttFields.host.val(cfg.mqtt_host || "");
@@ -1060,17 +1036,15 @@ export function init() {
                 },
             };
             try {
-                const resp = await fetch("/api/settings/mqtt", {
+                const { error } = await apiFetch("/api/settings/mqtt", {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
+                    json: payload,
                 });
-                if (resp.ok) {
+                if (!error) {
                     flash_message("MQTT settings saved. Service restarting...", "success");
                     setTimeout(loadMqttSettings, 1000);
                 } else {
-                    const data = await resp.json().catch(() => ({}));
-                    flash_message(`Failed to save: ${httpErrorMessage(resp, data)}`, "danger");
+                    flash_message(`Failed to save: ${error}`, "danger");
                 }
             } catch (err) {
                 flash_message(`Error: ${err.message}`, "danger");

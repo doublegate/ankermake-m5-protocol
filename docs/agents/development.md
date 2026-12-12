@@ -146,6 +146,8 @@ make install-tools
 
 - Follow existing style in `static/js/` (ES modules: `main.js` calls each module's `init()` on DOM ready;
   `core/` holds shared helpers, `tabs/` one module per tab)
+- Send requests with `apiFetch()` from `static/js/core/http.js`, never `fetch()` directly: it
+  encodes a `json` body, parses the answer once and gives the error message to show (`error`)
 - Use Cash.js (lightweight jQuery alternative) for DOM manipulation
 - Avoid introducing new frameworks
 

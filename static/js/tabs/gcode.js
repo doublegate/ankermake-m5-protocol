@@ -1,4 +1,5 @@
 // G-code tab: console, file upload and printer storage browser.
+import { apiFetch } from "../core/http.js";
 import { withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatBytes } from "../core/util.js";
@@ -221,10 +222,11 @@ async function loadGCodeStorageFiles() {
     _gcodeStorageRefreshDeferred = false;
     status.text(`Loading ${gcodeStorageSourceLabel(source)} files...`);
     try {
-        const resp = await fetch(withActivePrinterQuery(`/api/files/printer?source=${encodeURIComponent(source)}`));
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-            throw new Error(data.error || `HTTP ${resp.status}`);
+        const { data, error } = await apiFetch(
+            withActivePrinterQuery(`/api/files/printer?source=${encodeURIComponent(source)}`),
+        );
+        if (error) {
+            throw new Error(error);
         }
         if (isGCodeStorageLocked()) {
             deferGCodeStorageRefresh(lockedMessage);
@@ -262,13 +264,11 @@ async function sendGCodeWithLog(gcode) {
     }
 
     gcodeLog(`» ${normalized.replace(/\n/g, " | ")}`);
-    const resp = await fetch(withActivePrinterQuery("/api/printer/gcode"), {
+    const { resp, data } = await apiFetch(withActivePrinterQuery("/api/printer/gcode"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gcode: normalized }),
+        json: { gcode: normalized },
     });
 
-    const data = await resp.json().catch(() => ({}));
     if (resp.ok) {
         gcodeLog("✓ Sent successfully");
         return true;
@@ -291,9 +291,11 @@ async function uploadGCodeFileWithLog(file, startPrint = true) {
     const action = startPrint ? "Uploading print job" : "Uploading file";
     gcodeLog(`» ${action}: ${file.name} (${formatBytes(file.size)})`);
 
-    const resp = await fetch(withActivePrinterQuery("/api/files/local"), {
+    // The success answer is JSON, a failure may be plain text: the body is read below.
+    const { resp } = await apiFetch(withActivePrinterQuery("/api/files/local"), {
         method: "POST",
         body: formData,
+        parse: "none",
     });
 
     if (resp.ok) {
@@ -418,17 +420,15 @@ export function init() {
         setGCodeStorageBusy(true);
         try {
             gcodeLog(`Starting ${fileName} from ${gcodeStorageSourceLabel(source)}`);
-            const resp = await fetch(withActivePrinterQuery("/api/files/printer/print"), {
+            const { data, error } = await apiFetch(withActivePrinterQuery("/api/files/printer/print"), {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
+                json: {
                     source: source,
                     path: _selectedGCodeStorageFile.path,
-                }),
+                },
             });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            if (error) {
+                throw new Error(error);
             }
             const confirmedName = data.name || fileName;
             $("#print-name").text(confirmedName);
