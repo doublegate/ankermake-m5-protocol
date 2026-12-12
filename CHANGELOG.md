@@ -15,6 +15,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The hand-written code is formatted with `ruff format` (T-06.5-07): 91 files, formatting only.
+  `.git-blame-ignore-revs` lists that commit so `git blame` can skip it (see
+  `docs/agents/development.md`). The ruff baseline drops from 589 findings and 85 unformatted
+  files to 441 findings and none.
 - Generated protocol modules stay out of ruff (T-06.5-06, QUAL-16): `libflagship/amtypes.py`,
   `mqtt.py` and `pppp.py` are excluded from lint and format because `ruff format` would make them
   differ from `make update` output and their findings (mostly F405 from the templates'
