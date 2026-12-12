@@ -26,8 +26,18 @@ for account in ankerctl healthcheck; do
     python3 "$TOOL" passwd "$PASSWD" "$account" --generate "$SECRETS/$account.password"
 done
 
+# The ankerctl container runs as UID 1000 (the image's ankerctl user; set ANKERCTL_UID when the
+# image was built with another UID) and must read its own password file, which stays 0600.
+ANKERCTL_UID=${ANKERCTL_UID:-1000}
+if [ "$(stat -c %u "$SECRETS/ankerctl.password")" != "$ANKERCTL_UID" ]; then
+    if ! chown "$ANKERCTL_UID" "$SECRETS/ankerctl.password" 2>/dev/null; then
+        echo "NOTE: the ankerctl container (UID $ANKERCTL_UID) must be able to read its password. Run:"
+        echo "      sudo chown $ANKERCTL_UID \"$SECRETS/ankerctl.password\""
+    fi
+fi
+
 # Mosquitto in the container (UID/GID 1883) reads the password file through its group; the
-# ankerctl container (UID 1000) reads its own password file; the health check runs as root.
+# health check runs as root.
 chmod 640 "$PASSWD"
 if ! chgrp 1883 "$PASSWD" 2>/dev/null; then
     echo "NOTE: Mosquitto (GID 1883 in the container) must be able to read the password file. Run:"

@@ -266,3 +266,27 @@ def test_probe_command_needs_an_explicit_bind_address_and_printer_for_storing(tm
         tool.main(["probe", "--cert", "c", "--key", "k"])  # no --bind
     with pytest.raises(SystemExit):
         tool.main(["probe", "--cert", "c", "--key", "k", "--bind", "127.0.0.1", "--passwd", str(tmp_path / "p")])
+
+
+def test_replacing_an_entry_keeps_the_files_group_and_mode(tmp_path):
+    """Codex on #102: setup-users.sh gives the file to Mosquitto's group (0640); adding the
+    printer's account later must not hand it back to the caller's default group."""
+    import os
+
+    others = [gid for gid in os.getgroups() if gid != os.getegid()]
+    if not others:
+        pytest.skip("needs a supplementary group to change the file's group to")
+    passwd = tmp_path / "passwd"
+    tool.set_password_entry(str(passwd), "ankerctl", "one")
+    os.chown(passwd, -1, others[0])
+    passwd.chmod(0o640)
+    tool.set_password_entry(str(passwd), "eufy_fdm_TEST", "two")
+    assert passwd.stat().st_gid == others[0]
+    assert stat.S_IMODE(passwd.stat().st_mode) == 0o640
+
+
+def test_setup_users_hands_ankerctls_password_to_the_container_user():
+    """Codex on #102: the ankerctl container (UID 1000) must be able to read its password."""
+    script = (ROOT / "offline" / "setup-users.sh").read_text(encoding="utf-8")
+    assert 'chown "$ANKERCTL_UID' in script
+    assert "ANKERCTL_UID=${ANKERCTL_UID:-1000}" in script

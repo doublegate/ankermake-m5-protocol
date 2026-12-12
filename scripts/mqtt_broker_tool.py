@@ -96,7 +96,12 @@ def set_password_entry(passwd_file: str, username: str, password: str, replace: 
             out.flush()
             os.fsync(out.fileno())
         if os.path.exists(passwd_file):
+            # Keep the owner, group and mode: Mosquitto reads the file through its group.
             st = os.stat(passwd_file)
+            try:
+                os.chown(tmp, st.st_uid, st.st_gid)
+            except PermissionError:
+                os.chown(tmp, -1, st.st_gid)  # a group the caller belongs to; else this raises
             os.chmod(tmp, st.st_mode & 0o777)
         os.replace(tmp, passwd_file)
     except BaseException:

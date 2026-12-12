@@ -85,7 +85,9 @@ The same data is in `GET /api/health/details` (API key required):
    `--san IP:<address>` (repeatable), for example when ankerctl connects from another host.
 2. **Accounts:** `bash offline/setup-users.sh` generates random passwords for `ankerctl` and
    `healthcheck` into `offline/mosquitto/secrets/` (0600, never printed) and adds their hashes to
-   `offline/mosquitto/config/passwd`.
+   `offline/mosquitto/config/passwd`. `ankerctl.password` is given to UID 1000, the ankerctl
+   container's user (`ANKERCTL_UID=<uid>` for an image built with another UID); the password
+   file keeps group 1883 for Mosquitto, also when the probe adds the printer's account later.
 3. **The printer's account** (see below).
 4. **DNS:** rewrite `make-mqtt.ankermake.com` and `make-mqtt-eu.ankermake.com` to this host.
 5. `docker compose -f docker-compose_offline.yaml up -d`, then check the Setup tab.
