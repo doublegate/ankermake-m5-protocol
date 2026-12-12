@@ -19,6 +19,16 @@ point at that repository. 1.11.2 is the first release of this fork
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.
 
+### Changed (internal)
+
+- `PPPPService.worker_run()`, the PPPP hot path tuned in 1.15.0, is split into steps
+  (`_connected_api`, `_poll`, `_drain_socket`, `_dispatch_drw`, `_read_stream_head`,
+  `_read_aabb_reply`): cyclomatic complexity 31 (radon) to 9, pinned first by
+  `tests/test_pppp_worker_run_paths.py` (28 tests over every branch). `benchmarks/bench_pppp_hotpath.py`
+  gains a `service_stream_cpu_us_per_pkt` case that streams XZYH video frames through
+  `worker_run()` itself: 44.3 us per packet before and 44.7 after (median of 8 interleaved runs,
+  run-to-run spread 1.8 us), the same within noise (T-07.6-01).
+
 ## [1.16.0] - 2026-12-12
 
 **1.16.0, the code quality and structure release** (OctoPrint-RPi phase 6). Nothing here is

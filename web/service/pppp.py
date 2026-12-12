@@ -36,6 +36,11 @@ _LOG_REPEAT_STATE_MAX = 256
 _BACKOFF_BASE_SEC = 1.0
 _BACKOFF_CAP_SEC = 8.0
 _STABLE_CONNECTION_SEC = 10.0
+# Packets one worker_run() takes from the socket without blocking after its poll (see
+# PPPPService._drain_socket).
+_DRAIN_LIMIT = 4096
+# PPPPService._poll(): the socket failed after the service stopped being wanted.
+_NOT_WANTED = object()
 
 # The printer only accepts a single active PPPP session. File transfers open
 # their own dedicated connection (see filetransfer.py) instead of sharing
@@ -430,63 +435,29 @@ class PPPPService(Service):
         return aabb, data
 
     def worker_run(self, timeout: float) -> None:
-        api = getattr(self, "_api", None)
+        # One blocking poll, then everything else the socket holds, then the received DRW
+        # data. Split into steps for T-07.6-01; the order and every outcome are unchanged
+        # (tests/test_pppp_worker_run_paths.py). A stale/disconnected API object after video
+        # recovery is not a usable running PPPP session: a wanted service restarts instead of
+        # idling forever in a wanted-but-disconnected state.
+        api = self._connected_api(
+            "PPPP API missing while service is wanted",
+            "PPPP API exists but is not connected while service is wanted",
+        )
         if api is None:
-            if getattr(self, "wanted", True):
-                raise ServiceRestartSignal(
-                    "PPPP API missing while service is wanted", delay=self._note_connection_lost()
-                )
             return
 
-        # A stale/disconnected API object after video recovery is not a usable
-        # running PPPP session. Force an internal restart instead of idling
-        # forever in a wanted-but-disconnected state.
-        if getattr(api, "state", PPPPState.Connected) != PPPPState.Connected:
-            if getattr(self, "wanted", True):
-                raise ServiceRestartSignal(
-                    "PPPP API exists but is not connected while service is wanted",
-                    delay=self._note_connection_lost(),
-                )
+        msg = self._poll(api, timeout)
+        if msg is _NOT_WANTED:
             return
 
-        poll_started = time.monotonic()
-        try:
-            msg = api.poll(timeout=timeout)
-        except (ConnectionResetError, OSError) as exc:
-            if not getattr(self, "wanted", True):
-                return
-            raise ServiceRestartSignal(delay=self._note_connection_lost()) from exc
-        if msg is None and timeout and time.monotonic() - poll_started < 0.001:
-            # Nothing received, yet poll() did not wait: the socket is not blocking. This service
-            # has no iteration floor (video needs every packet), so without this an empty socket
-            # would spin a core at 100% (T-05.4-01). Packets arriving never take this path.
-            time.sleep(0.001)
+        self._drain_socket(api)
 
-        # Drain all remaining UDP packets without blocking. The 10ms service
-        # floor caps us at 100 poll() calls/second, but H.264 video needs many
-        # DRW ACKs/second. Without draining, the printer's send window fills and
-        # it stops streaming after ~5 seconds. Limit to 4096 to stay bounded
-        # (real OS socket buffers hold far fewer packets).
-        try:
-            _drain = 4096
-            while _drain > 0 and api.poll(timeout=0) is not None:
-                _drain -= 1
-        except (ConnectionResetError, OSError):
-            pass
-
-        api = getattr(self, "_api", None)
+        api = self._connected_api(
+            "PPPP API disappeared during worker loop",
+            "PPPP API disconnected during worker loop",
+        )
         if api is None:
-            if getattr(self, "wanted", True):
-                raise ServiceRestartSignal(
-                    "PPPP API disappeared during worker loop", delay=self._note_connection_lost()
-                )
-            return
-
-        if getattr(api, "state", PPPPState.Connected) != PPPPState.Connected:
-            if getattr(self, "wanted", True):
-                raise ServiceRestartSignal(
-                    "PPPP API disconnected during worker loop", delay=self._note_connection_lost()
-                )
             return
 
         chans = getattr(api, "chans", [])
@@ -496,42 +467,96 @@ class PPPPService(Service):
         if not msg or msg.type != Type.DRW:
             return
 
-        ch = api.chans[msg.chan]
+        self._dispatch_drw(api, msg.chan)
 
-        drain_xzyh = False
+    def _connected_api(self, missing: str, disconnected: str) -> Any:
+        """The connected PPPP API, or None when there is none and the service is not wanted.
+
+        A wanted service without a connected API restarts with the matching reason.
+        """
+        api = getattr(self, "_api", None)
+        if api is None:
+            if getattr(self, "wanted", True):
+                raise ServiceRestartSignal(missing, delay=self._note_connection_lost())
+            return None
+
+        if getattr(api, "state", PPPPState.Connected) != PPPPState.Connected:
+            if getattr(self, "wanted", True):
+                raise ServiceRestartSignal(disconnected, delay=self._note_connection_lost())
+            return None
+        return api
+
+    def _poll(self, api: Any, timeout: float) -> Any:
+        """One poll() for up to ``timeout``: the message, None, or ``_NOT_WANTED`` when the
+        socket failed after the service stopped being wanted."""
+        poll_started = time.monotonic()
+        try:
+            msg = api.poll(timeout=timeout)
+        except (ConnectionResetError, OSError) as exc:
+            if not getattr(self, "wanted", True):
+                return _NOT_WANTED
+            raise ServiceRestartSignal(delay=self._note_connection_lost()) from exc
+        if msg is None and timeout and time.monotonic() - poll_started < 0.001:
+            # Nothing received, yet poll() did not wait: the socket is not blocking. This service
+            # has no iteration floor (video needs every packet), so without this an empty socket
+            # would spin a core at 100% (T-05.4-01). Packets arriving never take this path.
+            time.sleep(0.001)
+        return msg
+
+    @staticmethod
+    def _drain_socket(api: Any) -> None:
+        # Drain all remaining UDP packets without blocking. The 10ms service
+        # floor caps us at 100 poll() calls/second, but H.264 video needs many
+        # DRW ACKs/second. Without draining, the printer's send window fills and
+        # it stops streaming after ~5 seconds. Limit to 4096 to stay bounded
+        # (real OS socket buffers hold far fewer packets).
+        try:
+            _drain = _DRAIN_LIMIT
+            while _drain > 0 and api.poll(timeout=0) is not None:
+                _drain -= 1
+        except (ConnectionResetError, OSError):
+            pass
+
+    def _dispatch_drw(self, api: Any, chan: int) -> None:
+        """Hand what a DRW packet completed on ``chan`` to its readers: an AABB file-transfer
+        reply to the subscribers, XZYH frames to the video handlers."""
+        ch = api.chans[chan]
         with ch.lock:
-            header = ch.peek(4, timeout=0)
-            if not header:
-                return
-
-            if header[:4] == b"XZYH":
-                drain_xzyh = True
-            elif header[:2] == b"\xaa\xbb":
-                aabb_header = ch.peek(12, timeout=0)
-                if not aabb_header:
-                    return
-                aabb = Aabb.parse(aabb_header)[0]
-                frame_len = 12 + aabb.len + 2
-                if not ch.peek(frame_len, timeout=0):
-                    return
-
-                aabb, data = self._recv_aabb(ch)
-                if len(data) != 1:
-                    raise ValueError(f"Unexpected reply from aabb request: {data}")
-
-                aabb.data = data
-                self.notify((msg.chan, aabb))
-            else:
-                if msg.chan == 1:
-                    if self._resync_xzyh(ch, msg.chan):
-                        drain_xzyh = True
-                    else:
-                        return
-                else:
-                    raise ValueError(f"Unexpected data in stream: {header!r}")
-
+            drain_xzyh = self._read_stream_head(ch, chan)
         if drain_xzyh:
-            self._drain_xzyh(chan=msg.chan)
+            self._drain_xzyh(chan=chan)
+
+    def _read_stream_head(self, ch: Any, chan: int) -> bool:
+        """With ``ch.lock`` held: read a complete AABB reply at the head of the stream, or
+        report (True) that XZYH frames start there. Waits (False) for incomplete data."""
+        header = ch.peek(4, timeout=0)
+        if not header:
+            return False
+
+        if header[:4] == b"XZYH":
+            return True
+        if header[:2] == b"\xaa\xbb":
+            self._read_aabb_reply(ch, chan)
+            return False
+        if chan == 1:
+            return bool(self._resync_xzyh(ch, chan))
+        raise ValueError(f"Unexpected data in stream: {header!r}")
+
+    def _read_aabb_reply(self, ch: Any, chan: int) -> None:
+        aabb_header = ch.peek(12, timeout=0)
+        if not aabb_header:
+            return
+        aabb = Aabb.parse(aabb_header)[0]
+        frame_len = 12 + aabb.len + 2
+        if not ch.peek(frame_len, timeout=0):
+            return
+
+        aabb, data = self._recv_aabb(ch)
+        if len(data) != 1:
+            raise ValueError(f"Unexpected reply from aabb request: {data}")
+
+        aabb.data = data
+        self.notify((chan, aabb))
 
     def worker_stop(self) -> None:
         if hasattr(self, "_connected_event"):
