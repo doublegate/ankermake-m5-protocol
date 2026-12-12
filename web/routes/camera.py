@@ -10,6 +10,7 @@ import time
 from contextlib import suppress
 
 from flask import Blueprint, Response, request
+from flask.typing import ResponseReturnValue
 
 import web.camera
 import web.snapshot
@@ -24,7 +25,7 @@ SNAPSHOT_FFMPEG_TIMEOUT_SEC = 30
 
 
 @bp.get("/video")
-def video_download():
+def video_download() -> ResponseReturnValue:
     """
     Handles the video streaming/downloading feature in the Flask app
     """
@@ -127,7 +128,7 @@ def _capture_selected_camera_snapshot_temp(
 
 
 @bp.get("/api/camera/frame")
-def app_api_camera_frame():
+def app_api_camera_frame() -> ResponseReturnValue:
     """Return a current frame from the selected camera as an inline JPEG."""
     from flask import after_this_request, send_file
 
@@ -187,7 +188,7 @@ def _prewarm_video_service(printer_index, timeout=8.0):
 
 
 @bp.get("/api/camera/stream")
-def app_api_camera_stream():
+def app_api_camera_stream() -> ResponseReturnValue:
     """Return a persistent MJPEG preview stream for both printer and external cameras."""
     printer_index = runtime._requested_printer_index()
     camera_settings = runtime._resolve_camera_settings(printer_index=printer_index)
@@ -295,7 +296,7 @@ def app_api_camera_stream():
 
 
 @bp.get("/api/snapshot")
-def app_api_snapshot():
+def app_api_snapshot() -> ResponseReturnValue:
     """Capture a JPEG snapshot from the camera and return it.
 
     With ``?save=1`` the snapshot is also archived into the Snapshots gallery.

@@ -7,6 +7,7 @@ new value.
 import re
 
 from flask import Blueprint, Response, request
+from flask.typing import ResponseReturnValue
 
 import cli.model
 import web.camera
@@ -139,7 +140,7 @@ def _masked_secret_redirect(payload, current, fields):
 
 
 @bp.get("/api/notifications/settings")
-def app_api_notifications_settings():
+def app_api_notifications_settings() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     with config.open() as cfg:
         if not cfg:
@@ -150,7 +151,7 @@ def app_api_notifications_settings():
 
 
 @bp.post("/api/notifications/settings")
-def app_api_notifications_settings_update():
+def app_api_notifications_settings_update() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -179,7 +180,7 @@ def app_api_notifications_settings_update():
 
 
 @bp.post("/api/notifications/test")
-def app_api_notifications_test():
+def app_api_notifications_test() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     payload = request.get_json(silent=True)
     apprise_payload = None
@@ -260,7 +261,7 @@ def _enrich_camera_integration(camera_config, printer_index):
 
 
 @bp.get("/api/settings/camera")
-def app_api_settings_camera():
+def app_api_settings_camera() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
@@ -271,7 +272,7 @@ def app_api_settings_camera():
 
 
 @bp.post("/api/settings/camera")
-def app_api_settings_camera_update():
+def app_api_settings_camera_update() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -294,7 +295,7 @@ def app_api_settings_camera_update():
 
 
 @bp.post("/api/settings/launcher-bat")
-def app_api_settings_launcher_bat():
+def app_api_settings_launcher_bat() -> ResponseReturnValue:
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return {"error": "Invalid JSON payload"}, 400
@@ -315,7 +316,7 @@ def app_api_settings_launcher_bat():
 
 
 @bp.get("/api/settings/timelapse")
-def app_api_settings_timelapse():
+def app_api_settings_timelapse() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
@@ -329,7 +330,7 @@ def app_api_settings_timelapse():
 
 
 @bp.post("/api/settings/timelapse")
-def app_api_settings_timelapse_update():
+def app_api_settings_timelapse_update() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
@@ -362,7 +363,7 @@ def app_api_settings_timelapse_update():
 
 
 @bp.get("/api/settings/mqtt")
-def app_api_settings_mqtt():
+def app_api_settings_mqtt() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     with config.open() as cfg:
         if not cfg:
@@ -374,7 +375,7 @@ def app_api_settings_mqtt():
 
 
 @bp.post("/api/settings/mqtt")
-def app_api_settings_mqtt_update():
+def app_api_settings_mqtt_update() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -417,7 +418,7 @@ def app_api_settings_mqtt_update():
 
 
 @bp.get("/api/settings/filament-service")
-def app_api_settings_filament_service():
+def app_api_settings_filament_service() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     printer_index = runtime._requested_printer_index()
     with config.open() as cfg:
@@ -432,7 +433,7 @@ def app_api_settings_filament_service():
 
 
 @bp.post("/api/settings/filament-service")
-def app_api_settings_filament_service_update():
+def app_api_settings_filament_service_update() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -500,7 +501,7 @@ def app_api_settings_filament_service_update():
 
 
 @bp.get("/api/settings/filament-service/advanced")
-def app_api_settings_filament_service_advanced():
+def app_api_settings_filament_service_advanced() -> ResponseReturnValue:
     config_data, path, created = filament_swap._ensure_filament_swap_advanced_config()
     return {
         "status": "ok",
@@ -511,7 +512,7 @@ def app_api_settings_filament_service_advanced():
 
 
 @bp.post("/api/settings/filament-service/advanced/open")
-def app_api_settings_filament_service_advanced_open():
+def app_api_settings_filament_service_advanced_open() -> ResponseReturnValue:
     # Launching a desktop program on the server is only meaningful for someone sitting at it:
     # refuse proxied or remote requests (SEC-11). They can edit the returned config instead.
     if request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("X-Forwarded-For"):

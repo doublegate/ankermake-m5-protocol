@@ -22,7 +22,7 @@ show_missing = true
 # annotated yet and are only followed, not reported. mypy is pinned in requirements-dev.txt.
 python_version = "3.13"
 files = ["cli", "libflagship", "web"]
-exclude = ['^libflagship/(amtypes|mqtt|pppp)\.py$', '^web/__init__\.py$', '^web/routes/']
+exclude = ['^libflagship/(amtypes|mqtt|pppp)\.py$', '^web/__init__\.py$']
 follow_imports = "silent"
 ignore_missing_imports = true
 

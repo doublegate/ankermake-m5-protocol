@@ -6,6 +6,7 @@ import logging
 import os
 
 from flask import Blueprint, request, url_for
+from flask.typing import ResponseReturnValue
 
 import cli.util
 from web import previews, runtime
@@ -15,7 +16,7 @@ bp = Blueprint("history", __name__)
 
 
 @bp.get("/api/history")
-def app_api_history():
+def app_api_history() -> ResponseReturnValue:
     """Return print history as JSON with pagination.
 
     Query params:
@@ -83,7 +84,7 @@ def app_api_history():
 
 
 @bp.delete("/api/history")
-def app_api_history_clear():
+def app_api_history_clear() -> ResponseReturnValue:
     """Clear print history within the current history filter scope."""
     requested_printer_index = runtime._requested_printer_index()
     filter_arg = (request.args.get("filter") or "active").lower()
@@ -96,7 +97,7 @@ def app_api_history_clear():
             clear_printer_index = int(filter_arg)
         except (TypeError, ValueError):
             clear_printer_index = requested_printer_index
-    with runtime.borrow_mqtt(requested_printer_index) as mqtt:
+    with runtime.borrow_request_mqtt(requested_printer_index) as mqtt:
         if mqtt.history.has_active_entry(printer_index=clear_printer_index):
             return {"error": "Cannot clear history while a print is in progress"}, 409
         mqtt.history.clear(printer_index=clear_printer_index)
@@ -104,7 +105,7 @@ def app_api_history_clear():
 
 
 @bp.post("/api/history/delete")
-def app_api_history_delete_selected():
+def app_api_history_delete_selected() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True) or {}
     raw_ids = payload.get("ids")
@@ -140,7 +141,7 @@ def app_api_history_delete_selected():
 
 
 @bp.get("/api/history/<int:entry_id>/thumbnail")
-def app_api_history_thumbnail(entry_id):
+def app_api_history_thumbnail(entry_id: int) -> ResponseReturnValue:
     from flask import send_file
 
     printer_index = runtime._requested_printer_index()
@@ -170,7 +171,7 @@ def app_api_history_thumbnail(entry_id):
 
 
 @bp.post("/api/history/<int:entry_id>/reprint")
-def app_api_history_reprint(entry_id):
+def app_api_history_reprint(entry_id: int) -> ResponseReturnValue:
     user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
     printer_index = runtime._requested_printer_index()
 
