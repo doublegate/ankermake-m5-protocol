@@ -12,8 +12,6 @@ import inspect
 import re
 from pathlib import Path
 
-import pytest
-
 import cli.model
 import cli.util
 from cli.env_registry import BY_NAME, ENV_VARS, SECTION_NOTES, SECTIONS
@@ -204,21 +202,12 @@ def _env_example_names():
     return set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", text, re.M))
 
 
-# .env.example is generated too (`python3 scripts/gen_env_docs.py --write-env-example`), but agents
-# may not write env files, so the maintainer regenerates it. Until then it still lists this
-# variable, which no code reads (ARCH-07).
-_STALE_IN_ENV_EXAMPLE = {"ANKERCTL_PRINT_CONTROLS"}
-
-
 def test_env_example_names_only_registered_variables():
-    assert sorted(_env_example_names() - set(BY_NAME) - _STALE_IN_ENV_EXAMPLE) == []
+    assert sorted(_env_example_names() - set(BY_NAME)) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="maintainer: run `python3 scripts/gen_env_docs.py --write-env-example`, then delete this "
-    "marker and _STALE_IN_ENV_EXAMPLE in the same commit",
-)
+# .env.example is generated (`python3 scripts/gen_env_docs.py --write-env-example`); agents may
+# not write env files, so the maintainer regenerates it when the registry changes.
 def test_env_example_is_generated():
     assert (ROOT / ".env.example").read_text(encoding="utf-8") == _generator().render_env_example()
 
