@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import web as web_module
+from cli.env import env_int
 from cli.model import Account, Config, Printer
 from libflagship import resolve_root_dir
 from web import _configure_request_limits, app
@@ -32,7 +33,6 @@ from web.printer_ops import (
     _z_offset_steps_to_mm,
 )
 from web.routes.settings import _deep_update, _resolve_apprise
-from web.runtime import _env_int
 from web.util import flash_redirect
 
 
@@ -165,11 +165,11 @@ def test_clean_report_output_and_extract_commands():
 
 
 def test_env_int_rejects_invalid_and_too_small_values(caplog):
-    assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={}) == 20
+    assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={}) == 20
 
     with caplog.at_level("WARNING", logger="web"):
-        assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={"UPLOAD_MAX_FORM_PARTS": "abc"}) == 20
-        assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={"UPLOAD_MAX_FORM_PARTS": "0"}) == 20
+        assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={"UPLOAD_MAX_FORM_PARTS": "abc"}) == 20
+        assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={"UPLOAD_MAX_FORM_PARTS": "0"}) == 20
 
     assert "Ignoring invalid integer value for UPLOAD_MAX_FORM_PARTS" in caplog.text
     assert "Ignoring UPLOAD_MAX_FORM_PARTS='0' because it is smaller than 1" in caplog.text

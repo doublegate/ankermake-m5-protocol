@@ -14,7 +14,7 @@ from contextlib import contextmanager, suppress
 from flask import has_request_context, request
 
 import web.camera
-from cli.env import env_int
+from cli.env import env_bool, env_path
 from libflagship.pppp import P2PSubCmdType
 from web.lib.service import ServiceUnavailableError
 
@@ -667,12 +667,13 @@ def _stop_switchable_services():
             log.debug(f"PPPPService unregister failed: {exc}")
 
 
-def _env_int(name, default, min_value=1, env=None):
-    return env_int(name, default, min_value=min_value, env=env)
+def dev_mode_enabled():
+    """ANKERCTL_DEV_MODE: only "true" (any case) enables the Debug tab and /api/debug/*."""
+    return env_bool("ANKERCTL_DEV_MODE", False, true_values=("true",), false_values=None)
 
 
 # Resolve log directory once: honour env var, fall back to None on bare metal
-_log_dir = os.getenv("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") else None)
+_log_dir = env_path("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") else None)
 
 
 def _local_web_host_port():

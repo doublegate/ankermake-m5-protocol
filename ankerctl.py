@@ -17,6 +17,7 @@ import cli.backup
 import cli.checkver  # check python version
 import cli.config
 import cli.countrycodes
+import cli.env
 import cli.logfmt
 import cli.model
 import cli.mqtt
@@ -120,7 +121,8 @@ def main(ctx, pppp_dump, insecure, mqtt_ca_cert, verbose, quiet, printer):
 
     import os
 
-    log_dir = environ.get("ANKERCTL_LOG_DIR", "/logs" if os.path.isdir("/logs") else None)
+    # Set but empty disables file logging (unlike the debug log viewer's lookup in web.runtime).
+    log_dir = cli.env.env_str("ANKERCTL_LOG_DIR", "/logs" if os.path.isdir("/logs") else None)
     cli.logfmt.setup_logging(levels[env.level], log_dir=log_dir)
 
     if insecure:

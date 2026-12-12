@@ -10,6 +10,7 @@ from collections import deque
 from typing import ClassVar
 
 import cli.redact
+from cli.env import env_int
 from web import runtime
 
 
@@ -211,7 +212,7 @@ class _PrinterAlertBuffer:
 def _get_console_log_buffer():
     buffer = getattr(runtime.app, "console_log_buffer", None)
     if buffer is None:
-        max_lines = runtime._env_int("ANKERCTL_CONSOLE_BUFFER_LINES", 2000, min_value=100)
+        max_lines = env_int("ANKERCTL_CONSOLE_BUFFER_LINES", 2000, min_value=100)
         buffer = _ConsoleLogBuffer(max_lines=max_lines)
         runtime.app.console_log_buffer = buffer
 
@@ -235,7 +236,7 @@ def _get_console_log_buffer():
 def _get_printer_alert_buffer():
     buffer = getattr(runtime.app, "printer_alert_buffer", None)
     if buffer is None:
-        max_entries = runtime._env_int("ANKERCTL_PRINTER_ALERT_BUFFER_SIZE", 100, min_value=10)
+        max_entries = env_int("ANKERCTL_PRINTER_ALERT_BUFFER_SIZE", 100, min_value=10)
         buffer = _PrinterAlertBuffer(max_entries=max_entries)
         runtime.app.printer_alert_buffer = buffer
     return buffer

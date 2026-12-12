@@ -14,7 +14,7 @@ from datetime import datetime
 import web.camera
 import web.snapshot
 import web.timelapse_settings
-from cli.env import env_int
+from cli.env import env_choice, env_int, env_path
 from web import runtime
 from web.lib.filenames import safe_name
 
@@ -44,12 +44,7 @@ _MIN_ASSEMBLY_TIMEOUT_SEC = 60
 def _assembly_settings(env=None):
     """(preset, threads, timeout) for timelapse assembly, from TIMELAPSE_FFMPEG_PRESET,
     TIMELAPSE_FFMPEG_THREADS (0 lets x264 decide) and TIMELAPSE_ASSEMBLY_TIMEOUT_SEC."""
-    env = os.environ if env is None else env
-    preset = (env.get("TIMELAPSE_FFMPEG_PRESET") or "").strip().lower()
-    if preset not in _X264_PRESETS:
-        if preset:
-            log.warning(f"Timelapse: unknown TIMELAPSE_FFMPEG_PRESET {preset!r}; using {_DEFAULT_FFMPEG_PRESET}")
-        preset = _DEFAULT_FFMPEG_PRESET
+    preset = env_choice("TIMELAPSE_FFMPEG_PRESET", _DEFAULT_FFMPEG_PRESET, _X264_PRESETS, env=env)
     threads = env_int("TIMELAPSE_FFMPEG_THREADS", _DEFAULT_FFMPEG_THREADS, min_value=0, env=env)
     timeout = env_int("TIMELAPSE_ASSEMBLY_TIMEOUT_SEC", _DEFAULT_ASSEMBLY_TIMEOUT_SEC, min_value=1, env=env)
     return preset, threads, max(_MIN_ASSEMBLY_TIMEOUT_SEC, timeout)
@@ -85,7 +80,7 @@ class TimelapseService:
         self._printer_index = 0 if printer_index is None else int(printer_index)
         default_captures = os.path.join(str(config_manager.config_root), "captures")
         self._captures_dir_explicit = captures_dir is not None
-        initial_captures_dir = captures_dir or os.getenv("TIMELAPSE_CAPTURES_DIR", default_captures) or default_captures
+        initial_captures_dir = captures_dir or env_path("TIMELAPSE_CAPTURES_DIR", default_captures)
         self._captures_dir = self._normalize_captures_dir(initial_captures_dir)
         self._printer_scope = self._resolve_printer_scope()
         try:

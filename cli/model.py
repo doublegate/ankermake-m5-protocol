@@ -6,7 +6,7 @@ from datetime import datetime
 
 from platformdirs import PlatformDirs
 
-from cli.env import env_float, env_int
+from cli.env import CONFIG_TRUE_WORDS, env_bool, env_float, env_int
 from libflagship.util import enhex, unhex
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ def default_apprise_config():
     }
 
 
+def _config_flag(name, default):
+    """A config-default flag: true/1/yes is true, every other set value false."""
+    return env_bool(name, default, true_values=CONFIG_TRUE_WORDS, false_values=None)
+
+
 def default_notifications_config():
     return {
         "apprise": default_apprise_config(),
@@ -69,10 +74,10 @@ def default_notifications_config():
 
 def default_timelapse_config():
     return {
-        "enabled": os.getenv("TIMELAPSE_ENABLED", "false").lower() in ("true", "1", "yes"),
+        "enabled": _config_flag("TIMELAPSE_ENABLED", False),
         "interval": env_int("TIMELAPSE_INTERVAL_SEC", 30),
         "max_videos": env_int("TIMELAPSE_MAX_VIDEOS", 10),
-        "save_persistent": os.getenv("TIMELAPSE_SAVE_PERSISTENT", "true").lower() in ("true", "1", "yes"),
+        "save_persistent": _config_flag("TIMELAPSE_SAVE_PERSISTENT", True),
         "output_dir": os.getenv(
             "TIMELAPSE_CAPTURES_DIR",
             os.path.join(str(PlatformDirs("ankerctl").user_config_path), "captures"),
@@ -85,7 +90,7 @@ def default_timelapse_config():
 
 def default_home_assistant_config():
     return {
-        "enabled": os.getenv("HA_MQTT_ENABLED", "false").lower() in ("true", "1", "yes"),
+        "enabled": _config_flag("HA_MQTT_ENABLED", False),
         "mqtt_host": os.getenv("HA_MQTT_HOST", "localhost"),
         "mqtt_port": env_int("HA_MQTT_PORT", 1883),
         "mqtt_username": os.getenv("HA_MQTT_USER", ""),
@@ -95,14 +100,14 @@ def default_home_assistant_config():
         "ha_base_url": os.getenv("HA_BASE_URL", ""),
         "ha_token": os.getenv("HA_TOKEN", ""),
         # TLS to the Home Assistant MQTT broker (SEC-14); off by default for compatibility.
-        "mqtt_tls": os.getenv("HA_MQTT_TLS", "false").lower() in ("true", "1", "yes"),
+        "mqtt_tls": _config_flag("HA_MQTT_TLS", False),
         "mqtt_ca_cert": os.getenv("HA_MQTT_CA_CERT", ""),
     }
 
 
 def default_filament_service_config():
     return {
-        "allow_legacy_swap": os.getenv("FILAMENT_ALLOW_LEGACY_SWAP", "false").lower() in ("true", "1", "yes"),
+        "allow_legacy_swap": _config_flag("FILAMENT_ALLOW_LEGACY_SWAP", False),
         "manual_swap_preheat_temp_c": env_int("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", 180),
         "quick_move_length_mm": env_float("FILAMENT_QUICK_MOVE_LENGTH_MM", 40),
         "swap_prime_length_mm": env_float("FILAMENT_SWAP_PRIME_LENGTH_MM", 10),
@@ -188,7 +193,7 @@ _env_shadow_warned = set()
 
 
 def env_overrides_config():
-    return os.getenv(ENV_OVERRIDES_CONFIG_ENVVAR, "").strip().lower() in ("true", "1", "yes")
+    return _config_flag(ENV_OVERRIDES_CONFIG_ENVVAR, False)
 
 
 def _config_env_value(kind, names):
@@ -202,7 +207,7 @@ def _config_env_value(kind, names):
         if raw is None or not raw.strip():
             continue
         if kind == "bool":
-            return name, raw.strip().lower() in ("true", "1", "yes")
+            return name, _config_flag(name, False)
         if kind == "int":
             value = env_int(name, None)
         elif kind == "float":

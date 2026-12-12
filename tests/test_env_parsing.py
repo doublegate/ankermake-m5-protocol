@@ -171,3 +171,36 @@ def test_web_import_survives_bad_filament_timing_env():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["180", "70.0", "0.75", "1.0", "250.0", "3.0", "15.0"]
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(None, "dflt"), ("1", True), (" On ", True), ("off", False), ("", False), ("perhaps", "dflt")],
+)
+def test_env_bool_strict(raw, expected, caplog):
+    env = {} if raw is None else {"FLAG": raw}
+    with caplog.at_level("WARNING"):
+        assert cli.env.env_bool("FLAG", "dflt", env=env) == expected
+    assert ("FLAG='perhaps'" in caplog.text) == (raw == "perhaps")
+
+
+@pytest.mark.parametrize("raw, expected", [(None, True), ("yes", True), ("off", False), ("on", False), ("x", False)])
+def test_env_bool_lenient_reads_other_values_as_false(raw, expected, caplog):
+    env = {} if raw is None else {"FLAG": raw}
+    with caplog.at_level("WARNING"):
+        assert cli.env.env_bool("FLAG", True, env=env, true_values=("yes",), false_values=None) is expected
+    # A standard false word is silent; anything else is reported as read as false.
+    assert ("as false" in caplog.text) == (raw in ("on", "x"))
+
+
+def test_env_choice_and_path_and_str():
+    env = {"MODE": " Fast ", "RATE": "25", "BAD": "7", "DIR": "  /srv/x ", "BLANK": "  ", "EMPTY": ""}
+    assert cli.env.env_choice("MODE", "slow", {"fast", "slow"}, env=env) == "fast"
+    assert cli.env.env_choice("RATE", None, (5, 25), parse=int, env=env) == 25
+    assert cli.env.env_choice("BAD", 5, (5, 25), parse=int, env=env) == 5
+    assert cli.env.env_choice("MISSING", "slow", {"slow"}, env=env) == "slow"
+    assert cli.env.env_path("DIR", "/d", env=env) == "/srv/x"
+    assert cli.env.env_path("BLANK", "/d", env=env) == "/d"
+    assert cli.env.env_path("MISSING", env=env) is None
+    assert cli.env.env_str("EMPTY", "x", env=env) == ""
+    assert cli.env.env_str("MISSING", "x", env=env) == "x"

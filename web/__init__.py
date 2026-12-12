@@ -20,6 +20,7 @@ from flask import Flask
 
 import cli.config
 import cli.redact
+from cli.env import env_bool, env_int
 from libflagship import ROOT_DIR
 from web import auth, lifecycle, logbuffers, runtime
 from web.lib.service import ServiceManager, ServiceUnavailableError
@@ -62,9 +63,9 @@ app.pppp_probe = {
 def _configure_request_limits(flask_app, env=None):
     # Keep large GCode uploads configurable, but bound multipart metadata more
     # tightly. These form limits apply to multipart parsing, not the file size.
-    max_upload_mb = runtime._env_int("UPLOAD_MAX_MB", 512, env=env)
-    max_form_memory_kb = runtime._env_int("UPLOAD_MAX_FORM_MEMORY_KB", 512, env=env)
-    max_form_parts = runtime._env_int("UPLOAD_MAX_FORM_PARTS", 20, env=env)
+    max_upload_mb = env_int("UPLOAD_MAX_MB", 512, min_value=1, env=env)
+    max_form_memory_kb = env_int("UPLOAD_MAX_FORM_MEMORY_KB", 512, min_value=1, env=env)
+    max_form_parts = env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env=env)
 
     flask_app.config["MAX_CONTENT_LENGTH"] = max_upload_mb * 1024 * 1024
     flask_app.config["MAX_FORM_MEMORY_SIZE"] = max_form_memory_kb * 1024
@@ -91,19 +92,6 @@ def _ensure_private_secret_file(path, nbytes=24):
     return path.read_text().strip()
 
 
-def _env_bool(env, name):
-    """Parse a boolean environment value case-insensitively; None if unset or unrecognised."""
-    value = env.get(name)
-    if value is None:
-        return None
-    value = value.strip().lower()
-    if value in ("1", "true", "yes", "on"):
-        return True
-    if value in ("0", "false", "no", "off", ""):
-        return False
-    return None
-
-
 def _configure_proxy_and_cookies(flask_app, env):
     """Reverse-proxy support and the session cookie's Secure flag (FEAT-03, SEC-09).
 
@@ -113,15 +101,15 @@ def _configure_proxy_and_cookies(flask_app, env):
     SESSION_COOKIE_SECURE override it, parsed as booleans (Flask's own env loading ignored
     "True" and stored strings).
     """
-    trust_proxy = bool(_env_bool(env, "ANKERCTL_TRUST_PROXY"))
+    trust_proxy = env_bool("ANKERCTL_TRUST_PROXY", False, env=env)
     flask_app.config["TRUST_PROXY"] = trust_proxy
     if trust_proxy:
         from werkzeug.middleware.proxy_fix import ProxyFix
 
         flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1)
-    secure = _env_bool(env, "FLASK_SESSION_COOKIE_SECURE")
+    secure = env_bool("FLASK_SESSION_COOKIE_SECURE", None, env=env)
     if secure is None:
-        secure = _env_bool(env, "SESSION_COOKIE_SECURE")
+        secure = env_bool("SESSION_COOKIE_SECURE", None, env=env)
     flask_app.config["SESSION_COOKIE_SECURE"] = trust_proxy if secure is None else secure
 
 
@@ -140,18 +128,9 @@ def _configure_session_lifetime(flask_app, env):
     """
     from datetime import timedelta as _timedelta
 
-    lifetime = _timedelta(days=365)
-    raw = env.get("FLASK_PERMANENT_SESSION_LIFETIME")
-    if raw is not None:
-        try:
-            seconds = int(str(raw).strip())
-        except ValueError:
-            seconds = 0
-        if seconds > 0:
-            lifetime = _timedelta(seconds=seconds)
-        else:
-            log.warning("FLASK_PERMANENT_SESSION_LIFETIME must be a positive number of seconds; using 365 days")
-    flask_app.config["PERMANENT_SESSION_LIFETIME"] = lifetime
+    default_seconds = int(_timedelta(days=365).total_seconds())
+    seconds = env_int("FLASK_PERMANENT_SESSION_LIFETIME", default_seconds, min_value=1, env=env)
+    flask_app.config["PERMANENT_SESSION_LIFETIME"] = _timedelta(seconds=seconds)
 
 
 _configure_session_lifetime(app, os.environ)
@@ -270,7 +249,7 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
 
     @app.context_processor
     def inject_debug():
-        return {"debug_mode": os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true"}
+        return {"debug_mode": runtime.dev_mode_enabled()}
 
     logbuffers._configure_access_log_noise()
     app.run(host=host, port=port)
