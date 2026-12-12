@@ -115,41 +115,14 @@ class FileTransferService(Service):
         data = patch_gcode_time(raw)
         start_print_flag = bool(start_print)
         if layer_count is not None or filament_info:
-            try:
-                with runtime.borrow_mqtt(printer_index) as mqtt:
-                    if layer_count is not None:
-                        mqtt.set_gcode_layer_count(layer_count)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
-                    if filament_info:
-                        mqtt.set_gcode_filament_info(**filament_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
-                if layer_count is not None:
-                    log.info(f"GCode layer count from header: {layer_count}")
-                if filament_info:
-                    log.info(
-                        "GCode filament metadata: vendor=%r type=%r",
-                        filament_info.get("vendor"),
-                        filament_info.get("type"),
-                    )
-            except Exception as e:
-                log.warning(f"Could not store GCode metadata in mqttqueue: {e}")
-        user_id = "-"
-        try:
-            with runtime.app.config["config"].open() as cfg:
-                if cfg and cfg.account and cfg.account.user_id:
-                    user_id = cfg.account.user_id
-        except Exception as exc:
-            log.debug(f"Upload: could not read the account from the config, sending no user ID: {exc}")
+            _store_gcode_metadata(layer_count, filament_info, printer_index)
+        user_id = _upload_user_id()
         file_uuid = uuid.uuid4().hex.upper()
         fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # an upload without a file name fails here, as before
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")
         upload_name = fui.name
         if start_print_flag and archive_info is None:
-            try:
-                with runtime.borrow_mqtt(printer_index) as mqtt:
-                    history = getattr(mqtt, "history", None)
-                    if history and hasattr(history, "archive_upload"):
-                        archive_info = history.archive_upload(upload_name, data)
-            except Exception as e:
-                log.warning(f"Could not archive uploaded GCode locally: {e}")
+            archive_info = _archive_upload(upload_name, data, printer_index)
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
@@ -200,33 +173,18 @@ class FileTransferService(Service):
                 if start_print:
                     log.info("File upload complete. Requesting print start of job.")
                     api.aabb_request(b"", frametype=FileTransfer.END, timeout=15.0)
-                    try:
-                        with runtime.borrow_mqtt(printer_index) as mqtt:
-                            try:
-                                mqtt.mark_pending_print_start(upload_name, archive_info=archive_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
-                            except TypeError:
-                                mqtt.mark_pending_print_start(upload_name)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
-                    except Exception as e:
-                        log.warning(f"Could not mark pending print start in mqttqueue: {e}")
+                    _mark_print_pending(printer_index, upload_name, archive_info)
                 else:
                     log.info("File upload complete (upload-only)")
-            except ConnectionError as e:
-                log.error(f"Could not send print job: {e}")
-                self._notify_upload(
-                    {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
-                )
-                raise
-            except (PPPPError, OSError, EOFError, TimeoutError) as e:
-                log.error(f"Could not send print job: {e}")
-                self._notify_upload(
-                    {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
-                )
-                raise ConnectionError(f"PPPP transfer failed: {e}") from e
             except Exception as e:
                 log.error(f"Could not send print job: {e}")
                 self._notify_upload(
                     {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
                 )
+                # ConnectionError and anything unexpected propagate as they are; a protocol or
+                # socket failure becomes the ConnectionError the upload route answers with 503.
+                if isinstance(e, (PPPPError, OSError, EOFError, TimeoutError)) and not isinstance(e, ConnectionError):
+                    raise ConnectionError(f"PPPP transfer failed: {e}") from e
                 raise
             else:
                 if start_print:
@@ -256,3 +214,57 @@ class FileTransferService(Service):
             "start_print": bool(start_print),
         }
         self._notifier_for(printer_index).send(EVENT_GCODE_UPLOADED, payload=payload)
+
+
+def _store_gcode_metadata(layer_count: int | None, filament_info: dict[str, Any], printer_index: int | None) -> None:
+    """Hand the G-code header's layer count and filament to the printer's MQTT service."""
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            if layer_count is not None:
+                mqtt.set_gcode_layer_count(layer_count)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
+            if filament_info:
+                mqtt.set_gcode_filament_info(**filament_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
+        if layer_count is not None:
+            log.info(f"GCode layer count from header: {layer_count}")
+        if filament_info:
+            log.info(
+                "GCode filament metadata: vendor=%r type=%r",
+                filament_info.get("vendor"),
+                filament_info.get("type"),
+            )
+    except Exception as e:
+        log.warning(f"Could not store GCode metadata in mqttqueue: {e}")
+
+
+def _upload_user_id() -> str:
+    """The account's user ID for the upload header, or "-" without one."""
+    try:
+        with runtime.app.config["config"].open() as cfg:
+            if cfg and cfg.account and cfg.account.user_id:
+                return cfg.account.user_id
+    except Exception as exc:
+        log.debug(f"Upload: could not read the account from the config, sending no user ID: {exc}")
+    return "-"
+
+
+def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: int | None) -> dict[str, Any] | None:
+    """Archive a G-code that is about to print in the print history, best effort."""
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            history = getattr(mqtt, "history", None)
+            if history and hasattr(history, "archive_upload"):
+                return history.archive_upload(upload_name, data)
+    except Exception as e:
+        log.warning(f"Could not archive uploaded GCode locally: {e}")
+    return None
+
+
+def _mark_print_pending(printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None) -> None:
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            try:
+                mqtt.mark_pending_print_start(upload_name, archive_info=archive_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
+            except TypeError:
+                mqtt.mark_pending_print_start(upload_name)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
+    except Exception as e:
+        log.warning(f"Could not mark pending print start in mqttqueue: {e}")
