@@ -373,7 +373,7 @@ class Account(Serialize):
 
 @dataclass
 class Config(Serialize):
-    account: Account
+    account: Account | None
     printers: list[Printer]
     upload_rate_mbps: int = DEFAULT_UPLOAD_RATE_MBPS
     notifications: dict = field(default_factory=default_notifications_config)
