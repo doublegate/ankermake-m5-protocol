@@ -83,6 +83,41 @@ def format_bytes(num_bytes: Any) -> str:
     return f"{size:.{precision}f} {units[idx]}"
 
 
+# What a failed Apprise snapshot may raise; anything else propagates as before.
+_SNAPSHOT_ERRORS = (
+    OSError,
+    subprocess.SubprocessError,
+    ServiceStoppedError,
+    subprocess.TimeoutExpired,
+    web.camera.CameraCaptureError,
+)
+
+
+def _capture_to(temp_path, camera_settings, ffmpeg_path, size):
+    """Capture one snapshot into ``temp_path``: the path, or None (file removed) when empty."""
+    web.snapshot.capture_local_snapshot(
+        camera_settings,
+        ffmpeg_path,
+        temp_path,
+        timeout=_SNAPSHOT_TIMEOUT,
+        scale=size,
+    )
+    if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+        return temp_path
+    with contextlib.suppress(OSError):
+        os.remove(temp_path)
+    return None
+
+
+def _restore_light(vq, original_light_state):
+    log.info("Apprise snapshot: Restoring light state")
+    restore_state = original_light_state if original_light_state is not None else False
+    try:
+        vq.api_light_state(restore_state)
+    except Exception as err:
+        log.warning(f"Apprise snapshot: failed to restore light state: {err}")
+
+
 class AppriseNotifier:
     def __init__(
         self,
@@ -360,15 +395,7 @@ class AppriseNotifier:
                 # session, otherwise it is only queued and the exposure wait
                 # below happens with the light still off.
                 if using_printer_camera:
-                    was_enabled = vq.video_enabled
-                    if not was_enabled:
-                        vq.set_video_enabled(True)
-                    self._schedule_snapshot_disable(was_enabled)
-                    if not vq.wanted:
-                        vq.start()
-                    if vq.state != RunState.Running:
-                        vq.await_ready()
-                    self._await_video_frame(vq)
+                    self._wake_printer_camera(vq)
 
                 if use_light and original_light_state is not True:
                     log.info("Apprise snapshot: Turning on light")
@@ -378,25 +405,8 @@ class AppriseNotifier:
                     time.sleep(1.5)
 
                 temp_path = web.camera.create_temp_snapshot_file()
-                web.snapshot.capture_local_snapshot(
-                    camera_settings,
-                    ffmpeg_path,
-                    temp_path,
-                    timeout=_SNAPSHOT_TIMEOUT,
-                    scale=(width, height),
-                )
-                if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
-                    return temp_path
-                with contextlib.suppress(OSError):
-                    os.remove(temp_path)
-                return None
-            except (
-                OSError,
-                subprocess.SubprocessError,
-                ServiceStoppedError,
-                subprocess.TimeoutExpired,
-                web.camera.CameraCaptureError,
-            ) as err:
+                return _capture_to(temp_path, camera_settings, ffmpeg_path, (width, height))
+            except _SNAPSHOT_ERRORS as err:
                 log.warning(f"Apprise snapshot failed: {err}")
                 if temp_path:
                     with contextlib.suppress(OSError):
@@ -404,9 +414,15 @@ class AppriseNotifier:
                 return None
             finally:
                 if light_changed:
-                    log.info("Apprise snapshot: Restoring light state")
-                    restore_state = original_light_state if original_light_state is not None else False
-                    try:
-                        vq.api_light_state(restore_state)
-                    except Exception as err:
-                        log.warning(f"Apprise snapshot: failed to restore light state: {err}")
+                    _restore_light(vq, original_light_state)
+
+    def _wake_printer_camera(self, vq):
+        was_enabled = vq.video_enabled
+        if not was_enabled:
+            vq.set_video_enabled(True)
+        self._schedule_snapshot_disable(was_enabled)
+        if not vq.wanted:
+            vq.start()
+        if vq.state != RunState.Running:
+            vq.await_ready()
+        self._await_video_frame(vq)

@@ -113,6 +113,16 @@ point at that repository. 1.11.2 is the first release of this fork
   (ruff 21 and 47) likewise. New tests: `test_homeassistant_reload_actions`,
   `test_send_bytes_trace`, `test_filament_state_updates`, `test_timelapse_start_guards`,
   `test_register_services_paths`, `test_mjpeg_frame_reader`.
+- The grade-D functions (radon complexity 21 to 29) in `cli/` and the web layer are split, each
+  pinned first by characterization tests where the suite missed a path (T-07.6-02):
+  `_find_time_patch` 28 → 6 (`_TimePatchScan`), `cli.backup.build_archive` 23 → 8,
+  `read_archive` 23 → 4, `_config_is_well_formed` 23 → 12, `build_manual_config` 24 → 12,
+  `web.auth._check_api_key` 28 → 19, `AppriseNotifier._capture_live_snapshot` 21 → 14, the home
+  page view `app_root` 22 → 12, the filament swap start 21 → 19 and `/ws/ctrl` 22 → 9. The
+  debug routes are defined at module level and registered from `_DEV_ROUTES` (ruff counted all
+  eleven nested views against `create_blueprint`, 36). Routes, answers and log lines are
+  unchanged; new tests: `test_backup_paths`, `test_auth_static_assets`, `test_home_page_context`,
+  `test_notifier_printer_snapshot`, `test_filament_swap_start`, `test_ws_ctrl_messages`.
 - Pinned: a clean shutdown (`ServiceManager.atexit()`, which the server runs on SIGTERM/SIGINT)
   closes the MQTT service's print history (`history.db`) before it returns, and a service restart
   keeps it open (`tests/test_mqtt_shutdown_closes_history.py`). The close itself already happened

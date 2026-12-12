@@ -37,6 +37,54 @@ bp = Blueprint("config", __name__)
 _COUNTRY_CODES_JSON = json.dumps(cli.countrycodes.country_codes)
 
 
+class _RootConfig(SimpleNamespace):
+    """What the home page shows from the configuration; the defaults are the no-config page."""
+
+    anker_config = "No printers found, please load your login config..."
+    config_existing_email = ""
+    cloud_account = None
+    account_user_id_missing = False
+    printer = None
+    upload_rate_mbps = None
+    upload_rate_config = None
+    upload_rate_source = None
+    country = ""
+
+
+def _root_config(cfg, active_printer_index):
+    """The home page's view of ``cfg`` (T-07.6-02: moved out of app_root)."""
+    if not cfg:
+        return _RootConfig(printers=[], active_printer_index=active_printer_index)
+    page = _RootConfig()
+    page.anker_config = str(web.config.config_show(cfg))
+    page.config_existing_email = cfg.account.email if cfg.account else ""
+    page.cloud_account = cli.model.has_cloud_account(cfg)
+    page.account_user_id_missing = not (cfg.account and cfg.account.user_id)
+    printers = getattr(cfg, "printers", []) or []
+    if printers and not (0 <= active_printer_index < len(printers)):
+        active_printer_index = 0
+    page.active_printer_index = active_printer_index
+    page.printer = printers[active_printer_index] if printers else None
+    if not printers:
+        page.anker_config = (
+            "No printers are configured for this account. Import from eufyMake Studio or log in again from Setup."
+        )
+    page.upload_rate_mbps, page.upload_rate_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
+    page.upload_rate_config = getattr(cfg, "upload_rate_mbps", None)
+    page.country = cfg.account.country if cfg.account else ""
+    page.printers = [
+        {
+            "index": i,
+            "name": p.name,
+            "sn": p.sn,
+            "model": p.model,
+            "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
+        }
+        for i, p in enumerate(printers)
+    ]
+    return page
+
+
 @bp.get("/")
 def app_root():
     """
@@ -52,45 +100,9 @@ def app_root():
         return render_template("locked.html")
     config = runtime.app.config["config"]
     with config.open() as cfg:
-        printers_list = []
-        active_printer_index = runtime._service_printer_index(runtime.app.config.get("printer_index", 0))
-        if cfg:
-            anker_config = str(web.config.config_show(cfg))
-            config_existing_email = cfg.account.email if cfg.account else ""
-            cloud_account = cli.model.has_cloud_account(cfg)
-            account_user_id_missing = not (cfg.account and cfg.account.user_id)
-            printers = getattr(cfg, "printers", []) or []
-            if printers and not (0 <= active_printer_index < len(printers)):
-                active_printer_index = 0
-            printer = printers[active_printer_index] if printers else None
-            if not printers:
-                anker_config = (
-                    "No printers are configured for this account. "
-                    "Import from eufyMake Studio or log in again from Setup."
-                )
-            upload_rate_mbps, upload_rate_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
-            upload_rate_config = getattr(cfg, "upload_rate_mbps", None)
-            country = cfg.account.country if cfg.account else ""
-            for i, p in enumerate(printers):
-                printers_list.append(
-                    {
-                        "index": i,
-                        "name": p.name,
-                        "sn": p.sn,
-                        "model": p.model,
-                        "supported": p.model not in runtime.UNSUPPORTED_PRINTERS,
-                    }
-                )
-        else:
-            anker_config = "No printers found, please load your login config..."
-            config_existing_email = ""
-            cloud_account = None
-            account_user_id_missing = False
-            printer = None
-            upload_rate_mbps = None
-            upload_rate_config = None
-            upload_rate_source = None
-            country = ""
+        page = _root_config(cfg, runtime._service_printer_index(runtime.app.config.get("printer_index", 0)))
+        active_printer_index = page.active_printer_index
+        printer = page.printer
 
         active_camera = (
             runtime._resolve_camera_settings(cfg, printer_index=active_printer_index)
@@ -116,27 +128,27 @@ def app_root():
             nozzle_max_temp=nozzle_max_temp,
             configure=bool(runtime.app.config["login"] and printer is not None),
             login_file_path=web.platform.login_path(web.platform.current_platform()),
-            anker_config=anker_config,
-            config_existing_email=config_existing_email,
-            cloud_account=cloud_account,
-            account_user_id_missing=account_user_id_missing,
+            anker_config=page.anker_config,
+            config_existing_email=page.config_existing_email,
+            cloud_account=page.cloud_account,
+            account_user_id_missing=page.account_user_id_missing,
             country_codes=_COUNTRY_CODES_JSON,
-            current_country=country,
+            current_country=page.country,
             video_supported=printer_video_supported,
             printer_video_supported=printer_video_supported,
             camera_features_available=bool(active_camera.get("feature_available")),
             active_camera=active_camera,
             show_camera_ffmpeg_warning=show_camera_ffmpeg_warning,
             ffmpeg_available=runtime._ffmpeg_available(),
-            upload_rate_mbps=upload_rate_mbps,
-            upload_rate_config=upload_rate_config,
-            upload_rate_source=upload_rate_source,
+            upload_rate_mbps=page.upload_rate_mbps,
+            upload_rate_config=page.upload_rate_config,
+            upload_rate_source=page.upload_rate_source,
             upload_rate_env=os.getenv("UPLOAD_RATE_MBPS"),
             upload_rate_choices=UPLOAD_RATE_MBPS_CHOICES,
             printer=printer,
             video_profiles=web.service.video.VIDEO_PROFILES,
             video_profile_default=web.service.video.VIDEO_PROFILE_DEFAULT_ID,
-            printers=printers_list,
+            printers=page.printers,
             active_printer_index=active_printer_index,
             printer_index_locked=runtime.app.config.get("printer_index_locked", False),
             unsupported_device=runtime.app.config.get("unsupported_device", False),

@@ -151,8 +151,8 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
    a new area gets a new module there, registered in `web/__init__.py`
 2. If it modifies state, make it POST/PUT/DELETE (auth enforced automatically)
 3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS` (`web/auth.py`)
-4. If it's a debug-only route, add it inside the `ANKERCTL_DEV_MODE` branch of
-   `create_blueprint()` in `web/routes/debug.py`
+4. If it's a debug-only route, define the view at module level in `web/routes/debug.py` and add
+   it to `_DEV_ROUTES`, which `create_blueprint()` registers only with `ANKERCTL_DEV_MODE=true`
 5. Do not open MQTT connections in a handler: use the per-printer `MqttQueue`
    (`runtime.borrow_mqtt()`) or a one-shot query in `web/printer_ops.py`
    (`tests/test_service_layer_boundary.py` enforces this)
@@ -167,9 +167,10 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 
 ### Adding a Debug API Endpoint
 
-Add it inside the `if os.getenv("ANKERCTL_DEV_MODE", ...) == "true":` branch of `create_blueprint()` in
-`web/routes/debug.py` (endpoint names get the `debug.` prefix).
-Add the path (or prefix) to `_PROTECTED_GET_PATHS` or rely on the `is_debug_path` prefix check already present in `_check_api_key()`.
+Define the view at module level in `web/routes/debug.py` and add `(rule, methods, view)` to
+`_DEV_ROUTES`; `create_blueprint()` registers that table only when `ANKERCTL_DEV_MODE=true`
+(endpoint names are the view's name with the `debug.` prefix). Every `/api/` GET needs auth by
+default (SEC-05) unless it is in `_PUBLIC_API_GET_PATHS`, and writes always do (`_check_api_key()`).
 
 ### Modifying Protocol Definitions
 
