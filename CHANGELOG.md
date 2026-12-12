@@ -15,6 +15,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The print history and timelapse routes move into blueprints `history` and `timelapse`
+  (`web/routes/history.py`, `web/routes/timelapse.py`, T-06.1-01). Pure move; endpoint names
+  gain the blueprint prefix and the history thumbnail `url_for()` call follows.
 - The camera routes move into blueprint `camera` (`web/routes/camera.py`, T-06.1-01): `/video`,
   `/api/camera/frame`, `/api/camera/stream` and `/api/snapshot` with their camera selection and
   capture helpers. `_local_web_host_port` and the stream queue sizes move into `web/runtime.py`,

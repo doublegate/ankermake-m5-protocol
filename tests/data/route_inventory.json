@@ -31,7 +31,13 @@
     "files": [
       "_default_template_ctx_processor"
     ],
+    "history": [
+      "_default_template_ctx_processor"
+    ],
     "printer": [
+      "_default_template_ctx_processor"
+    ],
+    "timelapse": [
       "_default_template_ctx_processor"
     ]
   },
@@ -277,7 +283,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_history_clear",
+      "endpoint": "history.app_api_history_clear",
       "methods": [
         "DELETE"
       ],
@@ -285,7 +291,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_history",
+      "endpoint": "history.app_api_history",
       "methods": [
         "GET"
       ],
@@ -293,7 +299,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_history_reprint",
+      "endpoint": "history.app_api_history_reprint",
       "methods": [
         "POST"
       ],
@@ -301,7 +307,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_history_thumbnail",
+      "endpoint": "history.app_api_history_thumbnail",
       "methods": [
         "GET"
       ],
@@ -309,7 +315,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_history_delete_selected",
+      "endpoint": "history.app_api_history_delete_selected",
       "methods": [
         "POST"
       ],
@@ -589,7 +595,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_snapshot_collection_delete",
+      "endpoint": "timelapse.app_api_timelapse_snapshot_collection_delete",
       "methods": [
         "DELETE"
       ],
@@ -597,7 +603,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_snapshot_delete",
+      "endpoint": "timelapse.app_api_timelapse_snapshot_delete",
       "methods": [
         "DELETE"
       ],
@@ -605,7 +611,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_snapshot_download",
+      "endpoint": "timelapse.app_api_timelapse_snapshot_download",
       "methods": [
         "GET"
       ],
@@ -613,7 +619,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_snapshots",
+      "endpoint": "timelapse.app_api_timelapse_snapshots",
       "methods": [
         "GET"
       ],
@@ -621,7 +627,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_delete",
+      "endpoint": "timelapse.app_api_timelapse_delete",
       "methods": [
         "DELETE"
       ],
@@ -629,7 +635,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_download",
+      "endpoint": "timelapse.app_api_timelapse_download",
       "methods": [
         "GET"
       ],
@@ -637,7 +643,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_current_dismiss",
+      "endpoint": "timelapse.app_api_timelapse_current_dismiss",
       "methods": [
         "POST"
       ],
@@ -645,7 +651,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_current_pause",
+      "endpoint": "timelapse.app_api_timelapse_current_pause",
       "methods": [
         "POST"
       ],
@@ -653,7 +659,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_current_resume",
+      "endpoint": "timelapse.app_api_timelapse_current_resume",
       "methods": [
         "POST"
       ],
@@ -661,7 +667,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_current_start",
+      "endpoint": "timelapse.app_api_timelapse_current_start",
       "methods": [
         "POST"
       ],
@@ -669,7 +675,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapse_current_stop",
+      "endpoint": "timelapse.app_api_timelapse_current_stop",
       "methods": [
         "POST"
       ],
@@ -677,7 +683,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_timelapses",
+      "endpoint": "timelapse.app_api_timelapses",
       "methods": [
         "GET"
       ],
