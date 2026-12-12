@@ -6,6 +6,8 @@ those steps, so splitting the method cannot reorder or drop one.
 """
 
 import os
+import threading
+import time
 
 import pytest
 
@@ -58,7 +60,19 @@ def camera(monkeypatch):
     monkeypatch.setattr(runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(runtime, "get_video_service", lambda index=None: state["video"])
     monkeypatch.setattr(web.snapshot, "capture_local_snapshot", capture)
-    monkeypatch.setattr(notifications.time, "sleep", lambda seconds: state["events"].append(("sleep", seconds)))
+    # notifications.time is the process-wide time module, so this patch is seen by every thread.
+    # Threads left running by earlier tests sleep too; record only this test's own sleeps and let
+    # the others really wait, or their calls land in the event list (seen on the slow armv7 job).
+    test_thread = threading.current_thread()
+    real_sleep = time.sleep
+
+    def sleep(seconds):
+        if threading.current_thread() is test_thread:
+            state["events"].append(("sleep", seconds))
+        else:
+            real_sleep(seconds)
+
+    monkeypatch.setattr(notifications.time, "sleep", sleep)
     return state
 
 
