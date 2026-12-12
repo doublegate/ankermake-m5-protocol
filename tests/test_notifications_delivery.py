@@ -217,14 +217,21 @@ def test_a_temporary_snapshot_is_uploaded_as_a_multipart_attachment(server):
     assert parts["attach1"].get_payload(decode=True) == b"\xff\xd8jpeg-bytes"
 
 
-def test_a_file_outside_the_temp_directory_is_never_sent(server):
+def test_a_file_outside_the_temp_directory_is_never_sent(server, tmp_path, monkeypatch):
+    # A temp directory of its own, so the file is outside it wherever the checkout lives.
+    temp_dir = tmp_path / "temp"
+    temp_dir.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_dir))
+    secret = tmp_path / "default.json"
+    secret.write_text('{"secret": "config"}')
     client = AppriseClient(_config(server), env={})
 
-    assert client.send("print_finished", payload={}, attachments=__file__)[0] is True
+    assert client.send("print_finished", payload={}, attachments=str(secret))[0] is True
 
     (request,) = server.requests
     assert request.content_type == "application/json"
-    assert __file__.encode() not in request.body
+    assert str(secret).encode() not in request.body
+    assert b"config" not in request.body
 
 
 def test_a_preview_url_on_a_private_address_is_not_fetched_or_forwarded(server):
