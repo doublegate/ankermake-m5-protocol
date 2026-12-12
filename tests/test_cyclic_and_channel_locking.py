@@ -19,6 +19,8 @@ from libflagship.ppppapi import Channel, Wire
         (0x0090, 0x0120),
         (0xFFFE, 0x0010),
         (0x8000, 0xFFFF),
+        (0x0101, 0x0120),
+        (0xFFFE, 0xFFFF),
     ],
 )
 def test_ordering_is_modular_within_half_the_space(older, newer):
@@ -41,6 +43,17 @@ def test_arithmetic_and_equality_wrap_at_16_bits():
     assert C(5) != C(6)
     assert C(5) == 0x10005
     assert {C(1), C(0x10001)} == {C(1)}  # equal values hash alike
+
+
+def test_in_place_increment_wraps_past_0xffff():
+    # Moved here from the unittest.TestCase that used to live in libflagship/cyclic.py (ARCH-10).
+    n = C(0xFFFE)
+    n += 1
+    assert n == 0xFFFF and isinstance(n, C)
+    n += 1
+    assert n == 0x0000
+    n += 1
+    assert n == 0x0001
 
 
 def test_rx_drw_accepts_new_packets_after_a_long_gap_across_the_wrap():

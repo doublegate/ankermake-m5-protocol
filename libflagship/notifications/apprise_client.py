@@ -38,6 +38,23 @@ _BOOL_TRUE = {"1", "true", "yes", "on", "y", "t"}
 _BOOL_FALSE = {"0", "false", "no", "off", "n", "f"}
 
 
+def _remove_quietly(path):
+    with contextlib.suppress(OSError):
+        os.remove(path)
+
+
+def _close_quietly(fp):
+    with contextlib.suppress(OSError):
+        fp.close()
+
+
+def _open_for_upload(cleanup, path):
+    """Open `path` for requests.post; `cleanup` (an ExitStack) closes it when the request is done."""
+    fp = open(path, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed by `cleanup`
+    cleanup.callback(_close_quietly, fp)
+    return fp
+
+
 class SafeDict(dict):
     def __missing__(self, key):
         return "{" + key + "}"
@@ -271,84 +288,78 @@ class AppriseClient:
 
     def _post_with_attachments(self, url, title, body, tag, attachments):
         files = {}
-        file_handles = []
-        temp_paths = []
         attach_index = 1
 
-        try:
-            for item in attachments:
-                if not isinstance(item, str):
-                    continue
-                if _is_url(item):
-                    try:
-                        check_untrusted_url(item)  # public http(s) only (SEC-03)
-                        response = requests.get(item, stream=True, timeout=self._timeout, allow_redirects=False)
-                        response.raise_for_status()
-                        if 300 <= getattr(response, "status_code", 200) < 400:
-                            # Not followed (SEC-03), and requests counts a 3xx as ok: attaching
-                            # it would attach the redirect page.
-                            response.close()
-                            log.warning(f"Apprise attachment refused: {item} redirects")
+        # Releases everything opened below in reverse order on every way out: each attachment
+        # handle is closed, then its downloaded temporary file is removed (even after a failed
+        # download or a failed POST).
+        with contextlib.ExitStack() as cleanup:
+            try:
+                for item in attachments:
+                    if not isinstance(item, str):
+                        continue
+                    if _is_url(item):
+                        try:
+                            check_untrusted_url(item)  # public http(s) only (SEC-03)
+                            response = requests.get(item, stream=True, timeout=self._timeout, allow_redirects=False)
+                            response.raise_for_status()
+                            if 300 <= getattr(response, "status_code", 200) < 400:
+                                # Not followed (SEC-03), and requests counts a 3xx as ok: attaching
+                                # it would attach the redirect page.
+                                response.close()
+                                log.warning(f"Apprise attachment refused: {item} redirects")
+                                continue
+                        except BlockedURL as err:
+                            log.warning(f"Apprise attachment refused: {err}")
                             continue
-                    except BlockedURL as err:
-                        log.warning(f"Apprise attachment refused: {err}")
-                        continue
-                    except requests.RequestException as err:
-                        log.warning(f"Apprise attachment download failed: {item} ({err})")
-                        continue
+                        except requests.RequestException as err:
+                            log.warning(f"Apprise attachment download failed: {item} ({err})")
+                            continue
 
-                    suffix = os.path.splitext(urlparse(item).path)[1]
-                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)  # noqa: SIM115 -- closed in the finally below
-                    temp_paths.append(temp_file.name)  # removed in finally, even if the download fails
-                    written = 0
-                    try:
-                        for chunk in response.iter_content(chunk_size=8192):
-                            if chunk:
-                                written += len(chunk)
-                                if written > _ATTACHMENT_MAX_BYTES:
-                                    break
-                                temp_file.write(chunk)
-                    finally:
-                        temp_file.close()
-                        response.close()
-                    if written > _ATTACHMENT_MAX_BYTES:
-                        log.warning("Apprise attachment too large; skipped")
-                        continue
+                        suffix = os.path.splitext(urlparse(item).path)[1]
+                        # delete=False: reopened for reading below; the callback removes it.
+                        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)  # noqa: SIM115 -- closed below, removed by `cleanup`
+                        cleanup.callback(_remove_quietly, temp_file.name)
+                        written = 0
+                        try:
+                            for chunk in response.iter_content(chunk_size=8192):
+                                if chunk:
+                                    written += len(chunk)
+                                    if written > _ATTACHMENT_MAX_BYTES:
+                                        break
+                                    temp_file.write(chunk)
+                        finally:
+                            temp_file.close()
+                            response.close()
+                        if written > _ATTACHMENT_MAX_BYTES:
+                            log.warning("Apprise attachment too large; skipped")
+                            continue
 
-                    filename = _attachment_name_from_url(item)
-                    fp = open(temp_file.name, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed in finally
-                    file_handles.append(fp)
-                    files[f"attach{attach_index}"] = (filename, fp)
-                    attach_index += 1
-                else:
-                    path = os.path.expanduser(item)
-                    if not _allowed_local_attachment(path):
-                        log.warning("Apprise attachment refused: only temporary files may be attached")
-                        continue
-                    fp = open(path, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed in finally
-                    file_handles.append(fp)
-                    files[f"attach{attach_index}"] = (os.path.basename(path), fp)
-                    attach_index += 1
+                        filename = _attachment_name_from_url(item)
+                        fp = _open_for_upload(cleanup, temp_file.name)
+                        files[f"attach{attach_index}"] = (filename, fp)
+                        attach_index += 1
+                    else:
+                        path = os.path.expanduser(item)
+                        if not _allowed_local_attachment(path):
+                            log.warning("Apprise attachment refused: only temporary files may be attached")
+                            continue
+                        fp = _open_for_upload(cleanup, path)
+                        files[f"attach{attach_index}"] = (os.path.basename(path), fp)
+                        attach_index += 1
 
-            if not files:
-                return None
+                if not files:
+                    return None
 
-            data = {"title": title, "body": body}
-            if tag:
-                data["tag"] = tag
+                data = {"title": title, "body": body}
+                if tag:
+                    data["tag"] = tag
 
-            response = requests.post(url, data=data, files=files, timeout=self._timeout, allow_redirects=False)
-            return self._parse_response(response)
-        except requests.RequestException as err:
-            log.warning(f"Apprise request failed: {err}")
-            return False, str(err)
-        finally:
-            for fp in file_handles:
-                with contextlib.suppress(OSError):
-                    fp.close()
-            for path in temp_paths:
-                with contextlib.suppress(OSError):
-                    os.remove(path)
+                response = requests.post(url, data=data, files=files, timeout=self._timeout, allow_redirects=False)
+                return self._parse_response(response)
+            except requests.RequestException as err:
+                log.warning(f"Apprise request failed: {err}")
+                return False, str(err)
 
     def _parse_response(self, response):
         data = None

@@ -4,6 +4,8 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from cli.model import Account, Config, Printer
 from web import app, webserver
 from web.lib.service import RunState
@@ -546,3 +548,15 @@ def test_packet_writer_close_closes_its_file(tmp_path):
 
     assert writer.fd.closed
     assert "TX 127.0.0.1:32108 01" in (tmp_path / "dump.txt").read_text()
+
+
+def test_packet_writer_is_a_context_manager(tmp_path):
+    """QUAL-13: `with PacketWriter.open(...)` closes the dump file, even when the body raises."""
+    from libflagship.pktdump import PacketWriter
+
+    with pytest.raises(RuntimeError), PacketWriter.open(str(tmp_path / "dump.txt")) as writer:
+        writer.rx(b"\x02", ("127.0.0.1", 32108))
+        raise RuntimeError("boom")
+
+    assert writer.fd.closed
+    assert "RX 127.0.0.1:32108 02" in (tmp_path / "dump.txt").read_text()

@@ -23,16 +23,6 @@ export function formatServiceTempValue(temp) {
 }
 
 /**
- * Calculate the percentage between two numbers
- * @param {number} layer
- * @param {number} total
- * @returns {number} percentage
- */
-function getPercentage(progress) {
-    return Math.round(progress);
-}
-
-/**
  * Normalize a time value in seconds for display.
  * @param {number|string|null|undefined} value
  * @returns {number|null} Whole seconds, or null when the input is not usable

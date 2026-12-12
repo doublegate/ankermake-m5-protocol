@@ -157,13 +157,3 @@ def mqtt_file_list_probe(client, source="onboard", source_value=None, timeout=10
     result["request"] = cmd
     result["source_value"] = source_value
     return result
-
-
-def mqtt_query(client, msg):
-    client.query(msg)
-
-    reply = client.await_response(msg["commandType"])
-    if reply:
-        click.echo(cli.util.pretty_json(reply))
-    else:
-        log.error("No response from printer")
