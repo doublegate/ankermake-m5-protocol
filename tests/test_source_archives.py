@@ -1,6 +1,7 @@
 """scripts/source_archives.py: source releases hold tracked files only, never compiled binaries (OPS-23)."""
 
 import importlib.util
+import shutil
 import subprocess
 import tarfile
 import zipfile
@@ -12,6 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("source_archives", ROOT / "scripts" / "source_archives.py")
 source_archives = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(source_archives)
+
+# The armv7 job runs the suite in python:3.13-slim-trixie, which has no git; the release workflow,
+# where the archives are built, has it.
+NEEDS_GIT = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
 @pytest.mark.parametrize(
@@ -58,6 +63,7 @@ def repo(tmp_path):
     return tmp_path
 
 
+@NEEDS_GIT
 def test_archives_hold_exactly_the_tracked_files(repo, tmp_path_factory):
     names = source_archives.tracked_files(repo)
     assert names == ["keep.py", "sub/data.txt"]
@@ -71,6 +77,7 @@ def test_archives_hold_exactly_the_tracked_files(repo, tmp_path_factory):
         assert {m.uid for m in tf.getmembers()} == {0}
 
 
+@NEEDS_GIT
 def test_a_tracked_binary_fails_the_check(repo):
     (repo / "probe.obj").write_bytes(b"\x64\x86junk")
     subprocess.run(["git", "add", "probe.obj"], cwd=repo, check=True)  # noqa: S607 -- git from PATH
@@ -78,6 +85,7 @@ def test_a_tracked_binary_fails_the_check(repo):
     assert source_archives.check(repo, names) == ["probe.obj: compiled binary (.obj)"]
 
 
+@NEEDS_GIT
 def test_this_repository_has_no_tracked_binaries():
     names = source_archives.tracked_files()
     assert "ankerctl.py" in names

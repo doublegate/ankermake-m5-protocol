@@ -76,7 +76,7 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class |
+| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `server.py` the HTTP server (gunicorn or Flask's development server) and SIGTERM/SIGINT shutdown; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
 | `static/js/` | Web UI JavaScript: ES modules, no build step — `main.js` (entry, loaded with `<script type="module">`), `core/` (shared helpers, `apiFetch()` in `http.js`, `AutoWebSocket`, printer selection), `tabs/` (one module per tab) |
@@ -86,7 +86,8 @@ The project follows a three-tier architecture:
 | `hassio-addon/` | Home Assistant add-on packaging |
 | `offline/` | Offline MQTT broker (Mosquitto) for local testing |
 | `examples/` | Standalone protocol scripts |
-| `packaging/` | PyInstaller spec and assets |
+| `packaging/` | PyInstaller spec and assets; `linux/` the systemd unit and logrotate configuration |
+| `benchmarks/` | Benchmark scripts (PPPP hot path, history, uploads, web requests, web server) |
 | `documentation/` | Install guides and developer docs |
 
 ## Reference docs (read when the task touches the topic; not imported)
@@ -97,6 +98,7 @@ The project follows a three-tier architecture:
 - `docs/agents/patterns-and-tasks.md` — Click/env/MQTT/GCode-dump/PPPP/WebSocket/logging idioms, MQTT message flow, protocol quick reference (topics, command and notification types), how to add CLI commands, MQTT types, web routes, services, debug endpoints, protocol definitions.
 - `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
 - `docs/agents/features.md` — Apprise, print history, timelapse, Home Assistant, filament profiles (All-Metal Hotend bounds, swap wizard), printer selector, debug tab, bed level map.
+- `docs/agents/adr/` — architecture decision records (0001: gunicorn as the production web server).
 - `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; `tests/data/route_inventory.json` is the live list).
 - `docs/history/removed-working-docs.md` — the planning, progress and review documents removed in v1.16.0 and where their last version is.
 

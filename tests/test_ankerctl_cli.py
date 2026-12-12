@@ -254,6 +254,7 @@ def test_http_calc_sec_code_and_webserver_run_dispatch(monkeypatch):
     monkeypatch.setattr("ankerctl.Environment.upgrade_config_if_needed", lambda self: None)
     monkeypatch.setattr("ankerctl.Environment.load_config", lambda self, required=True: None)
     monkeypatch.setattr("ankerctl.libflagship.seccode.create_check_code_v1", lambda duid, mac: (123, "SEC456"))
+    monkeypatch.setattr("web.server.gunicorn_available", lambda: False)
     monkeypatch.setattr(
         "web.webserver",
         lambda config, printer_index, host, port, insecure, **kwargs: webserver_calls.append(
@@ -286,7 +287,9 @@ def test_http_calc_sec_code_and_webserver_run_dispatch(monkeypatch):
     assert "sec_ts:   123" in sec_result.output
     assert "sec_code: SEC456" in sec_result.output
     assert run_result.exit_code == 0
-    assert webserver_calls == [(fake_config, 1, "0.0.0.0", 7788, True, {"pppp_dump": "trace.log"})]
+    assert webserver_calls == [
+        (fake_config, 1, "0.0.0.0", 7788, True, {"server": "werkzeug", "threads": None, "pppp_dump": "trace.log"})
+    ]
 
 
 def test_webserver_run_forwards_mqtt_ca_cert_when_configured(monkeypatch, tmp_path):
@@ -300,6 +303,7 @@ def test_webserver_run_forwards_mqtt_ca_cert_when_configured(monkeypatch, tmp_pa
     monkeypatch.setattr("ankerctl.cli.logfmt.setup_logging", lambda level, log_dir=None: None)
     monkeypatch.setattr("ankerctl.Environment.upgrade_config_if_needed", lambda self: None)
     monkeypatch.setattr("ankerctl.Environment.load_config", lambda self, required=True: None)
+    monkeypatch.setattr("web.server.gunicorn_available", lambda: False)
     monkeypatch.setattr(
         "web.webserver",
         lambda config, printer_index, host, port, insecure, **kwargs: webserver_calls.append(
@@ -327,7 +331,7 @@ def test_webserver_run_forwards_mqtt_ca_cert_when_configured(monkeypatch, tmp_pa
             "127.0.0.1",
             4470,
             False,
-            {"pppp_dump": "trace.log", "mqtt_ca_cert": str(ca_cert)},
+            {"server": "werkzeug", "threads": None, "pppp_dump": "trace.log", "mqtt_ca_cert": str(ca_cert)},
         )
     ]
 

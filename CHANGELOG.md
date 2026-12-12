@@ -13,6 +13,30 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+- **A production web server.** `webserver run` now serves with gunicorn (one process, one worker
+  with a pool of 32 request threads) wherever gunicorn is installed, which `requirements.txt` now
+  does except on Windows. Websockets and camera streams work as before; the thread pool bounds
+  how many connections are served at once, unlike Flask's development server. New options:
+  `--server auto|gunicorn|werkzeug` (`ANKERCTL_WEB_SERVER`; `werkzeug` keeps the development
+  server) and `--threads` (`ANKERCTL_WEB_THREADS`). gunicorn writes no access log; the reverse
+  proxy keeps one. Decision and measurements: `docs/agents/adr/0001-production-web-server.md`;
+  benchmark: `benchmarks/bench_web_server.py` (T-07.1-02, OPS-05).
+- **A systemd unit and logrotate configuration** in `packaging/linux/`, with install steps:
+  graceful stop (`KillSignal=SIGTERM`, `KillMode=mixed`, `TimeoutStopSec=30`), `MemoryHigh=448M`,
+  `MemoryMax=640M`, `CPUQuota=300%` and `TasksMax=256` sized from the Raspberry Pi 3B
+  measurements, and sandboxing (T-07.1-03, T-07.1-04, FEAT-13, OPS-18).
+
+### Fixed
+
+- **SIGTERM (`systemctl stop`, `docker stop` without the image's STOPSIGNAL) stops ankerctl
+  cleanly.** It used to kill the process outright, skipping the services' shutdown: the
+  printer's PPPP session was left to time out and MQTT and Home Assistant were not told. Now
+  SIGTERM and SIGINT stop every service (PPPP last) and close the filament store before exit,
+  with either server. The shutdown is bounded to 10 s in total; a service that does not stop by
+  then is named in the log instead of holding the process until it is killed (T-07.1-01, OPS-03).
+
 ### Changed
 
 - Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
