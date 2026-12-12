@@ -116,7 +116,8 @@ for messages every 100ms.
 
 **Key public methods:** `send_gcode(gcode)`, `send_home(axis)`, `send_print_control(value)`,
 `send_auto_leveling()`, `start_stored_file(...)`, `get_z_offset_state()` / `refresh_z_offset()` /
-`wait_for_z_offset_target()`, `mark_pending_print_start(...)`, `get_stored_file_preview_url(...)`,
+`wait_for_z_offset_target()` (asks the printer for its status at once, then once a second, until
+the target is confirmed or the timeout passes), `mark_pending_print_start(...)`, `get_stored_file_preview_url(...)`,
 `start_timelapse_for_current_print()` / `pause_.../resume_.../stop_.../dismiss_timelapse_start_offer()`,
 `set_gcode_layer_count(count)`, `simulate_event(type, payload)`, `set_debug_logging(enabled)`,
 `get_state()`, `reset_reconnect_backoff()`.
@@ -169,7 +170,9 @@ Stall detection: no frames for 5 seconds → soft restart; after 3 consecutive f
 GCode upload pipeline. Singleton, registered as `"filetransfer"` (shared across all printers;
 each call takes an explicit `printer_index`). Calls `patch_gcode_time()`,
 `extract_layer_count()`, and `pppp_send_file()`. Progress streamed via `/ws/upload`. `send_bytes()`
-is the same pipeline used by History's "reprint" action.
+is the same pipeline used by History's "reprint" action. `POST /api/files/local` answers
+`400 {"error": ...}` before anything reaches this service when the request has no `file` part or
+its file name is empty once sanitized (`""`, `..`, a bare directory).
 
 ### PrintHistory (`web/service/history.py`)
 
