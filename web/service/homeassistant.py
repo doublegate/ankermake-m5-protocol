@@ -13,6 +13,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from typing import TYPE_CHECKING, Any
 
 import paho.mqtt.client as paho_mqtt
 
@@ -20,6 +21,9 @@ from cli.env import TRUE_WORDS, env_bool
 from cli.model import printer_model_name
 from web import runtime
 from web.lib.outbound import BlockedURL, NoRedirectHandler, check_configured_url
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("homeassistant")
 
@@ -37,7 +41,14 @@ _AVAILABILITY_TIMEOUT = 60  # seconds between availability pings
 class HomeAssistantService:
     """Bridges ankerctl printer data to Home Assistant via MQTT Discovery."""
 
-    def __init__(self, config_manager, printer_sn=None, printer_name=None, printer_index=None, printer_model=None):
+    def __init__(
+        self,
+        config_manager: "AnkerConfigManager",
+        printer_sn: str | None = None,
+        printer_name: str | None = None,
+        printer_index: int | None = None,
+        printer_model: str | None = None,
+    ) -> None:
         self._config_manager = config_manager
         self._printer_model = printer_model
         self._printer_sn = printer_sn or "ankerctl"
@@ -45,7 +56,7 @@ class HomeAssistantService:
         self._printer_index = 0 if printer_index is None else int(printer_index)
         self._node_id = f"ankerctl_{self._printer_sn}"
 
-        self._client = None
+        self._client: paho_mqtt.Client | None = None
         self._connected = False
         self._lock = threading.Lock()
         # Serialises snapshot+publish of the state topic between update_state()
@@ -94,7 +105,7 @@ class HomeAssistantService:
 
         self.reload_config()
 
-    def reload_config(self, config=None):
+    def reload_config(self, config: Any = None) -> None:
         # If no config passed, use stored config_manager
         if config is None:
             config = self._config_manager
@@ -172,14 +183,14 @@ class HomeAssistantService:
             self.start()
 
     @property
-    def enabled(self):
+    def enabled(self) -> bool:
         return self._enabled
 
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
 
-    def start(self):
+    def start(self) -> None:
         """Connect to the HA MQTT broker and publish discovery configs.
 
         Uses connect_async() + loop_start() so a broker that is briefly
@@ -236,7 +247,7 @@ class HomeAssistantService:
 
             self._client.loop_start()
 
-    def stop(self):
+    def stop(self) -> None:
         """Disconnect from the HA MQTT broker and mark device offline.
 
         Only the hand-over of the client happens under self._lock. The
@@ -373,7 +384,7 @@ class HomeAssistantService:
     # State update API (called from mqtt.py)
     # ------------------------------------------------------------------
 
-    def update_state(self, **kwargs):
+    def update_state(self, **kwargs: Any) -> None:
         """Update cached state and publish to HA.
 
         Accepts keyword arguments matching state keys:

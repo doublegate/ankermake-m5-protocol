@@ -3,6 +3,9 @@ import logging
 import ssl
 import time
 import uuid
+from collections.abc import Iterator, Mapping
+from os import PathLike
+from typing import Any, Self, SupportsInt, cast
 
 import paho.mqtt.client as mqtt
 
@@ -11,6 +14,9 @@ from libflagship.mqtt import MqttMsg, MqttPktType
 
 log = logging.getLogger(__name__)
 
+# A received message and the JSON objects it carried.
+_Queued = tuple[mqtt.MQTTMessage, list[Any]]
+
 
 def _is_type(obj, msgtype):
     """True for a JSON object (dict) whose commandType is msgtype."""
@@ -18,7 +24,7 @@ def _is_type(obj, msgtype):
 
 
 class AnkerMQTTBaseClient:
-    def __init__(self, printersn, mqtt, key, guid=None):
+    def __init__(self, printersn: str, mqtt: mqtt.Client, key: bytes, guid: str | None = None) -> None:
         self._mqtt = mqtt
         self._printersn = printersn
         self._key = key
@@ -26,7 +32,7 @@ class AnkerMQTTBaseClient:
         self._mqtt.on_disconnect = self._on_disconnect
         self._mqtt.on_message = self._on_message
         self._mqtt.on_publish = self.on_publish
-        self._queue = []
+        self._queue: list[_Queued] = []
         self._guid = guid or str(uuid.uuid4())
         self._connected = False
 
@@ -49,11 +55,13 @@ class AnkerMQTTBaseClient:
         self._connected = False
 
     # public api: override in subclass (if needed)
-    def on_connect(self, client, userdata, flags):
+    def on_connect(self, client: mqtt.Client, userdata: Any, flags: Any) -> None:
         log.info("Connected to mqtt")
 
     # public api: override in subclass (if needed); paho callback API v2 arguments
-    def on_publish(self, client, userdata, mid, reason_code=None, properties=None):
+    def on_publish(
+        self, client: mqtt.Client, userdata: Any, mid: int, reason_code: Any = None, properties: Any = None
+    ) -> None:
         pass
 
     # internal function
@@ -81,11 +89,20 @@ class AnkerMQTTBaseClient:
         self.on_message(client, userdata, msg, pkt, tail)
 
     # public api: override in subclass (if needed)
-    def on_message(self, client, userdata, msg, pkt, tail):
+    def on_message(self, client: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage, pkt: MqttMsg, tail: bytes) -> None:
         pass
 
     @classmethod
-    def login(cls, printersn, username, password, key, ca_certs=None, verify=True, ca_cert=None):
+    def login(
+        cls,
+        printersn: str,
+        username: str,
+        password: str,
+        key: bytes,
+        ca_certs: str | PathLike[str] | None = None,
+        verify: bool = True,
+        ca_cert: str | PathLike[str] | None = None,
+    ) -> Self:
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         if ca_cert is None:
             ca_cert = ca_certs
@@ -115,8 +132,8 @@ class AnkerMQTTBaseClient:
             self._connected = False
             raise ConnectionResetError(f"MQTT connection lost (rc={rc}: {mqtt.error_string(rc)})")
 
-    def connect(self, server, port=8789, timeout=60):
-        self._mqtt.connect(server, port, timeout)
+    def connect(self, server: str, port: int = 8789, timeout: float = 60) -> None:
+        self._mqtt.connect(server, port, timeout)  # type: ignore[arg-type]  # paho's keepalive; callers pass whole seconds
 
         end = time.monotonic() + timeout
 
@@ -129,16 +146,19 @@ class AnkerMQTTBaseClient:
         raise OSError("Timeout while connecting to mqtt server")
 
     @property
-    def sn(self):
+    def sn(self) -> str:
         return self._printersn
 
-    def send_raw(self, topic, msg):
+    def send_raw(self, topic: str, msg: MqttMsg) -> None:
         payload = msg.pack(key=self._key)
         self._mqtt.publish(topic, payload=payload)
 
     @staticmethod
-    def make_mqtt_pkt(guid, data, packet_type=MqttPktType.Single, packet_num=0):
-        return MqttMsg(
+    def make_mqtt_pkt(
+        guid: str, data: bytes, packet_type: MqttPktType = MqttPktType.Single, packet_num: int = 0
+    ) -> MqttMsg:
+        # The generated MqttMsg annotates its fields with the wire types (u8be, ...); it takes ints.
+        return cast(Any, MqttMsg)(
             size=0,  # fixed by .pack()
             m3=5,
             m4=1,
@@ -153,18 +173,18 @@ class AnkerMQTTBaseClient:
             data=data,
         )
 
-    def send(self, topic, msg):
+    def send(self, topic: str, msg: Mapping[str, Any]) -> None:
         payload = self.make_mqtt_pkt(self._guid, json.dumps(msg).encode())
         log.debug(f"Sending mqtt command on [{topic}]: {payload}")
         return self.send_raw(topic, payload)
 
-    def query(self, msg):
+    def query(self, msg: Mapping[str, Any]) -> None:
         return self.send(f"/device/maker/{self.sn}/query", msg)
 
-    def command(self, msg):
+    def command(self, msg: Mapping[str, Any]) -> None:
         return self.send(f"/device/maker/{self.sn}/command", msg)
 
-    def subscribe_device_topics(self, wildcard=False):
+    def subscribe_device_topics(self, wildcard: bool = False) -> list[str]:
         """Also listen to app-to-printer topics when broker ACLs permit it."""
         topics = [
             f"/device/maker/{self.sn}/command",
@@ -177,12 +197,12 @@ class AnkerMQTTBaseClient:
             self._mqtt.subscribe(topic)
         return topics
 
-    def disconnect(self):
+    def disconnect(self) -> None:
         """Send MQTT DISCONNECT and close the connection to the broker."""
         self._connected = False
         self._mqtt.disconnect()
 
-    def close(self):
+    def close(self) -> None:
         """Disconnect and release the paho client's sockets now.
 
         paho closes its TLS socket and its loopback wake-up socket pair only in __del__, and the
@@ -197,24 +217,24 @@ class AnkerMQTTBaseClient:
             log.debug(f"MQTT disconnect before close failed: {exc}")
         self._mqtt.reinitialise()
 
-    def loop(self):
+    def loop(self) -> None:
         self._mqtt.loop_forever()
 
-    def fetch(self, timeout=1.0):
+    def fetch(self, timeout: float = 1.0) -> list[_Queued]:
         self._loop(timeout=timeout)
         return self.clear_queue()
 
-    def fetchloop(self):
+    def fetchloop(self) -> Iterator[_Queued]:
         while True:
             self._loop(timeout=1.0)
             yield from self.clear_queue()
 
-    def clear_queue(self):
+    def clear_queue(self) -> list[_Queued]:
         res = self._queue[:]
         self._queue.clear()
         return res
 
-    def await_response(self, msgtype, timeout=10):
+    def await_response(self, msgtype: SupportsInt, timeout: float = 10) -> dict[str, Any] | None:
         msgtype = int(msgtype)
         end = time.monotonic() + timeout
 
@@ -228,7 +248,9 @@ class AnkerMQTTBaseClient:
 
         return None
 
-    def await_responses(self, msgtype, timeout=10, collect_window=3.0):
+    def await_responses(
+        self, msgtype: SupportsInt, timeout: float = 10, collect_window: float = 3.0
+    ) -> list[dict[str, Any]]:
         """Collect ALL matching MQTT responses within a time window.
 
         Waits up to `timeout` seconds for the first matching message, then

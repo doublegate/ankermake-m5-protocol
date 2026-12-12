@@ -3,6 +3,8 @@ import logging
 import os
 import re
 import tempfile
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlparse
 
 import requests
@@ -56,7 +58,7 @@ def _open_for_upload(cleanup, path):
 
 
 class SafeDict(dict):
-    def __missing__(self, key):
+    def __missing__(self, key: str) -> str:
         return "{" + key + "}"
 
 
@@ -130,7 +132,12 @@ def _attachment_name_from_url(url):
 
 
 class AppriseClient:
-    def __init__(self, config=None, env=None, timeout=DEFAULT_TIMEOUT):
+    def __init__(
+        self,
+        config: Mapping[str, Any] | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
         self._raw_config = config if config is not None else {}
         self._env = env if env is not None else os.environ
         self._timeout = timeout
@@ -191,19 +198,19 @@ class AppriseClient:
         return settings
 
     @property
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         return self._settings
 
-    def is_configured(self):
+    def is_configured(self) -> bool:
         return bool(self._server_url()) and bool(self._key())
 
-    def is_enabled(self):
+    def is_enabled(self) -> bool:
         return bool(self._settings.get("enabled")) and self.is_configured()
 
-    def is_event_enabled(self, event):
+    def is_event_enabled(self, event: str) -> bool:
         return bool(self._settings.get("events", {}).get(event, False))
 
-    def render_template(self, event, payload=None):
+    def render_template(self, event: str, payload: Any = None) -> str:
         template = self._settings.get("templates", {}).get(event)
         if not template:
             return self._fallback_template(event, payload)
@@ -212,7 +219,14 @@ class AppriseClient:
         # ("{f:999999999}" allocates gigabytes) and attribute/index lookups on the values.
         return _TEMPLATE_FIELD_RE.sub(lambda m: str(data[m.group(1)]) if m.group(1) in data else m.group(0), template)
 
-    def send(self, event, payload=None, title=None, body=None, attachments=None):
+    def send(
+        self,
+        event: str,
+        payload: Any = None,
+        title: str | None = None,
+        body: str | None = None,
+        attachments: str | list[str] | tuple[str, ...] | set[str] | None = None,
+    ) -> tuple[bool, str]:
         if not self.is_enabled():
             return False, "Apprise is disabled or missing required settings"
         if not self.is_event_enabled(event):
@@ -224,7 +238,7 @@ class AppriseClient:
             title = EVENT_TITLES.get(event, "Ankerctl")
         return self._post(title, body, attachments=attachments)
 
-    def test_connection(self):
+    def test_connection(self) -> tuple[bool, str]:
         if not self.is_configured():
             return False, "Apprise server URL or key missing"
         return self._post("Ankerctl test", "Apprise test notification")

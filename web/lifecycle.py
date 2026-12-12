@@ -5,6 +5,7 @@ filament databases. Called when the server starts, on a config reload and on a p
 
 import logging
 import os
+from typing import Any
 
 import web.service.filetransfer
 import web.service.mqtt
@@ -46,7 +47,7 @@ def _reinit_databases():
     return failures
 
 
-def register_services(app):
+def register_services(app: Any) -> None:
     config = app.config.get("config")
     if not config:
         return

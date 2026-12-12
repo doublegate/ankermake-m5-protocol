@@ -136,7 +136,7 @@ class SqliteStore:
             self._prepare(conn)
             self._conn = conn
 
-    def reinit_schema(self, migrate=True):
+    def reinit_schema(self, migrate: bool = True) -> None:
         """Re-run schema creation and migrations on a fresh connection, then swap it in.
 
         A backup restore can replace the database contents (possibly an older schema) under
@@ -179,7 +179,7 @@ class SqliteStore:
                 conn.rollback()
                 raise
 
-    def close(self):
+    def close(self) -> None:
         """Close the persistent connection. Call from worker_stop / teardown."""
         with self._lock:
             if self._conn is not None:

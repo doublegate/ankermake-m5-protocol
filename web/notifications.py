@@ -4,6 +4,8 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 
 import web.camera
 import web.snapshot
@@ -15,6 +17,9 @@ from cli.model import (
 from libflagship.notifications import AppriseClient
 from web import runtime
 from web.lib.service import RunState, ServiceStoppedError
+
+if TYPE_CHECKING:
+    import cli.config
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +50,7 @@ def _parse_bool(value):
     return None
 
 
-def format_duration(seconds):
+def format_duration(seconds: Any) -> str:
     if seconds is None:
         return ""
     try:
@@ -60,7 +65,7 @@ def format_duration(seconds):
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
-def format_bytes(num_bytes):
+def format_bytes(num_bytes: Any) -> str:
     if num_bytes is None:
         return ""
     try:
@@ -79,7 +84,13 @@ def format_bytes(num_bytes):
 
 
 class AppriseNotifier:
-    def __init__(self, config_manager, reload_interval=5.0, settings=None, printer_index=None):
+    def __init__(
+        self,
+        config_manager: "cli.config.BaseConfigManager",
+        reload_interval: float = 5.0,
+        settings: dict[str, Any] | None = None,
+        printer_index: int | None = None,
+    ) -> None:
         self._config_manager = config_manager
         self._reload_interval = reload_interval
         self._explicit_settings = settings
@@ -135,17 +146,17 @@ class AppriseNotifier:
             self._settings = self._client.settings
             self._last_load = now
 
-    def client(self):
+    def client(self) -> AppriseClient | None:
         self._load()
         return self._client
 
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         self._load()
         return self._settings or {}
 
-    def progress_interval(self, default=25):
+    def progress_interval(self, default: int = 25) -> int:
         progress = self.settings().get("progress", {})
-        interval = None
+        interval: Any = None
         if isinstance(progress, dict):
             interval = progress.get("interval_percent")
         try:
@@ -158,9 +169,9 @@ class AppriseNotifier:
             interval = 100
         return interval
 
-    def progress_max(self):
+    def progress_max(self) -> int | None:
         progress = self.settings().get("progress", {})
-        max_value = None
+        max_value: Any = None
         if isinstance(progress, dict):
             max_value = progress.get("max_value")
         try:
@@ -171,13 +182,13 @@ class AppriseNotifier:
             return None
         return max_value
 
-    def include_image(self):
+    def include_image(self) -> bool:
         progress = self.settings().get("progress", {})
         if isinstance(progress, dict):
             return bool(progress.get("include_image"))
         return False
 
-    def snapshot_quality(self, default=_DEFAULT_SNAPSHOT_QUALITY):
+    def snapshot_quality(self, default: str = _DEFAULT_SNAPSHOT_QUALITY) -> str:
         progress = self.settings().get("progress", {})
         quality = None
         if isinstance(progress, dict):
@@ -189,7 +200,7 @@ class AppriseNotifier:
             return default
         return quality
 
-    def snapshot_fallback(self, default=True):
+    def snapshot_fallback(self, default: bool = True) -> bool:
         progress = self.settings().get("progress", {})
         value = None
         if isinstance(progress, dict):
@@ -199,7 +210,7 @@ class AppriseNotifier:
             return default
         return parsed
 
-    def snapshot_light(self, default=False):
+    def snapshot_light(self, default: bool = False) -> bool:
         progress = self.settings().get("progress", {})
         value = None
         if isinstance(progress, dict):
@@ -209,7 +220,7 @@ class AppriseNotifier:
             return default
         return parsed
 
-    def build_attachments(self, preview_url=None):
+    def build_attachments(self, preview_url: str | None = None) -> tuple[list[str] | None, list[str]]:
         if not self.include_image():
             return None, []
         snapshot = self._capture_live_snapshot()
@@ -219,12 +230,14 @@ class AppriseNotifier:
             return [preview_url], []
         return None, []
 
-    def cleanup_attachments(self, paths):
+    def cleanup_attachments(self, paths: Iterable[str]) -> None:
         for path in paths:
             with contextlib.suppress(OSError):
                 os.remove(path)
 
-    def send(self, event, payload=None, attachments=None):
+    def send(
+        self, event: str, payload: Mapping[str, Any] | None = None, attachments: list[str] | None = None
+    ) -> tuple[bool, str]:
         client = self.client()
         if not client or not client.is_enabled():
             return False, "Apprise disabled"
@@ -236,7 +249,7 @@ class AppriseNotifier:
             log.warning(f"Apprise notify failed: {message}")
         return ok, message
 
-    def is_event_enabled(self, event):
+    def is_event_enabled(self, event: str) -> bool:
         client = self.client()
         if not client or not client.is_enabled():
             return False

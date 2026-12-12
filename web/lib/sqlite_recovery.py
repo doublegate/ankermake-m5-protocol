@@ -31,7 +31,7 @@ def is_corruption(exc: BaseException) -> bool:
     return any(text in message for text in _CORRUPTION_MESSAGES)
 
 
-def quarantine_database(db_path, label: str) -> str:
+def quarantine_database(db_path: str | os.PathLike[str], label: str) -> str:
     """Move a corrupt database and its ``-wal``/``-shm`` files aside; return the new path.
 
     The files are renamed to ``<name>.corrupt-<YYYYmmdd-HHMMSS>`` (plus the same suffixes),

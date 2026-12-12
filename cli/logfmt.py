@@ -7,7 +7,7 @@ import cli.redact
 
 
 class ColorFormatter(logging.Formatter):
-    def __init__(self, fmt):
+    def __init__(self, fmt: str) -> None:
         super().__init__(fmt)
 
         self._colors = {
@@ -26,7 +26,7 @@ class ColorFormatter(logging.Formatter):
             logging.DEBUG: "D",
         }
 
-    def format(self, rec):
+    def format(self, rec: logging.LogRecord) -> str:
         marks, colors = self._marks, self._colors
         return "".join(
             [
@@ -40,7 +40,7 @@ class ColorFormatter(logging.Formatter):
 
 
 class ExitOnExceptionHandler(logging.StreamHandler):
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         super().emit(record)
         # Exit the CLI on a critical error, but never inside a web request or service thread:
         # SystemExit is not an Exception, so it would silently kill that thread (SEC-17).
@@ -48,8 +48,8 @@ class ExitOnExceptionHandler(logging.StreamHandler):
             raise SystemExit(127)
 
 
-def setup_logging(level=logging.INFO, log_dir=None):
-    handlers = [ExitOnExceptionHandler()]
+def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logging.Logger:
+    handlers: list[logging.Handler] = [ExitOnExceptionHandler()]
     cli.redact.install()  # every record is redacted before any handler writes it (SEC-08)
 
     if log_dir:

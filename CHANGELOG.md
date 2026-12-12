@@ -24,6 +24,15 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Type annotations for the public interfaces (T-06.5-05, QUAL-12): every public function and
+  method in `cli/`, the hand-written `libflagship/` modules and `web/` (services, stores, the
+  service framework and helpers; not yet the Flask views in `web/routes/` or the CLI commands in
+  `ankerctl.py`) is annotated, 488 of 488, up from 17 of 606 counted over the whole tree.
+  `make typecheck` runs mypy 2.4.1 (pinned in `requirements-dev.txt`, `[tool.mypy]` in
+  `pyproject.toml`) over that scope, and the new CI job "Type check (mypy)" runs it as a blocking
+  gate. `cli.model.Serialize` reads field types through `typing.get_type_hints()` instead of
+  `Field.type`, so a model with postponed annotations still converts `bytes` and `datetime`
+  fields (they were silently passed through before). No behaviour change otherwise.
 - One list of environment variables (T-06.5-04, ARCH-07): `cli/env_registry.py` names every
   variable ankerctl reads (76) with its section, default and description, and
   `scripts/gen_env_docs.py` (`make env-docs`) generates the reference in

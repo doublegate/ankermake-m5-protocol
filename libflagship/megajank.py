@@ -1,3 +1,6 @@
+from collections.abc import Sequence
+from typing import Any
+
 import Cryptodome.Cipher.AES
 import Cryptodome.Util.Padding
 from Cryptodome.Protocol.DH import key_agreement
@@ -8,32 +11,32 @@ from libflagship.util import b64e
 # mqtt aes handling
 
 
-def aes_cbc_encrypt(msg, key, iv):
+def aes_cbc_encrypt(msg: bytes, key: bytes | bytearray | memoryview, iv: bytes | bytearray | memoryview) -> bytes:
     aes = Cryptodome.Cipher.AES.new(key=key, iv=iv, mode=Cryptodome.Cipher.AES.MODE_CBC)
     pmsg = Cryptodome.Util.Padding.pad(msg, block_size=16)
     cmsg = aes.encrypt(pmsg)
     return cmsg
 
 
-def aes_cbc_decrypt(cmsg, key, iv):
+def aes_cbc_decrypt(cmsg: bytes, key: bytes | bytearray | memoryview, iv: bytes | bytearray | memoryview) -> bytes:
     aes = Cryptodome.Cipher.AES.new(key=key, iv=iv, mode=Cryptodome.Cipher.AES.MODE_CBC)
     pmsg = aes.decrypt(cmsg)
     msg = Cryptodome.Util.Padding.unpad(pmsg, block_size=16)
     return msg
 
 
-def mqtt_aes_encrypt(msg, key, iv=b"3DPrintAnkerMake"):
+def mqtt_aes_encrypt(msg: bytes, key: bytes, iv: bytes = b"3DPrintAnkerMake") -> bytes:
     return aes_cbc_encrypt(msg, key, iv)
 
 
-def mqtt_aes_decrypt(cmsg, key, iv=b"3DPrintAnkerMake"):
+def mqtt_aes_decrypt(cmsg: bytes, key: bytes, iv: bytes = b"3DPrintAnkerMake") -> bytes:
     return aes_cbc_decrypt(cmsg, key, iv)
 
 
 # mqtt checksum handling
 
 
-def mqtt_checksum_remove(payload):
+def mqtt_checksum_remove(payload: bytes) -> bytes:
     if not payload:
         raise ValueError("MQTT message is empty (no checksum byte)")
     if xor_bytes(payload) != 0:
@@ -41,11 +44,11 @@ def mqtt_checksum_remove(payload):
     return payload[:-1]
 
 
-def mqtt_checksum_add(msg):
+def mqtt_checksum_add(msg: bytes) -> bytes:
     return msg + bytes([xor_bytes(msg)])
 
 
-def xor_bytes(data):
+def xor_bytes(data: bytes | bytearray) -> int:
     s = 0
     for x in data:
         s ^= x
@@ -63,13 +66,15 @@ anker_ec_v1_public_key = ECC.construct(
 )
 
 
-def ec_pubkey_export(key):
+def ec_pubkey_export(key: ECC.EccKey) -> str:
     # Export uncompressed EC public key (04 + 32-byte X + 32-byte Y)
     point = key.pointQ
     return f"04{int(point.x):064x}{int(point.y):064x}"
 
 
-def ecdh_encrypt_login_password(password, partner=anker_ec_v1_public_key, private_key=None):
+def ecdh_encrypt_login_password(
+    password: bytes, partner: ECC.EccKey = anker_ec_v1_public_key, private_key: int | None = None
+) -> tuple[str, str]:
     # Fresh EC key per call; private_key (an integer scalar) exists for the test vectors only.
     if private_key is None:
         eckey = ECC.generate(curve=anker_ec_v1_curve)
@@ -89,7 +94,7 @@ def ecdh_encrypt_login_password(password, partner=anker_ec_v1_public_key, privat
 # pppp init string decoder
 
 
-def pppp_decode_initstring_raw(input):
+def pppp_decode_initstring_raw(input: bytes) -> bytes:
     shuffle = [
         0x49,
         0x59,
@@ -165,7 +170,7 @@ def pppp_decode_initstring_raw(input):
     return bytes(output)
 
 
-def pppp_decode_initstring(input):
+def pppp_decode_initstring(input: str) -> list[str]:
     res = pppp_decode_initstring_raw(input.encode())
     return res.decode().rstrip(",").split(",")
 
@@ -186,9 +191,10 @@ PPPP_SHUFFLE = [
 ]
 
 
-def crypto_decurse(input, key, shuffle):
+def crypto_decurse(input: bytes, key: str, shuffle: Sequence[Sequence[int]]) -> list[int]:
 
     a, b, c, d = (1, 3, 5, 7)
+    q: Any  # a key character, then its code point
 
     for q in key:
         q = ord(q)
@@ -213,9 +219,10 @@ def crypto_decurse(input, key, shuffle):
     return output
 
 
-def crypto_curse(input, key, shuffle):
+def crypto_curse(input: bytes, key: str, shuffle: Sequence[Sequence[int]]) -> list[int]:
 
     a, b, c, d = (1, 3, 5, 7)
+    q: Any  # a key character, then its code point
 
     for q in key:
         q = ord(q)
@@ -250,7 +257,7 @@ def crypto_curse(input, key, shuffle):
     return output
 
 
-def crypto_decurse_string(input):
+def crypto_decurse_string(input: bytes) -> bytes:
 
     output = crypto_decurse(input, key=PPPP_SEED, shuffle=PPPP_SHUFFLE)
 
@@ -260,7 +267,7 @@ def crypto_decurse_string(input):
     return bytes(output[:-4])
 
 
-def crypto_curse_string(input):
+def crypto_curse_string(input: bytes) -> bytes:
 
     output = crypto_curse(input, key=PPPP_SEED, shuffle=PPPP_SHUFFLE)
 
@@ -534,7 +541,7 @@ PPPP_SIMPLE_SHUFFLE = [
 ]
 
 
-def simple_hash(seed):
+def simple_hash(seed: bytes) -> list[int]:
     hash = [0] * 4
 
     for i in range(len(seed)):
@@ -551,7 +558,7 @@ def _lookup(hash, b):
     return PPPP_SIMPLE_SHUFFLE[index % len(PPPP_SIMPLE_SHUFFLE)]
 
 
-def simple_decrypt(seed, input):
+def simple_decrypt(seed: bytes, input: bytes) -> bytes:
     hash = simple_hash(seed)
     output = [0] * len(input)
     if not input:
@@ -564,7 +571,7 @@ def simple_decrypt(seed, input):
     return bytes(output)
 
 
-def simple_encrypt(seed, input):
+def simple_encrypt(seed: bytes, input: bytes) -> bytes:
     hash = simple_hash(seed)
     output = [0] * len(input)
     if not input:
@@ -577,11 +584,11 @@ def simple_encrypt(seed, input):
     return bytes(output)
 
 
-def simple_decrypt_string(input):
+def simple_decrypt_string(input: bytes) -> bytes:
     return simple_decrypt(PPPP_SIMPLE_SEED, input)
 
 
-def simple_encrypt_string(input):
+def simple_encrypt_string(input: bytes) -> bytes:
     return simple_encrypt(PPPP_SIMPLE_SEED, input)
 
 

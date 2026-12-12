@@ -1,6 +1,7 @@
 import logging
 import time
 import uuid
+from typing import TYPE_CHECKING, Any
 
 import cli.pppp
 import cli.util
@@ -13,6 +14,9 @@ from web import runtime
 from ..lib.service import Service
 from ..notifications import AppriseNotifier, format_bytes
 from .pppp import reserve_session
+
+if TYPE_CHECKING:
+    from werkzeug.datastructures import FileStorage
 
 log = logging.getLogger(__name__)
 
@@ -46,9 +50,9 @@ class FileTransferService(Service):
     CONNECT_TIMEOUT = 60.0
     PROGRESS_INTERVAL = 0.25
 
-    def worker_init(self):
+    def worker_init(self) -> None:
         self._notifier = AppriseNotifier(runtime.app.config["config"])
-        self._notifiers = {}
+        self._notifiers: dict[int, AppriseNotifier] = {}
 
     def _notifier_for(self, printer_index):
         """Notifier using the given printer's notification settings."""
@@ -61,7 +65,7 @@ class FileTransferService(Service):
             notifiers[printer_index] = notifier
         return notifier
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
         self.idle(timeout=timeout)
 
     def _notify_upload(self, payload):
@@ -70,7 +74,14 @@ class FileTransferService(Service):
         except Exception as e:
             log.warning(f"Upload progress notify failed: {e}")
 
-    def send_file(self, fd, user_name, rate_limit_mbps=None, start_print=True, printer_index=None):
+    def send_file(
+        self,
+        fd: "FileStorage",
+        user_name: str,
+        rate_limit_mbps: int | None = None,
+        start_print: bool = True,
+        printer_index: int | None = None,
+    ) -> None:
         # Werkzeug spools large uploads to a temporary file.  Read it once, straight into a
         # buffer of the final size with the ;TIME: marker already spliced in, instead of
         # holding the raw upload and a patched copy at the same time (send_bytes' own
@@ -91,14 +102,14 @@ class FileTransferService(Service):
 
     def send_bytes(
         self,
-        raw,
-        filename,
-        user_name,
-        rate_limit_mbps=None,
-        start_print=True,
-        printer_index=None,
-        archive_info=None,
-    ):
+        raw: bytes | bytearray,
+        filename: str | None,
+        user_name: str,
+        rate_limit_mbps: int | None = None,
+        start_print: bool = True,
+        printer_index: int | None = None,
+        archive_info: dict[str, Any] | None = None,
+    ) -> None:
         layer_count = extract_layer_count(raw)
         filament_info = extract_filament_info(raw)
         data = patch_gcode_time(raw)
@@ -107,9 +118,9 @@ class FileTransferService(Service):
             try:
                 with runtime.borrow_mqtt(printer_index) as mqtt:
                     if layer_count is not None:
-                        mqtt.set_gcode_layer_count(layer_count)
+                        mqtt.set_gcode_layer_count(layer_count)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
                     if filament_info:
-                        mqtt.set_gcode_filament_info(**filament_info)
+                        mqtt.set_gcode_filament_info(**filament_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
                 if layer_count is not None:
                     log.info(f"GCode layer count from header: {layer_count}")
                 if filament_info:
@@ -128,7 +139,7 @@ class FileTransferService(Service):
         except Exception as exc:
             log.debug(f"Upload: could not read the account from the config, sending no user ID: {exc}")
         file_uuid = uuid.uuid4().hex.upper()
-        fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)
+        fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # an upload without a file name fails here, as before
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")
         upload_name = fui.name
         if start_print_flag and archive_info is None:
@@ -192,9 +203,9 @@ class FileTransferService(Service):
                     try:
                         with runtime.borrow_mqtt(printer_index) as mqtt:
                             try:
-                                mqtt.mark_pending_print_start(upload_name, archive_info=archive_info)
+                                mqtt.mark_pending_print_start(upload_name, archive_info=archive_info)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
                             except TypeError:
-                                mqtt.mark_pending_print_start(upload_name)
+                                mqtt.mark_pending_print_start(upload_name)  # type: ignore[union-attr]  # a None service raises AttributeError, caught below
                     except Exception as e:
                         log.warning(f"Could not mark pending print start in mqttqueue: {e}")
                 else:

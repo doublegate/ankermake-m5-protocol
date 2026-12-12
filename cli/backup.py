@@ -37,10 +37,14 @@ import zipfile
 import zlib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from Cryptodome.Cipher import AES
 from Cryptodome.Protocol.KDF import scrypt
 from Cryptodome.Random import get_random_bytes
+
+if TYPE_CHECKING:  # cli.config imports this module; at run time restore() gets the manager
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("cli.backup")
 
@@ -165,7 +169,7 @@ def _too_large(name):
     return BackupError(f"{name} is too large to back up (limit {MAX_UNPACKED_BYTES // (1024 * 1024)} MB in total)")
 
 
-def build_archive(config_root, require_config=True, best_effort=False):
+def build_archive(config_root: str | os.PathLike[str], require_config: bool = True, best_effort: bool = False) -> bytes:
     """Return the plain (unencrypted) archive of ``config_root`` as bytes.
 
     ``best_effort`` is for the pre-import safety copy: a database SQLite cannot read (for
@@ -284,7 +288,7 @@ def _derive_key(passphrase, salt, log2_n, r, p):
     return scrypt(passphrase.encode("utf-8"), salt, 32, N=1 << log2_n, r=r, p=p)
 
 
-def encrypt(data, passphrase):
+def encrypt(data: bytes, passphrase: str) -> bytes:
     """Wrap ``data`` in the passphrase-encrypted envelope."""
     _check_passphrase(passphrase)
     salt = get_random_bytes(16)
@@ -296,11 +300,11 @@ def encrypt(data, passphrase):
     return header + ciphertext + tag
 
 
-def is_encrypted(blob):
+def is_encrypted(blob: bytes) -> bool:
     return blob[: len(MAGIC)] == MAGIC
 
 
-def decrypt(blob, passphrase):
+def decrypt(blob: bytes, passphrase: str | None) -> bytes:
     """Open an encrypted envelope; raise BackupError on a wrong passphrase or any damage."""
     if len(blob) < _HEADER.size + _TAG_BYTES or not is_encrypted(blob):
         raise BackupError("Not an encrypted ankerctl backup")
@@ -340,7 +344,7 @@ def _package(config_root, passphrase):
     return data, files
 
 
-def export_bytes(config_root, passphrase=None):
+def export_bytes(config_root: str | os.PathLike[str], passphrase: str | None = None) -> bytes:
     """Return the archive, encrypted when a passphrase is given."""
     return _package(config_root, passphrase)[0]
 
@@ -368,7 +372,7 @@ def _write_exclusive(path, data):
         raise BackupError(f"Cannot write {path}: {err.strerror or err}") from None
 
 
-def write_private_file(path, data):
+def write_private_file(path: str | os.PathLike[str], data: bytes) -> None:
     """Create ``path`` 0600 from the first byte; refuse to replace an existing file or symlink.
 
     The data goes to a 0600 temporary file that is hard-linked into place, so the name never
@@ -407,7 +411,9 @@ def write_private_file(path, data):
                 os.unlink(tmp_name)
 
 
-def export_backup(config_root, output_path, passphrase=None):
+def export_backup(
+    config_root: str | os.PathLike[str], output_path: str | os.PathLike[str], passphrase: str | None = None
+) -> dict[str, Any]:
     """Write the archive to ``output_path``; return a summary without secret values."""
     data, files = _package(config_root, passphrase)
     write_private_file(output_path, data)
@@ -429,7 +435,9 @@ _ZIP_ERRORS = (
 )
 
 
-def read_archive(blob, passphrase=None, require_config=True, capped=True):
+def read_archive(
+    blob: bytes, passphrase: str | None = None, require_config: bool = True, capped: bool = True
+) -> dict[str, bytes]:
     """Validate an archive and return its members as {name: bytes}.
 
     Accepts the plain ZIP or the encrypted envelope. Only the known member names are read,
@@ -670,7 +678,7 @@ def _replace_database(snapshot, live):
         raise
 
 
-def save_previous_state(config_root):
+def save_previous_state(config_root: str | os.PathLike[str]) -> Path:
     """Save the current config and databases as ``backups/pre-import-<time>.zip`` (0600).
 
     Called before anything replaces an existing configuration; returns the archive's path.
@@ -726,7 +734,9 @@ def _rollback(root, switched, previous, tmp):
     return failed
 
 
-def restore(config, blob, passphrase=None, overwrite=False):
+def restore(
+    config: "AnkerConfigManager", blob: bytes, passphrase: str | None = None, overwrite: bool = False
+) -> dict[str, Any]:
     """Restore an archive into ``config`` (an AnkerConfigManager) with no cloud call.
 
     Refuses to replace an existing configuration unless ``overwrite`` is true. The replaced

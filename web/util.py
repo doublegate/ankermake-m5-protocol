@@ -2,11 +2,12 @@ import logging
 import secrets
 
 from flask import flash, redirect
+from werkzeug.wrappers import Response
 
 log = logging.getLogger("web")
 
 
-def flash_redirect(path: str, message: str | None = None, category="info"):
+def flash_redirect(path: str, message: str | None = None, category: str = "info") -> Response:
     """
     Flashes a message and redirects the user to the specified path.
 

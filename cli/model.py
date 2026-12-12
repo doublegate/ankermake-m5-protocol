@@ -1,8 +1,11 @@
 import json
 import logging
 import os
-from dataclasses import MISSING, dataclass, field
+import typing
+from collections.abc import Mapping
+from dataclasses import MISSING, Field, dataclass, field
 from datetime import datetime
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from platformdirs import PlatformDirs
 
@@ -25,14 +28,14 @@ PRINTER_MODEL_NAMES = {"V8111": "M5", "V8110": "M5C"}
 ALL_METAL_HOTEND_MODELS = frozenset({"V8110"})
 
 
-def printer_model_name(model):
+def printer_model_name(model: str | None) -> str:
     """Return the product name ("M5", "M5C") for a hardware code; unknown codes pass through."""
     if not model:
         return "M5"
     return PRINTER_MODEL_NAMES.get(model, model)
 
 
-def default_apprise_config():
+def default_apprise_config() -> dict[str, Any]:
     return {
         "enabled": False,
         "server_url": "",
@@ -66,13 +69,13 @@ def _config_flag(name, default):
     return env_bool(name, default, true_values=CONFIG_TRUE_WORDS, false_values=None)
 
 
-def default_notifications_config():
+def default_notifications_config() -> dict[str, Any]:
     return {
         "apprise": default_apprise_config(),
     }
 
 
-def default_timelapse_config():
+def default_timelapse_config() -> dict[str, Any]:
     return {
         "enabled": _config_flag("TIMELAPSE_ENABLED", False),
         "interval": env_int("TIMELAPSE_INTERVAL_SEC", 30),
@@ -88,7 +91,7 @@ def default_timelapse_config():
     }
 
 
-def default_home_assistant_config():
+def default_home_assistant_config() -> dict[str, Any]:
     return {
         "enabled": _config_flag("HA_MQTT_ENABLED", False),
         "mqtt_host": os.getenv("HA_MQTT_HOST", "localhost"),
@@ -105,7 +108,7 @@ def default_home_assistant_config():
     }
 
 
-def default_filament_service_config():
+def default_filament_service_config() -> dict[str, Any]:
     return {
         "allow_legacy_swap": _config_flag("FILAMENT_ALLOW_LEGACY_SWAP", False),
         "manual_swap_preheat_temp_c": env_int("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", 180),
@@ -121,18 +124,18 @@ def default_filament_service_config():
     }
 
 
-def default_camera_config():
+def default_camera_config() -> dict[str, Any]:
     return {
         "per_printer": {},
     }
 
 
-def default_mqtt_ca_cert():
+def default_mqtt_ca_cert() -> str | None:
     value = os.getenv(MQTT_CA_CERT_ENVVAR)
     return value or None
 
 
-def merge_dict_defaults(data, defaults):
+def merge_dict_defaults(data: object, defaults: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(data, dict):
         return defaults
 
@@ -159,7 +162,7 @@ ENV_OVERRIDES_CONFIG_ENVVAR = "ANKERCTL_ENV_OVERRIDES_CONFIG"
 # settings whose default_*_config() factory reads the environment. HA_BASE_URL
 # and HA_TOKEN are not listed: the Home Assistant service already prefers them
 # over the config file.
-CONFIG_ENV_VARS = {
+CONFIG_ENV_VARS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "timelapse": {
         "enabled": ("bool", ("TIMELAPSE_ENABLED",)),
         "interval": ("int", ("TIMELAPSE_INTERVAL_SEC",)),
@@ -189,10 +192,10 @@ CONFIG_ENV_VARS = {
 }
 
 # Env var names whose shadowing by the config file was already reported.
-_env_shadow_warned = set()
+_env_shadow_warned: set[str] = set()
 
 
-def env_overrides_config():
+def env_overrides_config() -> bool:
     return _config_flag(ENV_OVERRIDES_CONFIG_ENVVAR, False)
 
 
@@ -219,7 +222,7 @@ def _config_env_value(kind, names):
     return None, None
 
 
-def apply_config_env_precedence(section, stored, merged):
+def apply_config_env_precedence(section: str, stored: object, merged: dict[str, Any]) -> dict[str, Any]:
     """Resolve config-file vs environment precedence for one config section.
 
     ``stored`` is the section as read from the config file and ``merged`` the
@@ -255,8 +258,23 @@ def apply_config_env_precedence(section, stored, merged):
 
 
 class Serialize:
+    if TYPE_CHECKING:  # set by @dataclass on the subclasses and by _field_types()
+        __dataclass_fields__: ClassVar[dict[str, Field[Any]]]
+        _resolved_field_types: ClassVar[dict[str, Any]]
+
     @classmethod
-    def from_dict(cls, data):
+    def _field_types(cls) -> dict[str, Any]:
+        """Each dataclass field's type as a class, also under postponed (string) annotations,
+        where ``Field.type`` would be the string ``"bytes"`` (QUAL-12)."""
+        types = cls.__dict__.get("_resolved_field_types")
+        if types is None:
+            types = typing.get_type_hints(cls)
+            cls._resolved_field_types = types
+        return types
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
+        types = cls._field_types()
         res = {}
         for k, v in cls.__dataclass_fields__.items():
             if k in data:
@@ -268,29 +286,30 @@ class Serialize:
             else:
                 raise KeyError(k)
 
-            if v.type is bytes and isinstance(value, str):
+            if types[k] is bytes and isinstance(value, str):
                 value = unhex(value)
-            elif v.type is datetime and not isinstance(value, datetime):
+            elif types[k] is datetime and not isinstance(value, datetime):
                 value = datetime.fromtimestamp(value)
 
             res[k] = value
         return cls(**res)
 
-    def to_dict(self):
+    def to_dict(self) -> dict[str, Any]:
+        types = self._field_types()
         res = {}
-        for k, v in self.__dataclass_fields__.items():
+        for k in self.__dataclass_fields__:
             res[k] = getattr(self, k)
-            if v.type is bytes:
+            if types[k] is bytes:
                 res[k] = enhex(res[k])
-            elif v.type is datetime:
+            elif types[k] is datetime:
                 res[k] = res[k].timestamp()
         return res
 
     @classmethod
-    def from_json(cls, data):
+    def from_json(cls, data: str | bytes) -> Self:
         return cls.from_dict(json.loads(data))
 
-    def to_json(self):
+    def to_json(self) -> str:
         return json.dumps(self.to_dict())
 
 
@@ -312,7 +331,7 @@ class Printer(Serialize):
     p2p_did: str = ""
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
         data = dict(data)
 
         p2p_duid = data.get("p2p_duid") or data.get("p2p_did", "")
@@ -338,17 +357,17 @@ class Account(Serialize):
     country: str = ""
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
         if "country" not in data:
             data = {**data, "country": ""}
         return super().from_dict(data)
 
     @property
-    def mqtt_username(self):
+    def mqtt_username(self) -> str:
         return f"eufy_{self.user_id}"
 
     @property
-    def mqtt_password(self):
+    def mqtt_password(self) -> str:
         return self.email
 
 
@@ -365,7 +384,7 @@ class Config(Serialize):
     active_printer_index: int = field(default=0)
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data: Mapping[str, Any]) -> Self:
         if "upload_rate_mbps" not in data:
             data = {**data, "upload_rate_mbps": DEFAULT_UPLOAD_RATE_MBPS}
 
@@ -413,7 +432,7 @@ class Config(Serialize):
 CLOUD_REQUIRED = "requires the AnkerMake cloud"
 
 
-def has_cloud_account(cfg):
+def has_cloud_account(cfg: object) -> bool:
     """True when the config came from a cloud login (it has an auth token).
 
     A config from `config manual` has none; every LAN feature works without it.

@@ -1,6 +1,8 @@
 """OctoPrint-compatible /api/printer and /api/job payloads (read only)."""
 
 import time
+from collections.abc import Mapping
+from typing import Any
 
 # The printer answers status queries every few seconds; silence this long means it is gone.
 ONLINE_TIMEOUT_SEC = 60.0
@@ -18,11 +20,11 @@ def _state_text(state, online):
     return "Operational"
 
 
-def is_online(last_message_time):
+def is_online(last_message_time: float) -> bool:
     return bool(last_message_time) and time.time() - last_message_time < ONLINE_TIMEOUT_SEC
 
 
-def printer_payload(state, online):
+def printer_payload(state: Mapping[str, Any], online: bool) -> dict[str, Any]:
     text = _state_text(state, online)
     temps = state.get("temperature", {})
     idle = text == "Operational"
@@ -49,7 +51,7 @@ def printer_payload(state, online):
     }
 
 
-def job_payload(state, online):
+def job_payload(state: Mapping[str, Any], online: bool) -> dict[str, Any]:
     text = _state_text(state, online)
     current = state.get("print", {}) if text in ("Printing", "Paused") else {}
     name = current.get("last_filename")

@@ -17,6 +17,8 @@ documentation: ``make env-docs``).
 import logging
 import math
 import os
+from collections.abc import Callable, Collection, Mapping
+from typing import Any
 
 log = logging.getLogger("cli.env")
 
@@ -29,7 +31,7 @@ CONFIG_TRUE_WORDS = ("true", "1", "yes")
 
 # (name, raw value) pairs already reported, so a value re-read on every config
 # load does not repeat its warning.
-_warned = set()
+_warned: set[tuple[str, object]] = set()
 
 
 def _warn_once(name, raw, message, *args):
@@ -51,12 +53,12 @@ def _source(env):
     return os.environ if env is None else env
 
 
-def env_str(name, default=None, env=None):
+def env_str(name: str, default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
     """Return ``env[name]`` unchanged (an empty value too), or ``default`` when unset."""
     return _source(env).get(name, default)
 
 
-def env_path(name, default=None, env=None):
+def env_path(name: str, default: str | None = None, env: Mapping[str, str] | None = None) -> str | None:
     """Return ``env[name]`` without surrounding whitespace, or ``default`` when unset or blank."""
     raw = _source(env).get(name)
     if raw is None:
@@ -65,7 +67,14 @@ def env_path(name, default=None, env=None):
     return text or default
 
 
-def env_bool(name, default, *, env=None, true_values=TRUE_WORDS, false_values=FALSE_WORDS):
+def env_bool(
+    name: str,
+    default: bool | None,
+    *,
+    env: Mapping[str, str] | None = None,
+    true_values: Collection[str] = TRUE_WORDS,
+    false_values: Collection[str] | None = FALSE_WORDS,
+) -> bool | None:
     """Parse a boolean, case-insensitively and ignoring surrounding whitespace.
 
     A value in ``true_values`` is True and one in ``false_values`` False; anything else yields
@@ -117,19 +126,30 @@ def _env_number(name, default, parse, kind, min_value, env):
     return value
 
 
-def env_int(name, default, min_value=None, env=None):
+def env_int(
+    name: str, default: int | None, min_value: int | None = None, env: Mapping[str, str] | None = None
+) -> int | None:
     """Return ``int(env[name])``, or ``default`` when unset or unusable."""
     return _env_number(name, default, int, "integer", min_value, env)
 
 
-def env_float(name, default, min_value=None, env=None):
+def env_float(
+    name: str, default: float | None, min_value: float | None = None, env: Mapping[str, str] | None = None
+) -> float | None:
     """Return ``float(env[name])``, or ``float(default)`` when unset or unusable."""
     if default is not None:
         default = float(default)
     return _env_number(name, default, float, "float", min_value, env)
 
 
-def env_choice(name, default, choices, *, parse=str.lower, env=None):
+def env_choice(
+    name: str,
+    default: Any,
+    choices: Collection[Any],
+    *,
+    parse: Callable[[str], Any] = str.lower,
+    env: Mapping[str, str] | None = None,
+) -> Any:
     """Return ``parse(env[name].strip())`` when it is one of ``choices``, else ``default``.
 
     Unset yields ``default`` silently; an empty, unparseable or unknown value yields it with a

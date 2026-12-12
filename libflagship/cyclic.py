@@ -1,3 +1,6 @@
+from typing import Self, SupportsInt
+
+
 class CyclicU16(int):
     """Cyclic 16-bit unsigned numbers, with special handling of wraparound
 
@@ -38,40 +41,40 @@ class CyclicU16(int):
 
     _HALF = 0x8000
 
-    def __new__(cls, k):
+    def __new__(cls, k: SupportsInt) -> Self:
         return int.__new__(cls, cls.trunc(k))
 
     @staticmethod
-    def trunc(n):
+    def trunc(n: SupportsInt) -> int:
         return int(n) & 0xFFFF
 
-    def __hash__(self):
+    def __hash__(self) -> int:
         return int(self)
 
-    def __add__(self, k):
+    def __add__(self, k: SupportsInt) -> Self:
         return type(self)(int(self) + int(k))
 
-    def __sub__(self, k):
+    def __sub__(self, k: SupportsInt) -> Self:
         return type(self)(int(self) - int(k))
 
-    def __eq__(self, k):
-        return int(self) == self.trunc(k)
+    def __eq__(self, k: object) -> bool:
+        return int(self) == self.trunc(k)  # type: ignore[arg-type]  # compares with anything int() accepts
 
-    def __ne__(self, k):
+    def __ne__(self, k: object) -> bool:
         return not self.__eq__(k)
 
-    def __lt__(self, other):
+    def __lt__(self, other: SupportsInt) -> bool:
         # other is ahead of self by less than half the space
         diff = self.trunc(int(other) - int(self))
         return 0 < diff < self._HALF
 
-    def __gt__(self, other):
+    def __gt__(self, other: SupportsInt) -> bool:
         # self is ahead of other by less than half the space
         diff = self.trunc(int(self) - int(other))
         return 0 < diff < self._HALF
 
-    def __le__(self, other):
+    def __le__(self, other: SupportsInt) -> bool:
         return not self.__gt__(other)
 
-    def __ge__(self, other):
+    def __ge__(self, other: SupportsInt) -> bool:
         return not self.__lt__(other)

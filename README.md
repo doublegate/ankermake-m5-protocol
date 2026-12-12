@@ -400,12 +400,13 @@ make check        # compileall + pytest, the same gate CI runs
 python -m pytest  # tests alone
 make coverage     # statement coverage; fails below the floor CI enforces (needs `coverage`)
 make lint         # ruff check + ruff format --check (ruff pinned in requirements-dev.txt)
+make typecheck    # mypy over the annotated interfaces (mypy pinned in requirements-dev.txt)
 make env-docs     # regenerate the environment-variable docs from cli/env_registry.py
 ```
 
 CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build on every push and PR, and
 fails when statement coverage drops below the floor (`COVERAGE_FLOOR` in the `Makefile`, 83%)
-or when `make lint` finds a ruff finding or an unformatted file.
+or when `make lint` finds a ruff finding or an unformatted file, or `make typecheck` a type error.
 
 Some files are **generated, not hand-written** — `libflagship/pppp.py`, `libflagship/mqtt.py`,
 `libflagship/amtypes.py` and the web UI's `static/js/core/mqtt-msg-type.js` (the MQTT command

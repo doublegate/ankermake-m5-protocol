@@ -143,6 +143,15 @@ make install-tools
   are wrong for a whole directory go in `[tool.ruff.lint.per-file-ignores]` with a comment. Use
   the ruff version pinned in `requirements-dev.txt`; bump it in its own change, since a new
   version can report new findings.
+- **Types:** every public function and method in `cli/`, the hand-written `libflagship/` modules
+  and `web/` (except the Flask views in `web/routes/` and `web/__init__.py`) is annotated
+  (T-06.5-05). `make typecheck` runs mypy (pinned in `requirements-dev.txt`, configured in
+  `[tool.mypy]` in `pyproject.toml`) over that scope; CI's "Type check (mypy)" job runs it as a
+  blocking gate. Annotate new public functions; use Python 3.13 syntax (`list[str]`,
+  `X | None`), keep project-module imports that exist only for annotations under
+  `if TYPE_CHECKING:`, and do not add `from __future__ import annotations` to modules with
+  dataclasses read by `cli.model.Serialize` or click options (it resolves annotations itself,
+  but click does not). A `# type: ignore[code]  # reason` needs the reason.
 - **Blame:** `.git-blame-ignore-revs` lists commits that only reformat code (the fork-wide
   `ruff format`). Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone so
   `git blame` skips them; GitHub's blame view reads the file on its own. Add a commit there only
