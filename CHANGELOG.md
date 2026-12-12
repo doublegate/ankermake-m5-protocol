@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `PrintHistory` and `FilamentStore` share one SQLite store base class (T-06.2-02, QUAL-04):
+  `web/lib/sqlite_store.py` (`SqliteStore`) owns the connection (WAL, pragmas), the locked
+  `_connect()`, `close()`, corruption quarantine, `reinit_schema()` and the degraded in-memory
+  mode, so a fix can no longer reach only one store (as BUG-06 did). Each store keeps its
+  schema, migrations (history schema 3) and log messages. No behaviour change; new tests pin
+  the shared plumbing for both stores.
 - The last routes leave `web/__init__.py` (T-06.1-01, ARCH-03, QUAL-02): the page, health,
   version, printer list, LAN search and switch, config upload, slicer import, login, manual
   setup, encrypted export and import, upload rate and server reload move into blueprint

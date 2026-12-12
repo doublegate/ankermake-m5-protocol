@@ -174,7 +174,8 @@ is the same pipeline used by History's "reprint" action.
 ### PrintHistory (`web/service/history.py`)
 
 SQLite print log (`~/.config/ankerctl/history.db`, one shared file across all printers). Not a
-`Service` — accessed via `mqtt.history`.
+`Service` — accessed via `mqtt.history`. Connection, locking, WAL, recovery and degraded mode
+come from `SqliteStore` (`web/lib/sqlite_store.py`), shared with `FilamentStore`.
 Schema: `id, filename, printer_index, status, started_at, finished_at, duration_sec, progress,
 failure_reason, task_id, archive_relpath, archive_size, preview_url`.
 Status values: `started`, `finished`, `failed`, `interrupted`.
@@ -205,6 +206,7 @@ Pre-seeded with 4 defaults (PLA, PETG, ABS, TPU). Schema includes: name, brand, 
 nozzle/bed temps (first-layer and other-layer), flow rate, diameter, pressure advance, speeds,
 cooling, seam, scarf, retract, wipe settings, and notes.
 Schema auto-migrates on startup (`ALTER TABLE`). Supports: `list_all()`, `get()`, `create()`, `update()`, `delete()`, `duplicate()`.
+Connection plumbing: `SqliteStore` (`web/lib/sqlite_store.py`), as for `PrintHistory`.
 
 ## Service Framework (`web/lib/service.py`)
 
