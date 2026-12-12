@@ -2,8 +2,8 @@
 
 import hashlib
 import secrets
-from libflagship.util import enhex
 
+from libflagship.util import enhex
 
 # old v1 "check code"
 

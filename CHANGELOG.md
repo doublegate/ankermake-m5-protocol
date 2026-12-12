@@ -15,6 +15,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- ruff's safe autofixes applied (T-06.5-07): import order (I001), `datetime.UTC`, `OSError` for
+  its aliases, f-strings without placeholders, unused `noqa` comments and similar. No behaviour
+  change. Ruff baseline 441 → 280 findings.
 - The hand-written code is formatted with `ruff format` (T-06.5-07): 91 files, formatting only.
   `.git-blame-ignore-revs` lists that commit so `git blame` can skip it (see
   `docs/agents/development.md`). The ruff baseline drops from 589 findings and 85 unformatted

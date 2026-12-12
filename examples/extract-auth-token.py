@@ -4,13 +4,11 @@ import sys  # nopep8
 
 sys.path.append("..")  # nopep8
 
-from libflagship.util import b64d
-import libflagship.logincache
-
-from os import path
-import json
-import platform
 import argparse
+import platform
+from os import path
+
+import libflagship.logincache
 
 
 def print_login(fd):

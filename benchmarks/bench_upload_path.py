@@ -8,10 +8,15 @@ Usage (one size per fresh process, from the repository root):
     python benchmarks/bench_upload_path.py . new 50 notrace   # timing without tracemalloc
 """
 
-import hashlib, sys, tempfile, time, tracemalloc
+import hashlib
+import sys
+import tempfile
+import time
+import tracemalloc
 
 sys.path[:0] = [sys.argv[1], sys.argv[1] + "/tests"]
 import _gcode_oracle_v1_11_1 as old
+
 import cli.util as new
 
 

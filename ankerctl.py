@@ -1,40 +1,39 @@
 #!/usr/bin/env python3
 
+import getpass
 import json
+import logging
+import platform
 import secrets
 import uuid
-import click
-import platform
-import getpass
 import webbrowser
-import logging
-from datetime import datetime, timedelta
+
+import click
 
 log = logging.getLogger("main")
 
-from os import path, environ
+from os import environ, path
+
 from rich import print  # you need python3
 from tqdm import tqdm
 
 import cli.backup
-import cli.config
-import cli.model
-import cli.logfmt
-import cli.mqtt
-import cli.util
-import cli.pppp
 import cli.checkver  # check python version
+import cli.config
 import cli.countrycodes
-
+import cli.logfmt
+import cli.model
+import cli.mqtt
+import cli.pppp
+import cli.util
 import libflagship.httpapi
 import libflagship.logincache
 import libflagship.seccode
-
-from libflagship.util import enhex
 from cli.util import patch_gcode_time
 from libflagship.mqtt import MqttMsgType
-from libflagship.pppp import PktLanSearch, PktPunchPkt, P2PCmdType, P2PSubCmdType, FileTransfer
+from libflagship.pppp import FileTransfer, P2PCmdType, P2PSubCmdType
 from libflagship.ppppapi import FileUploadInfo, PPPPError
+from libflagship.util import enhex
 
 
 def mqtt_topic_direction(topic):

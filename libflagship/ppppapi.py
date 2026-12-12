@@ -1,38 +1,36 @@
+import hashlib
+import heapq
+import logging as log
 import os
 import socket
-import struct
 import string
-import hashlib
-import logging as log
-import heapq
+import struct
 import time
-
 from collections import deque
-from enum import Enum
-from threading import Thread, Event, Lock, Condition
-from socket import AF_INET
 from dataclasses import dataclass
+from enum import Enum
+from socket import AF_INET
+from threading import Condition, Event, Lock, Thread
 
 from libflagship.cyclic import CyclicU16
 from libflagship.pppp import (
-    Type,
-    PktDrw,
-    PktDrwAck,
-    PktClose,
-    PktSessionReady,
-    PktAliveAck,
-    PktDevLgnAckCrc,
-    PktHelloAck,
-    PktP2pRdyAck,
-    PktP2pRdy,
-    PktLanSearch,
-    Host,
-    Message,
-    Xzyh,
     Aabb,
     FileTransferReply,
+    Host,
+    Message,
+    PktAliveAck,
+    PktClose,
+    PktDevLgnAckCrc,
+    PktDrw,
+    PktDrwAck,
+    PktHelloAck,
+    PktLanSearch,
+    PktP2pRdy,
+    PktP2pRdyAck,
+    PktSessionReady,
+    Type,
+    Xzyh,
 )
-
 
 PPPP_LAN_PORT = 32108
 PPPP_WAN_PORT = 32100

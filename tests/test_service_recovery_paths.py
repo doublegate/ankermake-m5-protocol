@@ -1,5 +1,4 @@
 import threading
-
 from contextlib import contextmanager
 from datetime import datetime
 from threading import Event, Lock
@@ -9,12 +8,12 @@ import pytest
 
 from cli.model import Account, Config, Printer
 from libflagship.pppp import P2PCmdType, P2PSubCmdType
-from libflagship.ppppapi import PPPPError, PPPPState
+from libflagship.ppppapi import PPPPState
 from web import app
 from web.lib.service import RunState, ServiceRestartSignal
 from web.service.filetransfer import FileTransferService
 from web.service.pppp import PPPPService, probe_pppp
-from web.service.video import VideoQueue, _INITIAL_FRAME_TIMEOUT, _STALL_TIMEOUT
+from web.service.video import _INITIAL_FRAME_TIMEOUT, _STALL_TIMEOUT, VideoQueue
 
 
 def _config():
@@ -877,6 +876,7 @@ def test_pppp_force_close_api_closes_packet_dumper():
 def test_pppp_reports_link_state_to_ha(monkeypatch):
     """pppp_connected is reported to the HA bridge when the link stops."""
     from types import SimpleNamespace
+
     import web
     from web.service.pppp import PPPPService
 

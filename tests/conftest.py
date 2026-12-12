@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-
 # Ensure plain `pytest` can import the repo's top-level modules on Windows
 # without requiring a manual PYTHONPATH override.
 REPO_ROOT = Path(__file__).resolve().parent.parent

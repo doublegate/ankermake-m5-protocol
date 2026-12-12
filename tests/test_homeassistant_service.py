@@ -463,6 +463,7 @@ def test_connect_replay_cannot_overwrite_newer_state(monkeypatch):
     leave an older snapshot as the last retained state (from ronschaeffer b9bc109)."""
     import threading
     import time as _time
+
     import web.service.homeassistant as ha_module
 
     svc = HomeAssistantService(FakeConfigManager(_service_config()), printer_sn="SN123", printer_name="Printer")

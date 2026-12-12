@@ -135,9 +135,9 @@ def resolve_camera_settings(cfg, printer_index=0, source_override=None):
     effective_source = None
     if source == CAMERA_SOURCE_PRINTER and printer_supported:
         effective_source = CAMERA_SOURCE_PRINTER
-    elif source == CAMERA_SOURCE_EXTERNAL and external_configured:
-        effective_source = CAMERA_SOURCE_EXTERNAL
-    elif source == CAMERA_SOURCE_PRINTER and not printer_supported and external_configured:
+    elif (source == CAMERA_SOURCE_EXTERNAL and external_configured) or (
+        source == CAMERA_SOURCE_PRINTER and not printer_supported and external_configured
+    ):
         effective_source = CAMERA_SOURCE_EXTERNAL
 
     if effective_source == CAMERA_SOURCE_PRINTER:

@@ -5,7 +5,7 @@ import urllib.parse
 
 import Cryptodome.Cipher.AES
 
-from libflagship.util import unhex, b64d
+from libflagship.util import b64d, unhex
 
 cachekey = unhex("1b55f97793d58864571e1055838cac97")
 
