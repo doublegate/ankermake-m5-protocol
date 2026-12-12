@@ -15,6 +15,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- A route inventory test (T-06.1-01) pins every URL rule (path, endpoint, methods, websocket
+  flag) and the order of the app-wide request hooks in `tests/data/route_inventory.json`, plus
+  the routes dev mode adds, so splitting `web/__init__.py` into blueprints cannot drop or
+  reorder a route or a security check unnoticed.
 - ruff is a blocking gate (T-06.5-07): with no findings left, `make lint` (`ruff check .` and
   `ruff format --check .`) replaces the ratchet in CI (job **Lint (ruff)**), and
   `scripts/ruff_ratchet.py`, its test and `ruff-baseline.json` are removed.
