@@ -136,7 +136,7 @@ def test_debug_printer_report_blocked_while_printing(dev_web, monkeypatch):
     app.config["printer_index"] = 0
 
     monkeypatch.setattr(
-        "web._read_printer_report",
+        "web.printer_ops._read_printer_report",
         lambda name, printer_index=None, client=None: report_calls.append(name) or {},
     )
 
@@ -216,7 +216,7 @@ def test_log_viewer_path_traversal_blocked(dev_web, monkeypatch, tmp_path):
     flask_app.config["login"] = True
     flask_app.config["config"] = FakeConfigManager(_base_config())
     flask_app.config["printer_index"] = 0
-    monkeypatch.setattr(dev_web, "_log_dir", str(tmp_path))
+    monkeypatch.setattr(dev_web.runtime, "_log_dir", str(tmp_path))
     (tmp_path / "web.log").write_text("hello\n")
     headers = {"X-Api-Key": API_KEY}
 
@@ -236,16 +236,16 @@ def test_log_viewer_path_traversal_blocked(dev_web, monkeypatch, tmp_path):
 # Dev mode adds exactly these routes to the inventory in tests/data/route_inventory.json and
 # changes nothing else (hooks, error handlers, the other rules).
 DEV_ONLY_RULES = {
-    ("/api/debug/bed-leveling", "app_api_debug_bed_leveling", ("GET",)),
-    ("/api/debug/config", "app_api_debug_config", ("POST",)),
-    ("/api/debug/logs", "app_api_debug_logs_list", ("GET",)),
-    ("/api/debug/logs/<filename>", "app_api_debug_logs_content", ("GET",)),
-    ("/api/debug/printer-report/<name>", "app_api_debug_printer_report", ("GET",)),
-    ("/api/debug/services", "app_api_debug_services", ("GET",)),
-    ("/api/debug/services/<name>/restart", "app_api_debug_service_restart", ("POST",)),
-    ("/api/debug/services/<name>/test", "app_api_debug_service_test", ("POST",)),
-    ("/api/debug/simulate", "app_api_debug_simulate", ("POST",)),
-    ("/api/debug/state", "app_api_debug_state", ("GET",)),
+    ("/api/debug/bed-leveling", "debug.app_api_debug_bed_leveling", ("GET",)),
+    ("/api/debug/config", "debug.app_api_debug_config", ("POST",)),
+    ("/api/debug/logs", "debug.app_api_debug_logs_list", ("GET",)),
+    ("/api/debug/logs/<filename>", "debug.app_api_debug_logs_content", ("GET",)),
+    ("/api/debug/printer-report/<name>", "debug.app_api_debug_printer_report", ("GET",)),
+    ("/api/debug/services", "debug.app_api_debug_services", ("GET",)),
+    ("/api/debug/services/<name>/restart", "debug.app_api_debug_service_restart", ("POST",)),
+    ("/api/debug/services/<name>/test", "debug.app_api_debug_service_test", ("POST",)),
+    ("/api/debug/simulate", "debug.app_api_debug_simulate", ("POST",)),
+    ("/api/debug/state", "debug.app_api_debug_state", ("GET",)),
 }
 
 

@@ -21,6 +21,9 @@
     ],
     "auth": [
       "_default_template_ctx_processor"
+    ],
+    "debug": [
+      "_default_template_ctx_processor"
     ]
   },
   "error_handlers": [
@@ -121,7 +124,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_console_logs",
+      "endpoint": "debug.app_api_console_logs",
       "methods": [
         "GET"
       ],

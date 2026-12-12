@@ -57,7 +57,7 @@ def test_log_records_never_contain_the_key(secured, caplog, logger, fmt, args):
 
 def test_console_log_endpoint_never_returns_the_key(secured):
     cli.redact.install()
-    web._get_console_log_buffer()  # attaches the buffer handler to the root logger
+    web.logbuffers._get_console_log_buffer()  # attaches the buffer handler to the root logger
     logging.getLogger("werkzeug").warning('"GET /?apikey=%s HTTP/1.1" 302 -', API_KEY)
     body = secured.get("/api/console/logs", headers=_auth_headers()).get_data(as_text=True)
     assert API_KEY not in body
@@ -67,7 +67,7 @@ def test_console_log_endpoint_never_returns_the_key(secured):
 def test_console_log_endpoint_redacts_tracebacks(secured):
     """The console formatter must reuse the redacted exc_text, not format exc_info again."""
     cli.redact.install()
-    web._get_console_log_buffer()
+    web.logbuffers._get_console_log_buffer()
     try:
         raise RuntimeError(f"upstream said: key={API_KEY}")
     except RuntimeError:

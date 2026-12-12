@@ -5,15 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cli.model import Account, Config, Printer
-from web import (
-    _read_bed_leveling_grid,
-    _read_printer_report,
-    _read_printer_settings_summary,
-    app,
-    register_services,
-    webserver,
-)
+from web import app, register_services, webserver
 from web.lib.service import RunState
+from web.printer_ops import _read_bed_leveling_grid, _read_printer_report, _read_printer_settings_summary
 
 API_KEY = "secret-key-123456"
 
@@ -157,7 +151,7 @@ def test_read_bed_leveling_grid_parses_response_and_persists_snapshot(tmp_path, 
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: object())
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",
@@ -209,7 +203,7 @@ def test_read_printer_report_disconnects_client_and_summary_builds_groups(monkey
     client = SimpleNamespace(_mqtt=SimpleNamespace(disconnect=lambda: disconnects.append(True)))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: opens.append(True) or client)
     monkeypatch.setattr(
-        "web._collect_printer_gcode_output",
+        "web.printer_ops._collect_printer_gcode_output",
         lambda client, gcode, window, drain: {
             "raw_output": "raw",
             "cleaned_output": "M851 X0 Y0 Z-0.12\nM301 P22.2 I1.08 D114.0",
@@ -234,7 +228,7 @@ def test_read_printer_report_disconnects_client_and_summary_builds_groups(monkey
     )
     old_values, old_svc = _install_app_state(svc=FakeBorrowServices(mqtt), config=manager)
     monkeypatch.setattr(
-        "web._read_printer_report",
+        "web.printer_ops._read_printer_report",
         lambda name, printer_index=None, client=None: {
             "name": name,
             "label": name,
@@ -268,7 +262,7 @@ def test_bed_leveling_last_route_reads_latest_saved_grid(tmp_path, monkeypatch):
     (bed_dir / "20260101_100000.bed").write_text(json.dumps({"grid": [[0.1]], "rows": 1, "cols": 1}))
     (bed_dir / "20260101_110000.bed").write_text(json.dumps({"grid": [[0.2]], "rows": 1, "cols": 1}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     old_values, old_svc = _install_app_state(login=True, api_key=None)
 
     try:
@@ -288,7 +282,7 @@ def test_bed_leveling_last_route_scopes_by_printer_index(tmp_path, monkeypatch):
     (bed_dir / "20260101_100000_p0.bed").write_text(json.dumps({"grid": [[0.1]], "printer_index": 0}))
     (bed_dir / "20260101_110000_p1.bed").write_text(json.dumps({"grid": [[0.2]], "printer_index": 1}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(login=True, api_key=None, config=manager, printer_index=0)
 
@@ -308,7 +302,7 @@ def test_bed_leveling_last_route_falls_back_to_legacy_unsuffixed_files(tmp_path,
     bed_dir.mkdir()
     (bed_dir / "20260101_100000.bed").write_text(json.dumps({"grid": [[0.3]]}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(login=True, api_key=None, config=manager, printer_index=0)
 
@@ -326,7 +320,7 @@ def test_read_bed_leveling_grid_skips_unparseable_rows(tmp_path, monkeypatch):
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: object())
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",
@@ -504,7 +498,7 @@ def test_read_bed_leveling_grid_disconnects_mqtt_client_on_success(tmp_path, mon
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
     disconnects = []
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: _fake_mqtt_client(disconnects))
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",

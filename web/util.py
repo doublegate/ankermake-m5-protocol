@@ -1,4 +1,9 @@
+import logging
+import secrets
+
 from flask import flash, redirect
+
+log = logging.getLogger("web")
 
 
 def flash_redirect(path: str, message: str | None = None, category="info"):
@@ -24,3 +29,14 @@ def flash_redirect(path: str, message: str | None = None, category="info"):
         flash(message, category)
 
     return redirect(path)
+
+
+def _internal_error(exc, context="Internal error"):
+    """Log ``exc`` with a reference id and return a generic 500 body (SEC-17).
+
+    Exception text can carry file paths and library internals; the client gets the context
+    and the reference, the log gets the details.
+    """
+    ref = secrets.token_hex(4)
+    log.error("%s [ref %s]: %s", context, ref, exc, exc_info=exc)
+    return {"error": f"{context} (ref {ref}); see the server log."}, 500

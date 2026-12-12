@@ -51,7 +51,7 @@ def test_debug_log_viewer_serves_only_log_files(tmp_path):
     root = Path(__file__).resolve().parents[1]
     script = (
         "import web\n"
-        f"web._log_dir = {str(tmp_path)!r}\n"
+        f"web.runtime._log_dir = {str(tmp_path)!r}\n"
         "web.app.config.update(api_key=None, login=False)\n"
         "c = web.app.test_client()\n"
         "print(c.get('/api/debug/logs/notes.txt').status_code, c.get('/api/debug/logs/ankerctl.log').status_code)\n"
@@ -71,7 +71,7 @@ def test_ws_ctrl_rejects_boolean_quality():
 
 def test_internal_error_hides_exception_text(caplog):
     with app.test_request_context(), caplog.at_level(logging.ERROR):
-        body, status = web._internal_error(RuntimeError("/home/pi/secret/path failed"), "Snapshot failed")
+        body, status = web.util._internal_error(RuntimeError("/home/pi/secret/path failed"), "Snapshot failed")
     assert status == 500
     assert "/home/pi" not in body["error"] and "ref" in body["error"]
     assert "/home/pi/secret/path failed" in caplog.text  # the detail goes to the log

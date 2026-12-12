@@ -138,7 +138,12 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 1. Add Flask route function in `web/__init__.py`
 2. If it modifies state, make it POST/PUT/DELETE (auth enforced automatically)
 3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS` (`web/auth.py`)
-4. If it's a debug-only route, add inside the `ANKERCTL_DEV_MODE` block at the bottom
+4. If it's a debug-only route, add it inside the `ANKERCTL_DEV_MODE` branch of
+   `create_blueprint()` in `web/routes/debug.py`
+5. Do not open MQTT connections in a handler: use the per-printer `MqttQueue`
+   (`runtime.borrow_mqtt()`) or a one-shot query in `web/printer_ops.py`
+   (`tests/test_service_layer_boundary.py` enforces this)
+6. Regenerate `tests/data/route_inventory.json` (see `docs/agents/development.md`)
 
 ### Adding a New Web Service
 
@@ -149,7 +154,8 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 
 ### Adding a Debug API Endpoint
 
-Add inside the `if os.getenv("ANKERCTL_DEV_MODE", ...) == "true":` block at the bottom of `web/__init__.py`.
+Add it inside the `if os.getenv("ANKERCTL_DEV_MODE", ...) == "true":` branch of `create_blueprint()` in
+`web/routes/debug.py` (endpoint names get the `debug.` prefix).
 Add the path (or prefix) to `_PROTECTED_GET_PATHS` or rely on the `is_debug_path` prefix check already present in `_check_api_key()`.
 
 ### Modifying Protocol Definitions

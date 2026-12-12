@@ -14,6 +14,7 @@ from contextlib import contextmanager, suppress
 from flask import has_request_context, request
 
 import web.camera
+from cli.env import env_int
 from libflagship.pppp import P2PSubCmdType
 from web.lib.service import ServiceUnavailableError
 
@@ -662,3 +663,11 @@ def _stop_switchable_services():
                     break
         except Exception as exc:
             log.debug(f"PPPPService unregister failed: {exc}")
+
+
+def _env_int(name, default, min_value=1, env=None):
+    return env_int(name, default, min_value=min_value, env=env)
+
+
+# Resolve log directory once: honour env var, fall back to None on bare metal
+_log_dir = os.getenv("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") else None)
