@@ -15,6 +15,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Generated protocol modules stay out of ruff (T-06.5-06, QUAL-16): `libflagship/amtypes.py`,
+  `mqtt.py` and `pppp.py` are excluded from lint and format because `ruff format` would make them
+  differ from `make update` output and their findings (mostly F405 from the templates'
+  `from .amtypes import *`) belong to the templates. A test now fails when a generated module is
+  missing from `[tool.ruff] extend-exclude` or the list names a file that is no longer generated.
 - CI enforces a statement-coverage floor (T-06.4-03): a **Coverage floor** job runs
   `make coverage` (coverage 7.18.0, pinned in `requirements-dev.txt`) on Python 3.13 and fails
   below 83%, the total measured when it was set.
