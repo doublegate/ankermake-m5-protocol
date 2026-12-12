@@ -38,6 +38,8 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
+  is current when opened.
 - **The offline Mosquitto stack is hardened** (OPS-19): TLS 1.2 or later only, no anonymous
   clients (accounts from a password file, including one for the printer made with the probe),
   an ACL limiting every account to the printer topics, connection notices logged to stdout
@@ -50,6 +52,7 @@ point at that repository. 1.11.2 is the first release of this fork
   `offline/setup-certs.sh --renew`, `offline/setup-users.sh` and the printer probe
   (documentation/local-mqtt-broker.md) before `docker compose up`.
 
+||||||| bfd50ae
 ## [1.17.0] - 2026-12-12
 
 **1.17.0, the operations and deployment release** (OctoPrint-RPi phase 7). 1.16.0 cleaned up how
