@@ -90,7 +90,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install -r requirements.lock "$(grep '^pytest==' requirements-dev.txt)"
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install "$(grep '^pytest==' requirements-dev.txt)"
 
       - name: Run checks
         run: make PYTHON=python check
@@ -114,7 +115,8 @@ jobs:
 
       - name: Install dependencies and the pinned tools
         run: |
-          python -m pip install -r requirements.lock uv==0.13.10 \
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install uv==0.13.10 \
             "$(grep '^pytest==' requirements-dev.txt)" \
             "$(grep '^coverage==' requirements-dev.txt | cut -d' ' -f1)" \
             "$(grep '^ruff==' requirements-dev.txt | cut -d' ' -f1)" \
@@ -365,7 +367,8 @@ jobs:
 
       - name: Install bundling dependencies
         run: |
-          python -m pip install -r requirements.lock "pyinstaller<7"
+          python -m pip install --require-hashes -r requirements.lock
+          python -m pip install "pyinstaller<7"
 
       - name: Build native bundle
         run: python -m PyInstaller --noconfirm --clean packaging/pyinstaller/ankerctl.spec

@@ -42,7 +42,14 @@ rm -rf /home/ankerctl/.config/ankerctl
 ln -sfn /data/.config/ankerctl /home/ankerctl/.config/ankerctl
 mkdir -p /data/captures
 mkdir -p /data/logs
-chown -R ankerctl:ankerctl /data
+# Give ankerctl what it writes under /data (its HOME here), changing only entries it does not own
+# yet: a recursive chown on every start rewrote the metadata of every capture and log (OPS-14).
+# options.json stays root's: it holds the options' secrets and only this script reads it.
+if [ -n "$(find /data ! -path /data/options.json \( ! -user ankerctl -o ! -group ankerctl \) -print -quit)" ]; then
+    echo "Giving files under /data to ankerctl..."
+    find /data ! -path /data/options.json \( ! -user ankerctl -o ! -group ankerctl \) \
+        -exec chown -h ankerctl:ankerctl {} +
+fi
 
 # ------------------------------------------------------------------
 # Map HA addon options → ankerctl environment variables

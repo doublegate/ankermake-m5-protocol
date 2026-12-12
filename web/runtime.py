@@ -651,8 +651,8 @@ def iter_mqtt_services() -> Iterator[tuple[str, "MqttQueue"]]:
 
 
 def dev_mode_enabled() -> bool:
-    """ANKERCTL_DEV_MODE: only "true" (any case) enables the Debug tab and /api/debug/*."""
-    return env_bool("ANKERCTL_DEV_MODE", False, true_values=("true",), false_values=None)  # type: ignore[return-value]  # a bool default gives a bool
+    """ANKERCTL_DEV_MODE: 1/true/yes/on (any case) enables the Debug tab and /api/debug/*."""
+    return env_bool("ANKERCTL_DEV_MODE", False, false_values=None)  # type: ignore[return-value]  # a bool default gives a bool
 
 
 # Resolve log directory once: honour env var, fall back to None on bare metal

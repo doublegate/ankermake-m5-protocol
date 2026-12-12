@@ -8,13 +8,19 @@ arch:
   - amd64
   - armv7
 
-# PPPP uses asymmetric UDP — bridge networking breaks it
+# PPPP uses asymmetric UDP and finds the printer by UDP broadcast: bridge networking breaks both,
+# and with the Supervisor's multicast plugin deprecated, host networking is how an app discovers
+# devices (https://contributors.home-assistant.io/blog/2026/11/17/multicast-plugin-deprecation/).
 host_network: true
 
-# Required for PPPP UDP LAN discovery (AppArmor otherwise blocks raw UDP broadcast)
-full_access: true
+# No full_access and no `privileged` capabilities (OPS-14): ankerctl uses ordinary UDP and TCP
+# sockets (no raw or packet sockets, no file capabilities in the image), so it also runs with the
+# Supervisor's reduced default set without NET_RAW, MKNOD, AUDIT_WRITE and SETFCAP
+# (https://contributors.home-assistant.io/blog/2026/11/06/apps-fewer-default-capabilities/).
+# AppArmor stays on (the default).
 
-# Pull the pre-built multi-arch image from GHCR
+# Pull the pre-built multi-arch image from GHCR (the generic name: the manifest picks the
+# architecture, no {arch} placeholder)
 image: ghcr.io/doublegate/ankermake-m5-protocol-ha
 
 # Persistent config storage (maps to /data inside the addon container)

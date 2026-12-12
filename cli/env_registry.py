@@ -221,7 +221,7 @@ ENV_VARS = (
         "ANKERCTL_DEV_MODE",
         LOGGING,
         "false",
-        "Only `true` enables the Debug tab and `/api/debug/*` (development).",
+        "`1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only).",
         common=True,
     ),
     EnvVar(
@@ -244,12 +244,12 @@ ENV_VARS = (
         "TIMELAPSE_ENABLED",
         TIMELAPSE,
         "false",
-        "Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`.",
+        "Automatic timelapse capture (needs `ffmpeg`).",
         common=True,
     ),
     EnvVar("TIMELAPSE_INTERVAL_SEC", TIMELAPSE, "30", "Seconds between snapshots."),
     EnvVar("TIMELAPSE_MAX_VIDEOS", TIMELAPSE, "10", "Videos kept; the oldest are pruned first."),
-    EnvVar("TIMELAPSE_SAVE_PERSISTENT", TIMELAPSE, "true", "Keep assembled videos. `true`/`1`/`yes`."),
+    EnvVar("TIMELAPSE_SAVE_PERSISTENT", TIMELAPSE, "true", "Keep assembled videos."),
     EnvVar(
         "TIMELAPSE_CAPTURES_DIR",
         TIMELAPSE,
@@ -284,7 +284,7 @@ ENV_VARS = (
         "Give up assembling a video after this many seconds (at least 60 is used).",
     ),
     # --- Home Assistant ---
-    EnvVar("HA_MQTT_ENABLED", HOME_ASSISTANT, "false", "Home Assistant MQTT Discovery. `true`/`1`/`yes`."),
+    EnvVar("HA_MQTT_ENABLED", HOME_ASSISTANT, "false", "Home Assistant MQTT Discovery."),
     EnvVar("HA_MQTT_HOST", HOME_ASSISTANT, "localhost", "MQTT broker host."),
     EnvVar("HA_MQTT_PORT", HOME_ASSISTANT, "1883", "MQTT broker port."),
     EnvVar("HA_MQTT_USER", HOME_ASSISTANT, "empty", "MQTT broker user name.", example=""),
@@ -301,7 +301,7 @@ ENV_VARS = (
         "HA_MQTT_TLS",
         HOME_ASSISTANT,
         "false",
-        "TLS to the broker. As a default `true`/`1`/`yes`; set, it also overrides the stored "
+        "TLS to the broker. Set, it also overrides the stored "
         "setting (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`).",
     ),
     EnvVar(
@@ -349,7 +349,7 @@ ENV_VARS = (
         "APPRISE_SNAPSHOT_QUALITY",
         APPRISE,
         "hd",
-        "Snapshot size: `sd` (848x480), `hd` (1280x720) or `fhd` (1920x1080).",
+        "Snapshot size: `hd` (1280x720) or `fhd` (1920x1080); any other value uses `hd`.",
     ),
     EnvVar(
         "APPRISE_SNAPSHOT_FALLBACK",
@@ -363,7 +363,7 @@ ENV_VARS = (
         "FILAMENT_ALLOW_LEGACY_SWAP",
         FILAMENT,
         "false",
-        'Default of the "guided automatic swap" toggle. `true`/`1`/`yes`.',
+        'Default of the "guided automatic swap" toggle.',
     ),
     EnvVar("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", FILAMENT, "180", "Manual-swap preheat temperature, in deg C."),
     EnvVar("FILAMENT_QUICK_MOVE_LENGTH_MM", FILAMENT, "40", "Quick extrude/retract length, in mm."),
@@ -418,7 +418,7 @@ ENV_VARS = (
         "ANKERCTL_ENV_OVERRIDES_CONFIG",
         CONFIG,
         "false",
-        "`true`/`1`/`yes`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the "
+        "`1`/`true`/`yes`/`on`: a set `TIMELAPSE_*`, `HA_MQTT_*` or `FILAMENT_*` variable wins over the "
         "value stored in `default.json`. Default: the config file wins (changes in v2.0.0).",
     ),
     EnvVar(

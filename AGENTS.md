@@ -208,7 +208,13 @@ Things that have actually cost time here. Most are not visible from the code.
   from `gh api repos/OWNER/REPO/actions/runs`. If CI appears not to fire on a fork, check that
   before debugging the workflow.
 
-- **Bump `pyproject.toml` and `hassio-addon/config.yaml` versions together** (equal since 1.11.2).
+- **Bump `pyproject.toml`, `hassio-addon/config.yaml` and the `BUILD_FROM`/`BUILD_VERSION`
+  defaults in `hassio-addon/Dockerfile` together** (tests/test_release_manifests.py and
+  tests/test_packaging_hardening.py fail otherwise).
+
+- **The container image starts as `ankerctl`** (`USER ankerctl`); the entrypoint's root path
+  (chown of foreign-owned volumes, then `gosu`) is only a fallback, and the Home Assistant app
+  image switches back to `USER root` for `run.sh`. `scripts/container_smoke.sh` checks both.
 
 - **Uploads must stay streaming** (`read_upload()`, `_iter_gcode_lines()`, `iter_chunks()` in
   `cli/util.py`): no whole-file `decode()`/`splitlines()`/`bytes(data)`. A Pi 3B has <900 MB;

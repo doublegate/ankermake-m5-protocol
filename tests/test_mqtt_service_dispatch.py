@@ -146,6 +146,36 @@ def test_a_new_z_offset_is_confirmed_by_the_printer(running):
     assert (state["steps"], state["source"]) == (30, "confirmed")
 
 
+def test_waiting_for_a_z_offset_asks_the_printer_at_once(running):
+    # T-07.6-03: the first status query went out only after a 0.5 s wait slice, so a printer
+    # that had already applied the offset was confirmed half a second late.
+    broker = LoopbackBroker(printer=ZOffsetPrinter(steps=30))
+    queue = _service(broker)
+    running(queue)
+
+    started = time.monotonic()
+    state = queue.wait_for_z_offset_target(30, timeout=5)
+    elapsed = time.monotonic() - started
+
+    assert (state["steps"], state["source"]) == (30, "confirmed")
+    assert elapsed < 0.4, f"confirmed after {elapsed:.2f} s"
+
+
+def test_a_z_offset_already_confirmed_sends_no_query():
+    broker = LoopbackBroker()
+    queue = _service(broker)
+    broker.inbox.append(
+        (NOTICE, _printer_packet({"commandType": MqttMsgType.ZZ_MQTT_CMD_Z_AXIS_RECOUP.value, "value": 30}))
+    )
+    queue.worker_run(timeout=0)
+    broker.published.clear()
+
+    state = queue.wait_for_z_offset_target(30, timeout=5)
+
+    assert state["source"] == "confirmed"
+    assert broker.published == []
+
+
 def test_a_z_offset_the_printer_never_reports_times_out_with_the_last_value(running):
     queue = _service(LoopbackBroker(printer=ZOffsetPrinter(steps=10)))
     running(queue)

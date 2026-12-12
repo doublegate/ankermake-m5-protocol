@@ -40,13 +40,46 @@ To build the image from this checkout and start `ankerctl` using docker compose,
 docker compose up --build
 ```
 
-The compose files run the container hardened: `no-new-privileges`, and every Linux capability
-dropped except the four the entrypoint needs: `DAC_READ_SEARCH` and `CHOWN` to reach the config,
-capture and log volumes and give them to the `ankerctl` user (a bind mount owned by another UID
-would otherwise stay unwritable), `SETUID`/`SETGID` to switch to that user. ankerctl itself then
-runs as UID 1000 with no capabilities. The image is built from base images pinned by digest,
-applies Debian security updates at build time, and installs exactly `requirements.lock` into a
-virtualenv; CI scans it with Trivy and fails on any fixable HIGH or CRITICAL vulnerability.
+The image starts as the unprivileged `ankerctl` user (UID/GID 1000 unless built otherwise), and
+the compose files add `no-new-privileges` and drop every Linux capability: ankerctl never runs as
+root and holds no capabilities. The image is built from base images pinned by digest, applies
+Debian security updates at build time, and installs exactly `requirements.lock` (hash-checked) into a
+virtualenv; CI scans it with Trivy and fails on any fixable HIGH or CRITICAL vulnerability, and
+smoke-tests it (`scripts/container_smoke.sh`).
+
+The bind address comes from `FLASK_HOST` (the image sets `0.0.0.0`; set `FLASK_HOST=127.0.0.1`
+behind a reverse proxy). When ankerctl listens beyond loopback without an API key it logs a
+warning at startup: anything that can reach the port can then control the printer. Set
+`ANKERCTL_API_KEY` (below). ankerctl 2.0 will change these defaults.
+
+### Upgrading from 1.16 or earlier: volume ownership
+
+Up to 1.16.0 the container started as root and gave its volumes to `ankerctl` on every start.
+Since 1.17.0 it starts as `ankerctl` directly:
+
+- **Named volumes from the compose files, or volumes an older image already started on**: nothing
+  to do. They already belong to `ankerctl`.
+- **A bind mount or volume owned by another UID** (for example created by root on the host): the
+  container stops at startup with `ERROR: not writable by ankerctl` and these two ways out:
+  1. give the directory to the container's UID once on the host: `sudo chown -R 1000:1000 <dir>`
+     (or your `UID`/`GID` build arguments); or
+  2. start the container as root once. With compose, add to the service:
+
+     ```yaml
+     user: "0:0"
+     cap_add:
+         - CHOWN
+         - DAC_READ_SEARCH
+         - SETUID
+         - SETGID
+     ```
+
+     The entrypoint then gives the volumes to `ankerctl` (only entries it does not own yet) and
+     runs ankerctl as `ankerctl`. Remove the lines again afterwards. `docker run --user 0` does
+     the same with Docker's default capabilities.
+
+`docker-import.sh` works with the unprivileged container: it streams the login file in as
+`ankerctl` (mode 0600), imports it with TLS verification and deletes it again.
 
 ### Customizing UID/GID
 

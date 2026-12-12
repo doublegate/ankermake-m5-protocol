@@ -992,9 +992,12 @@ class MqttQueue(Service):
         deadline = time.monotonic() + timeout
         next_query = 0.0
 
+        def confirmed() -> bool:
+            return self._z_offset_steps == target_steps and (after_seq is None or self._z_offset_seq > after_seq)
+
         while True:
             with self._z_offset_cond:
-                if self._z_offset_steps == target_steps and (after_seq is None or self._z_offset_seq > after_seq):
+                if confirmed():
                     state = self._z_offset_state(source="confirmed")
                     state["seq"] = self._z_offset_seq
                     return state
@@ -1003,12 +1006,15 @@ class MqttQueue(Service):
                 if remaining <= 0:
                     break
 
-                self._z_offset_cond.wait(timeout=min(remaining, 0.5))
-
+            # Ask before waiting (T-07.6-03): a printer that has already applied the offset
+            # answers at once instead of after the first wait slice. Then once a second.
             now = time.monotonic()
             if now >= next_query:
                 self._send_status_query()
                 next_query = now + 1.0
+
+            with self._z_offset_cond:
+                self._z_offset_cond.wait_for(confirmed, timeout=min(remaining, 0.5))
 
         current = self.get_z_offset_state()
         current_steps = current.get("steps")
