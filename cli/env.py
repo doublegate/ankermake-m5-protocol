@@ -25,9 +25,6 @@ log = logging.getLogger("cli.env")
 # The words env_bool() understands, compared case-insensitively after stripping whitespace.
 TRUE_WORDS = ("1", "true", "yes", "on")
 FALSE_WORDS = ("0", "false", "no", "off", "")
-# The older config-default flags (TIMELAPSE_ENABLED, HA_MQTT_ENABLED, ...) accept only these as
-# true and read every other value as false.
-CONFIG_TRUE_WORDS = ("true", "1", "yes")
 
 # (name, raw value) pairs already reported, so a value re-read on every config
 # load does not repeat its warning.

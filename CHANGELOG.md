@@ -57,6 +57,14 @@ point at that repository. 1.11.2 is the first release of this fork
 - `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.
+- **Every boolean environment variable accepts the same words** (T-07.2-03, OPS-20):
+  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, any case. `on` used to read as false for
+  `TIMELAPSE_ENABLED`, `TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` (as a
+  default), `FILAMENT_ALLOW_LEGACY_SWAP` and `ANKERCTL_ENV_OVERRIDES_CONFIG`, and
+  `ANKERCTL_DEV_MODE` accepted only `true`: `ANKERCTL_DEV_MODE=1`, `yes` or `on` now enables the
+  Debug tab. An unknown word still reads as false for these flags and is logged.
+- The documentation of `APPRISE_SNAPSHOT_QUALITY` no longer offers `sd`, which was never
+  accepted (it used `hd`); the values are `hd` and `fhd`.
 
 ### Changed (internal)
 
