@@ -13,6 +13,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed (internal)
+
+- Tests for the protocol and notification paths (T-06.4-01): two PPPP sessions over loopback
+  UDP, the MQTT client and service against an in-memory broker with encrypted printer packets,
+  Apprise delivery against a local HTTP server, and print history and filament store state
+  transitions. The 15 skipped security placeholders became three real tests or were removed
+  with the place each behaviour is tested. Statement coverage 81% → 84%.
+
 ## [1.15.0] - 2026-12-11
 
 **1.15.0, the performance release** (OctoPrint-RPi phase 5). It contains everything in

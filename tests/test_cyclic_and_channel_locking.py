@@ -32,6 +32,14 @@ def test_equal_values_are_neither_less_nor_greater():
         assert C(v) <= C(v) and C(v) >= C(v)
 
 
+def test_arithmetic_and_equality_wrap_at_16_bits():
+    assert C(0xFFFF) + 1 == C(0) == 0x10000
+    assert C(0) - 1 == C(0xFFFF)
+    assert C(5) != C(6)
+    assert C(5) == 0x10005
+    assert {C(1), C(0x10001)} == {C(1)}  # equal values hash alike
+
+
 def test_rx_drw_accepts_new_packets_after_a_long_gap_across_the_wrap():
     chan = Channel(0)
     chan.rx_ctr = C(0xFFF0)
