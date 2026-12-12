@@ -29,3 +29,73 @@ def test_offline_broker_keys_are_private_and_logging_is_quiet():
 def test_docker_import_verifies_tls_and_cleans_up():
     text = (ROOT / "docker-import.sh").read_text(encoding="utf-8")
     assert " -k " not in text and "rm -f" in text and "-u ankerctl" in text
+
+
+def _code(name):
+    """The file without comment lines (comments may name what the code no longer does)."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
+
+def _version():
+    import tomllib
+
+    return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+
+
+def test_image_starts_as_ankerctl_with_owned_data_dirs():
+    """T-07.3-06: USER ankerctl before the entrypoint; the data dirs exist in the image, owned
+    by ankerctl, so a new named volume starts out writable without the root chown path."""
+    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert text.index("USER ankerctl") < text.index("ENTRYPOINT")
+    assert "mkdir -p /home/ankerctl/.config/ankerctl /captures /logs" in text
+    assert "chown -R ankerctl:ankerctl /home/ankerctl /captures /logs" in text
+
+
+def test_entrypoint_root_path_is_a_fallback_that_only_fixes_mismatches():
+    text = (ROOT / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "chown -R ankerctl" not in text
+    assert "! -user ankerctl -o ! -group ankerctl" in text
+    assert "exec gosu ankerctl" in text
+    assert "start the container as root once" in text  # the non-root path explains the way out
+
+
+def test_compose_files_grant_no_capabilities():
+    for name in ("docker-compose.yaml", "docker-compose_offline.yaml"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "cap_add:" not in text.split("# gives the volumes")[-1], name
+        assert "- ALL" in text and "no-new-privileges:true" in text, name
+
+
+def test_docker_import_needs_neither_root_nor_chown():
+    text = _code("docker-import.sh")
+    assert "docker cp" not in text and "chown" not in text
+    assert "-it" not in text  # works without a terminal
+
+
+def test_addon_has_least_privilege():
+    """OPS-14: no full_access, no extra capabilities, host networking for broadcast discovery."""
+    text = (ROOT / "hassio-addon" / "config.yaml").read_text(encoding="utf-8")
+    keys = {line.split(":", 1)[0] for line in text.splitlines() if line and not line.startswith((" ", "#", "-"))}
+    assert "full_access" not in keys and "privileged" not in keys and "devices" not in keys
+    assert "host_network: true" in text
+    assert "image: ghcr.io/doublegate/ankermake-m5-protocol-ha\n" in text  # generic name, no {arch}
+
+
+def test_addon_start_does_not_chown_recursively():
+    text = (ROOT / "hassio-addon" / "run.sh").read_text(encoding="utf-8")
+    assert "chown -R" not in text
+    assert "! -path /data/options.json" in text
+
+
+def test_addon_image_is_pinned_and_labelled():
+    """SEC-15 residual (T-07.3-05): the default BUILD_FROM is a released version, not :latest,
+    and moves with the project version; the io.hass labels are set explicitly (BuildKit build)."""
+    text = _code("hassio-addon/Dockerfile")
+    version = _version()
+    assert f"ARG BUILD_FROM=ghcr.io/doublegate/ankermake-m5-protocol:{version}\n" in text
+    assert f"ARG BUILD_VERSION={version}\n" in text
+    assert ":latest" not in text
+    for label in ("io.hass.type", "io.hass.name", "io.hass.description", "io.hass.url"):
+        assert label in text
+    assert text.index("USER root") < text.index("ENTRYPOINT")
