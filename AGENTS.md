@@ -97,6 +97,7 @@ The project follows a three-tier architecture:
 - `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
 - `docs/agents/features.md` — Apprise, print history, timelapse, Home Assistant, filament profiles (All-Metal Hotend bounds, swap wizard), printer selector, debug tab, bed level map.
 - `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; `tests/data/route_inventory.json` is the live list).
+- `docs/history/removed-working-docs.md` — the planning, progress and review documents removed in v1.16.0 and where their last version is.
 
 ### Docker networking
 
