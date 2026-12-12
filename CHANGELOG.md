@@ -24,6 +24,15 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Every module logs through its own named logger (T-06.3-03, QUAL-09): the nine modules that
+  logged through the root logger (`cli/config.py`, `cli/model.py`, `cli/pppp.py`,
+  `cli/util.py`, `libflagship/httpapi.py`, `libflagship/mqttapi.py`,
+  `libflagship/notifications/apprise_client.py`, `libflagship/ppppapi.py`,
+  `web/lib/service.py`) use `logging.getLogger(__name__)`, and the deprecated `log.warn()` is
+  gone. Console output, the `-q`/`-v` levels and the web console buffer are unchanged; in
+  `ankerctl.log` those records now carry their module name instead of `root`, and the service
+  framework's records (`web.lib.service`) also appear in `web.log`. ruff's `LOG015` is no
+  longer ignored.
 - No broad exception handler swallows an error silently any more (T-06.3-01, QUAL-06): the
   44 sites that caught `Exception` (or used `contextlib.suppress(Exception)`) without
   re-raising, logging or passing the error on now catch the narrow exception they expect

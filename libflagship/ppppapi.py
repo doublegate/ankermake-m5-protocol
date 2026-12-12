@@ -1,7 +1,7 @@
 import contextlib
 import hashlib
 import heapq
-import logging as log
+import logging
 import os
 import socket
 import string
@@ -32,6 +32,8 @@ from libflagship.pppp import (
     Type,
     Xzyh,
 )
+
+log = logging.getLogger(__name__)
 
 PPPP_LAN_PORT = 32108
 PPPP_WAN_PORT = 32100
@@ -231,7 +233,7 @@ class Wire:
 def _debug_enabled():
     # Packet logging runs once per UDP packet (about 1,500/s during 720p video); building the
     # message string only when DEBUG is on keeps that cost out of production.
-    return log.getLogger().isEnabledFor(log.DEBUG)
+    return log.isEnabledFor(logging.DEBUG)
 
 
 class Channel:
@@ -285,7 +287,7 @@ class Channel:
         # drop any packets we have already recieved
         if self.rx_ctr > index:
             if self.max_age_warn and (self.rx_ctr - index > self.max_age_warn):
-                log.warn(f"Dropping old packet: index {index} while expecting {self.rx_ctr}.")
+                log.warning(f"Dropping old packet: index {index} while expecting {self.rx_ctr}.")
             return
 
         # record packet in queue

@@ -1,12 +1,14 @@
 import atexit
 import contextlib
-import logging as log
+import logging
 import math
 import queue
 import time
 from enum import Enum
 from queue import Queue
 from threading import Event, Lock, RLock, Thread, current_thread
+
+log = logging.getLogger(__name__)
 
 _SERVICE_MIN_ITERATION_SEC = 0.010
 _START_FAILURE_REPEAT_NOTICE_SECONDS = 10.0

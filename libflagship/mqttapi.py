@@ -1,5 +1,5 @@
 import json
-import logging as log
+import logging
 import ssl
 import time
 import uuid
@@ -8,6 +8,8 @@ import paho.mqtt.client as mqtt
 
 from libflagship import ROOT_DIR
 from libflagship.mqtt import MqttMsg, MqttPktType
+
+log = logging.getLogger(__name__)
 
 
 def _is_type(obj, msgtype):

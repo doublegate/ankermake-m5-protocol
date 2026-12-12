@@ -107,8 +107,12 @@ log = logging.getLogger(__name__)  # preferred
 log = logging.getLogger("mqtt")  # produces mqtt.log when ANKERCTL_LOG_DIR is set
 ```
 
-Named loggers that write to separate files: `mqtt`, `web`, `history`, `timelapse`, `homeassistant`.
-Root logger output goes to `ankerctl.log` and stdout simultaneously.
+Named loggers that write to separate files: `mqtt`, `web`, `history`, `timelapse`, `homeassistant`
+(and their children: `web.lib.service` also reaches `web.log`).
+Every record propagates to the root logger's handlers: `ankerctl.log`, stdout and the web console
+buffer (`web/logbuffers.py`), at the root logger's level (`-q`/`-v`). Never log through the root
+logger itself (`import logging as log`, `logging.info(...)`): ruff `LOG015` and
+`tests/test_module_loggers.py` reject it. Do not set a level on a module logger.
 
 `cli/logfmt.py` is the single source of truth for logging setup. Call `setup_logging(level, log_dir)`.
 

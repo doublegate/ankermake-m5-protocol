@@ -1,5 +1,5 @@
 import json
-import logging as log
+import logging
 import secrets
 import time
 import uuid
@@ -10,6 +10,8 @@ import cli.util
 from libflagship.pktdump import PacketWriter
 from libflagship.pppp import Duid, FileTransfer, P2PCmdType, PktLanSearch, PktPunchPkt
 from libflagship.ppppapi import AnkerPPPPApi, AnkerPPPPAsyncApi, PPPPState
+
+log = logging.getLogger(__name__)
 
 _PPPP_PROBE_ATTEMPTS = 2
 _PPPP_LAN_SEARCH_RETRIES = 3

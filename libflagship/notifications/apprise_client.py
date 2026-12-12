@@ -1,5 +1,5 @@
 import contextlib
-import logging as log
+import logging
 import os
 import re
 import tempfile
@@ -9,6 +9,8 @@ import requests
 
 from ..outbound import BlockedURL, check_configured_url, check_untrusted_url
 from .events import EVENT_ENV_OVERRIDES, EVENT_TITLES
+
+log = logging.getLogger(__name__)
 
 # Attachments are snapshots ankerctl writes to the temp directory, or printer preview URLs.
 _ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
