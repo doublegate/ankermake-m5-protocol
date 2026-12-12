@@ -396,7 +396,7 @@ def test_printer_storage_thumbnail_route_fetches_preview_url(monkeypatch):
     old_values, old_svc = _install_app_state(mqtt=mqtt)
     captured = []
     monkeypatch.setattr(
-        "web._fetch_remote_image",
+        "web.previews._fetch_remote_image",
         lambda url, timeout=10.0: captured.append(url) or (b"png-bytes", "image/png"),
     )
 
@@ -886,7 +886,7 @@ def test_history_thumbnail_route_proxies_preview_url_when_no_local_thumbnail(mon
     old_values, old_svc = _install_app_state(mqtt=mqtt)
     captured = []
     monkeypatch.setattr(
-        "web._fetch_remote_image",
+        "web.previews._fetch_remote_image",
         lambda url, timeout=10.0: captured.append(url) or (b"history-thumb", "image/jpeg"),
     )
 

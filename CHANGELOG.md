@@ -15,6 +15,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The file routes move into blueprint `files` (`web/routes/files.py`, T-06.1-01): the
+  OctoPrint-compatible upload `/api/files/local`, the printer storage list and thumbnails, and
+  printing a stored file. The preview image proxy (size and type checks, remembered gone
+  previews) moves into `web/previews.py`, shared with the history routes. Pure move; endpoint
+  names gain the `files.` prefix and the one `url_for()` caller follows.
 - The printer control and status routes move into blueprint `printer` (`web/routes/printer.py`,
   T-06.1-01): G-code console and its while-printing guard, home, control, auto-level, MQTT
   reconnect, Z-offset, bed leveling, settings summary, runtime state, alerts and the

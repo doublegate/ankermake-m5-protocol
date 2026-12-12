@@ -143,7 +143,7 @@ class _Remote(io.BytesIO):
 def test_thumbnail_proxy_serves_only_sniffed_images(monkeypatch, data, ctype, ok):
     _serve(monkeypatch, data, ctype)
     with app.test_request_context():
-        result = web._proxy_preview_image_response("https://example.com/p")
+        result = web.previews._proxy_preview_image_response("https://example.com/p")
     if not ok:
         assert isinstance(result, tuple) and result[1] >= 400
         return
@@ -153,8 +153,8 @@ def test_thumbnail_proxy_serves_only_sniffed_images(monkeypatch, data, ctype, ok
 
 
 def test_thumbnail_proxy_caps_size(monkeypatch):
-    big = PNG + b"\x00" * (web._PREVIEW_MAX_BYTES + 10)
+    big = PNG + b"\x00" * (web.previews._PREVIEW_MAX_BYTES + 10)
     _serve(monkeypatch, big, "image/png")
     with app.test_request_context():
-        result = web._proxy_preview_image_response("https://example.com/p")
+        result = web.previews._proxy_preview_image_response("https://example.com/p")
     assert isinstance(result, tuple) and result[1] >= 400

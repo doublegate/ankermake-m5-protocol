@@ -71,9 +71,10 @@ from cli.model import (
 )
 from libflagship import ROOT_DIR
 from libflagship.notifications import AppriseClient
-from web import auth, logbuffers, printer_ops, runtime, util
+from web import auth, logbuffers, previews, runtime, util
 from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 from web.routes import debug
+from web.routes import files as files_routes
 from web.routes import printer as printer_routes
 
 log = logging.getLogger("web")
@@ -2645,174 +2646,6 @@ def app_api_ankerctl_server_reload():
         return web.util.flash_redirect(url_for("app_root"), "Ankerctl reloaded successfully", "success")
 
 
-@app.post("/api/files/local")
-def app_api_files_local():
-    """
-    Handles the uploading of files to Flask server
-
-    Returns:
-        A dictionary containing file details
-    """
-    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("app_root"))[0]
-
-    try:
-        no_act = not cli.util.parse_http_bool(request.form.get("print", "false"))
-    except ValueError:
-        return {"error": "Invalid value for 'print' field"}, 400
-
-    fd = request.files["file"]
-    # Snapshot the requested printer index at request time so the upload targets
-    # the page's printer even if another tab switches the global active printer.
-    printer_index = runtime._requested_printer_index()
-
-    # Upload-only requests are harmless during a print; only block requests
-    # that would start a new print on top of the active job.
-    if not no_act:
-        try:
-            with runtime.borrow_mqtt(printer_index) as mqtt:
-                if mqtt is None:
-                    raise ServiceUnavailableError("no MQTT service for this printer")
-                if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
-                    return {"error": "Printer is already busy with another print job"}, 409
-        except ServiceUnavailableError as err:
-            log.warning(f"Upload with print refused: {err}")
-            # Shown by slicers such as PrusaSlicer and OrcaSlicer.
-            cli.util.http_abort(
-                503,
-                "Print not started: the printer's status is unavailable (no MQTT connection), "
-                "so ankerctl cannot check that the printer is idle.\n"
-                "\n"
-                "Upload the file without printing and start it on the printer.",
-            )
-
-    with app.config["config"].open() as cfg:
-        rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
-
-    transfer_failed = False
-    with app.svc.borrow("filetransfer") as ft:
-        try:
-            ft.send_file(
-                fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=not no_act, printer_index=printer_index
-            )
-        except ConnectionError as E:
-            log.error(f"Connection error: {E}")
-            transfer_failed = True
-    if transfer_failed:
-        # Answered outside the except block (T-05.2-05): raising there kept the exception in
-        # this frame, and its traceback held the upload buffer until the next GC pass.
-        # This message will be shown in i.e. PrusaSlicer, so attempt to
-        # provide a readable explanation.
-        cli.util.http_abort(
-            503,
-            "Cannot connect to printer!\n\nPlease verify that printer is online, and on the same network as ankerctl.",
-        )
-
-    return {
-        "status": "ok",
-        "upload_rate_mbps": rate_limit_mbps,
-        "upload_rate_source": rate_limit_source,
-    }
-
-
-@app.get("/api/files/printer")
-def app_api_files_printer():
-    printer_index = runtime._requested_printer_index()
-    source = str(request.args.get("source", "onboard") or "onboard").strip().lower()
-    if source not in {"onboard", "usb"}:
-        return {"error": "Invalid storage source"}, 400
-    raw_value = request.args.get("value")
-    source_value = None
-    if raw_value not in (None, ""):
-        try:
-            source_value = int(raw_value)
-        except ValueError:
-            return {"error": "value must be an integer"}, 400
-
-    result, error = printer_ops._probe_printer_storage_files(
-        source=source, source_value=source_value, printer_index=printer_index
-    )
-    if error:
-        payload, status = error
-        return payload, status
-
-    resolved_source = "onboard" if result["source_value"] == 1 else source
-    files = []
-    for entry in result["files"]:
-        item = dict(entry)
-        item["thumbnail_url"] = url_for(
-            "app_api_files_printer_thumbnail",
-            path=item.get("path", ""),
-            source=resolved_source,
-            printer_index=printer_index,
-        )
-        files.append(item)
-
-    return {
-        "status": "ok",
-        "source": resolved_source,
-        "source_value": result["source_value"],
-        "reply_count": result["reply_count"],
-        "files": files,
-    }
-
-
-@app.get("/api/files/printer/thumbnail")
-def app_api_files_printer_thumbnail():
-    printer_index = runtime._requested_printer_index()
-    source = str(request.args.get("source", "") or "").strip().lower() or None
-    try:
-        file_path, _ = _validate_printer_storage_path(request.args.get("path"), source=source)
-    except ValueError as exc:
-        return {"error": str(exc)}, 400
-
-    with runtime.borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
-            return {"error": "Service unavailable"}, 503
-        preview_url = mqtt.get_cached_stored_file_preview_url(file_path)
-        if not preview_url:
-            allow_probe = not (mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print)
-            preview_url = mqtt.get_stored_file_preview_url(file_path, allow_probe=allow_probe)
-
-    if not preview_url:
-        return {"error": "Thumbnail not available for this stored file"}, 404
-
-    return _proxy_preview_image_response(preview_url)
-
-
-@app.post("/api/files/printer/print")
-def app_api_files_printer_print():
-    printer_index = runtime._requested_printer_index()
-    payload = request.get_json(silent=True) or {}
-    source = str(payload.get("source", "") or "").strip().lower() or None
-    if source is not None and source not in {"onboard", "usb"}:
-        return {"error": "Invalid storage source"}, 400
-
-    try:
-        file_path, inferred_source = _validate_printer_storage_path(payload.get("path"), source=source)
-    except ValueError as exc:
-        return {"error": str(exc)}, 400
-
-    with runtime.borrow_mqtt(printer_index) as mqtt:
-        if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
-            return {"error": "Printer is already busy with another print job"}, 409
-        started = mqtt.start_stored_file(file_path)
-
-    if not started:
-        return {
-            "error": (
-                "Selected file preview loaded, but the printer did not confirm the job start. "
-                "Stored-file launching is still incomplete for this firmware."
-            )
-        }, 504
-
-    return {
-        "status": "ok",
-        "source": inferred_source,
-        "path": file_path,
-        "name": os.path.basename(file_path),
-    }
-
-
 @app.post("/api/ankerctl/config/upload-rate")
 def app_api_ankerctl_config_upload_rate():
     config = app.config["config"]
@@ -3292,126 +3125,6 @@ def app_api_settings_filament_service_advanced_open():
     }
 
 
-def _validate_printer_storage_path(file_path, source=None):
-    if not isinstance(file_path, str) or not file_path.strip():
-        raise ValueError("Stored file path is required")
-
-    normalized_path = file_path.strip()
-    inferred_source = cli.mqtt.infer_storage_source_from_path(normalized_path)
-    if inferred_source not in {"onboard", "usb"}:
-        raise ValueError("Unsupported stored file path")
-
-    if source is not None and inferred_source != source:
-        raise ValueError(f"Stored file path does not match source '{source}'")
-
-    return normalized_path, inferred_source
-
-
-_PREVIEW_MAX_BYTES = 5 * 1024 * 1024
-
-
-def _sniff_image_type(data):
-    """Return the image MIME type from magic bytes, or None for anything else."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "image/gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
-class PreviewGone(RuntimeError):
-    """The remote answered that the preview image no longer exists (expired or removed)."""
-
-
-# Preview URLs the remote answered 403/404/410 for: cloud preview links expire, so they are
-# not fetched again (and not logged again) while ankerctl runs. Bounded, oldest dropped first.
-_GONE_PREVIEW_MAX = 1024
-_GONE_PREVIEW_URLS = {}
-_GONE_PREVIEW_LOCK = threading.Lock()
-
-
-def _remember_gone_preview(url):
-    with _GONE_PREVIEW_LOCK:
-        _GONE_PREVIEW_URLS[url] = True
-        while len(_GONE_PREVIEW_URLS) > _GONE_PREVIEW_MAX:
-            _GONE_PREVIEW_URLS.pop(next(iter(_GONE_PREVIEW_URLS)))
-
-
-def _fetch_remote_image(preview_url, timeout=10.0):
-    from urllib.error import HTTPError, URLError
-    from urllib.request import Request, build_opener
-
-    from web.lib.outbound import BlockedURL, ValidatingRedirectHandler, check_untrusted_url
-
-    preview_url = str(preview_url or "").strip()
-    try:
-        # The preview URL comes from printer MQTT payloads: public http(s) targets only, and
-        # every redirect hop is re-checked (SEC-03).
-        check_untrusted_url(preview_url)
-    except BlockedURL as exc:
-        raise ValueError(f"Invalid preview URL: {exc}") from exc
-
-    request_obj = Request(preview_url, headers={"User-Agent": "ankerctl"})  # noqa: S310 -- URL checked by check_untrusted_url (http/https only), redirects re-checked
-    opener = build_opener(ValidatingRedirectHandler(check_untrusted_url))
-    try:
-        with opener.open(request_obj, timeout=timeout) as remote:
-            data = remote.read(_PREVIEW_MAX_BYTES + 1)
-    except HTTPError as exc:
-        if exc.code in (403, 404, 410):
-            raise PreviewGone(f"Preview image is no longer available (HTTP {exc.code})") from exc
-        raise RuntimeError(f"Preview image request failed with HTTP {exc.code}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Preview image request failed: {exc.reason}") from exc
-    except BlockedURL as exc:
-        raise RuntimeError(f"Preview image redirect refused: {exc}") from exc
-    if len(data) > _PREVIEW_MAX_BYTES:
-        raise RuntimeError("Preview image is too large")
-    # The type comes from the bytes, never from the remote's Content-Type header: an upstream
-    # answering text/html or image/svg+xml must not get script run on this origin (SEC-01).
-    content_type = _sniff_image_type(data)
-    if content_type is None:
-        raise RuntimeError("Preview is not a PNG, JPEG, GIF or WebP image")
-    return data, content_type
-
-
-def _preview_gone_response():
-    response = jsonify({"error": "Preview image is no longer available"})
-    response.status_code = 404
-    # Server-side memory only: a stored file can later get a fresh preview link under the
-    # same local thumbnail URL, so the browser must not cache the miss.
-    response.headers["Cache-Control"] = "private, no-cache"
-    return response
-
-
-def _proxy_preview_image_response(preview_url):
-    key = str(preview_url or "").strip()
-    with _GONE_PREVIEW_LOCK:
-        gone = key in _GONE_PREVIEW_URLS
-    if gone:
-        return _preview_gone_response()
-    try:
-        data, content_type = _fetch_remote_image(preview_url)
-    except ValueError as exc:
-        return {"error": str(exc)}, 400
-    except PreviewGone as exc:
-        # Cloud preview links expire; the URL is not logged (it carries a signature).
-        log.info("Preview image no longer available upstream: %s", exc)
-        _remember_gone_preview(key)
-        return _preview_gone_response()
-    except RuntimeError as exc:
-        return {"error": str(exc)}, 502
-
-    response = Response(data, mimetype=content_type)
-    response.headers["Cache-Control"] = "private, max-age=600"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
-
-
 def _local_web_host_port():
     host = os.getenv("FLASK_HOST") or "127.0.0.1"
     if host in {"0.0.0.0", "::"}:  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
@@ -3876,7 +3589,7 @@ def app_api_history_thumbnail(entry_id):
         return response
 
     if preview_url:
-        return _proxy_preview_image_response(preview_url)
+        return previews._proxy_preview_image_response(preview_url)
 
     return {"error": "Thumbnail not available for this history entry"}, 404
 
@@ -4789,6 +4502,7 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
 
 
 app.register_blueprint(debug.create_blueprint())
+app.register_blueprint(files_routes.bp)
 app.register_blueprint(printer_routes.bp)
 app.register_blueprint(auth.bp)
 
