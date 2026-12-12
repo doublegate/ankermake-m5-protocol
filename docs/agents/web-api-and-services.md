@@ -138,7 +138,7 @@ for messages every 100ms.
 
 **Layer count:** ct=1052 provides `real_print_layer` and `total_layer`. If `_gcode_layer_count` is set (from GCode header), `total_layer` is overridden before forwarding to WebSocket.
 
-**Nozzle temperature ceiling:** `_hotend_nozzle_max_c()` (module-level helper in `web/__init__.py`,
+**Nozzle temperature ceiling:** `_hotend_nozzle_max_c()` (module-level helper in `web/filament_swap.py`,
 not on `MqttQueue` itself) resolves the effective max nozzle temperature per printer — see the
 All-Metal Hotend note under Filament Profiles below. All server-side code paths that set a nozzle
 target (GCode send, filament-profile apply, Filament Service preheat/manual-swap) clamp through

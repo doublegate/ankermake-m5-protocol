@@ -86,8 +86,8 @@ def test_an_idle_poll_does_not_copy_the_buffer(monkeypatch):
 
 def test_the_ffmpeg_lookup_is_cached(monkeypatch):
     calls = []
-    monkeypatch.setattr(web.shutil, "which", lambda name: calls.append(name) or "/usr/bin/ffmpeg")
-    monkeypatch.setattr(web.os.path, "isfile", lambda p: True)
+    monkeypatch.setattr(web.runtime.shutil, "which", lambda name: calls.append(name) or "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web.runtime.os.path, "isfile", lambda p: True)
     web.runtime._ffmpeg_path_cache_clear()
     for _ in range(5):
         assert web.runtime._ffmpeg_path() == "/usr/bin/ffmpeg"
@@ -97,8 +97,8 @@ def test_the_ffmpeg_lookup_is_cached(monkeypatch):
 def test_a_removed_ffmpeg_is_noticed(monkeypatch):
     present = {"/usr/bin/ffmpeg": True}
     found = ["/usr/bin/ffmpeg"]
-    monkeypatch.setattr(web.shutil, "which", lambda name: found[0])
-    monkeypatch.setattr(web.os.path, "isfile", lambda p: present.get(p, False))
+    monkeypatch.setattr(web.runtime.shutil, "which", lambda name: found[0])
+    monkeypatch.setattr(web.runtime.os.path, "isfile", lambda p: present.get(p, False))
     web.runtime._ffmpeg_path_cache_clear()
     assert web.runtime._ffmpeg_path() == "/usr/bin/ffmpeg"
     present["/usr/bin/ffmpeg"] = False
@@ -111,8 +111,8 @@ def test_a_missing_ffmpeg_is_looked_up_again_later(monkeypatch):
     clock = [1000.0]
     found = [None]
     monkeypatch.setattr(web.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(web.shutil, "which", lambda name: found[0])
-    monkeypatch.setattr(web.os.path, "isfile", lambda p: p == "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web.runtime.shutil, "which", lambda name: found[0])
+    monkeypatch.setattr(web.runtime.os.path, "isfile", lambda p: p == "/usr/bin/ffmpeg")
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     web.runtime._ffmpeg_path_cache_clear()
     assert web.runtime._ffmpeg_path() is None

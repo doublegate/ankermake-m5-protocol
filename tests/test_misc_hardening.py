@@ -32,7 +32,7 @@ def secured(tmp_path):
 
 def test_file_opener_refused_for_proxied_or_remote_requests(secured, monkeypatch):
     launched = []
-    monkeypatch.setattr(web, "_open_file_with_default_app", lambda path: launched.append(path) or True)
+    monkeypatch.setattr(web.filament_swap, "_open_file_with_default_app", lambda path: launched.append(path) or True)
     url = "/api/settings/filament-service/advanced/open"
     proxied = secured.post(url, headers={**_auth_headers(), "X-Forwarded-For": "100.64.0.9"})
     remote = secured.post(url, headers=_auth_headers(), environ_base={"REMOTE_ADDR": "192.168.1.20"})

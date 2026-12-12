@@ -518,7 +518,7 @@ def test_filament_service_advanced_command_config_creates_and_opens(tmp_path, mo
     client = app.test_client()
     opened_paths = []
     monkeypatch.setattr(
-        web_module,
+        web_module.filament_swap,
         "_open_file_with_default_app",
         lambda path: opened_paths.append(path) or True,
     )
@@ -602,8 +602,8 @@ def test_nozzle_limit_follows_printer_model_and_all_metal_setting():
     headers = {"X-Api-Key": "secret-key-123456"}
 
     try:
-        m5_limit = web_module._hotend_nozzle_max_c(cfg, printer_index=0)
-        m5c_limit = web_module._hotend_nozzle_max_c(cfg, printer_index=1)
+        m5_limit = web_module.filament_swap._hotend_nozzle_max_c(cfg, printer_index=0)
+        m5c_limit = web_module.filament_swap._hotend_nozzle_max_c(cfg, printer_index=1)
         m5 = client.get("/api/settings/filament-service?printer_index=0", headers=headers)
         m5c = client.get("/api/settings/filament-service?printer_index=1", headers=headers)
         page_m5 = client.get("/", headers=headers)
