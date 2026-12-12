@@ -624,7 +624,7 @@ class HomeAssistantService:
 
         # Camera entity — use url_template pointing at /api/snapshot for HA MQTT camera
         flask_host = os.getenv("FLASK_HOST") or "127.0.0.1"
-        if flask_host in ("0.0.0.0", "::"):
+        if flask_host in ("0.0.0.0", "::"):  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
             flask_host = "127.0.0.1"
         flask_port = os.getenv("FLASK_PORT") or "4470"
         snapshot_url = f"http://{flask_host}:{flask_port}/api/snapshot"
@@ -660,7 +660,7 @@ class HomeAssistantService:
         Appends printer_index and the camera-only token when available.
         """
         flask_host = os.getenv("FLASK_HOST") or "127.0.0.1"
-        if flask_host in ("0.0.0.0", "::"):
+        if flask_host in ("0.0.0.0", "::"):  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
             flask_host = "127.0.0.1"
         flask_port = os.getenv("FLASK_PORT") or "4470"
 
@@ -717,7 +717,7 @@ class HomeAssistantService:
             "Content-Type": "application/json",
         }
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310 -- URL checked by check_configured_url, redirects refused
         try:
             # No redirects: urllib would forward the Authorization bearer token to the new host.
             with self._ha_opener().open(req, timeout=10) as resp:

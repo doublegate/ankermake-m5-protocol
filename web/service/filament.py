@@ -97,8 +97,8 @@ def _validate_temps(safe):
             continue
         try:
             value = int(safe[field])
-        except (TypeError, ValueError):
-            raise ValueError(f"{field} must be a number")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{field} must be a number") from exc
         if value < low or value > high:
             raise ValueError(f"{field} must be between {low} and {high}")
 
@@ -761,7 +761,7 @@ class FilamentStore:
             cols = ", ".join(profile.keys())
             placeholders = ", ".join("?" for _ in profile)
             conn.execute(
-                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",  # noqa: S608 -- keys of the fixed _DEFAULTS profiles; values are bound
                 list(profile.values()),
             )
         log.info("Filament store: seeded %d default profiles", len(_DEFAULTS))
@@ -792,12 +792,12 @@ class FilamentStore:
         with self._lock, self._connect() as conn:
             if sqlite3.sqlite_version_info >= (3, 35, 0):
                 row = conn.execute(
-                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",
+                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
                     list(safe.values()),
                 ).fetchone()
                 return dict(row)
             cur = conn.execute(
-                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
                 list(safe.values()),
             )
             row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -819,13 +819,13 @@ class FilamentStore:
         with self._lock, self._connect() as conn:
             if sqlite3.sqlite_version_info >= (3, 35, 0):
                 row = conn.execute(
-                    f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",
-                    list(safe.values()) + [profile_id],
+                    f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
+                    [*safe.values(), profile_id],
                 ).fetchone()
                 return dict(row) if row else None
             conn.execute(
-                f"UPDATE filaments SET {assignments} WHERE id = ?",
-                list(safe.values()) + [profile_id],
+                f"UPDATE filaments SET {assignments} WHERE id = ?",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
+                [*safe.values(), profile_id],
             )
             row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
             return dict(row) if row else None

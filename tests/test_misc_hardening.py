@@ -57,9 +57,7 @@ def test_debug_log_viewer_serves_only_log_files(tmp_path):
         "print(c.get('/api/debug/logs/notes.txt').status_code, c.get('/api/debug/logs/ankerctl.log').status_code)\n"
     )
     env = {**__import__("os").environ, "ANKERCTL_DEV_MODE": "true", "PYTHONPATH": str(root)}
-    out = subprocess.run(  # noqa: S603 -- this interpreter and a script defined in the test
-        [sys.executable, "-c", script], cwd=root, env=env, capture_output=True, text=True, timeout=60
-    )
+    out = subprocess.run([sys.executable, "-c", script], cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.split()[-2:] == ["400", "200"]
 

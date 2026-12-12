@@ -564,9 +564,9 @@ class AnkerPPPPBaseApi(Thread):
                 b2=0,
                 b3=1,
                 b4=0,
-                addr_local=Host(afam=AF_INET, addr="0.0.0.0", port=0),
-                addr_wan=Host(afam=AF_INET, addr="0.0.0.0", port=0),
-                addr_relay=Host(afam=AF_INET, addr="0.0.0.0", port=0),
+                addr_local=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
+                addr_wan=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
+                addr_relay=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
             )
 
             # self.send(pkt)

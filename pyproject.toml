@@ -36,4 +36,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S108"]  # asserts and fixture secrets are the point of tests
+"tests/**" = [
+    "S101", "S105", "S106", "S108",  # asserts and fixture secrets are the point of tests
+    "S104",  # fixtures use 0.0.0.0 as a value to check, nothing binds to it
+    "S324",  # md5 compares payloads in tests, it protects nothing
+    "S603",  # tests run the project's own tools (transwarp, node) with fixed arguments
+]

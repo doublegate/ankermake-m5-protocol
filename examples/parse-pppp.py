@@ -27,4 +27,4 @@ for hexinput in sys.argv[1:]:
     print(f"encoded: {output}")
 
     # the output must match our original input
-    assert input == output
+    assert input == output  # noqa: S101 -- demo script: the assert is the demonstration

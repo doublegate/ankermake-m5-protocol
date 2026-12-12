@@ -128,7 +128,7 @@ def config_import(login_file: object, config: object):
     try:
         cache = libflagship.logincache.load(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as err:
-        raise ConfigImportError(f"Failed to parse login file or slicer cache: {err}")
+        raise ConfigImportError(f"Failed to parse login file or slicer cache: {err}") from err
 
     if not isinstance(cache, dict) or "data" not in cache:
         raise ConfigImportError("Invalid login file: missing 'data' field")
@@ -141,7 +141,7 @@ def config_import(login_file: object, config: object):
     except libflagship.httpapi.APIError as err:
         raise ConfigImportError(
             f"API request failed: {err} (auth token might be expired: try 'ankerctl config login' to refresh)"
-        )
+        ) from err
 
 
 def config_login(email: str, password: str, country: str, captcha_id: str, captcha_answer: str, config: object):
@@ -163,10 +163,10 @@ def config_login(email: str, password: str, country: str, captcha_id: str, captc
         if err.json and "data" in err.json:
             data = err.json["data"]
             if "captcha_id" in data:
-                raise ConfigImportError(str(err), captcha={"id": data["captcha_id"], "img": data["item"]})
-        raise ConfigImportError(str(err))
+                raise ConfigImportError(str(err), captcha={"id": data["captcha_id"], "img": data["item"]}) from err
+        raise ConfigImportError(str(err)) from err
     except Exception as err:
-        raise ConfigImportError(f"Login failed: {err}")
+        raise ConfigImportError(f"Login failed: {err}") from err
 
     try:
         cli.config.import_config_from_server(config, login, False)

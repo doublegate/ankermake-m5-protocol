@@ -15,9 +15,7 @@ def _run_node(script):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    return subprocess.run(  # noqa: S603 -- node from PATH runs code cut from ankersrv.js
-        [node, "-e", script], capture_output=True, text=True, check=True
-    ).stdout
+    return subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
 
 
 def test_when_visible_skips_hidden_tabs():

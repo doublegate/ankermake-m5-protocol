@@ -23,7 +23,7 @@ class AnkerMQTTClient(AnkerMQTTBaseClient):
         try:
             data = json.loads(pkt.data)
             print(f"DATA: {json.dumps(data, indent=2)}")
-        except:
+        except (TypeError, ValueError):
             print(f"RAW: {pkt.data}")
 
 

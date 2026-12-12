@@ -332,7 +332,7 @@ class PPPPService(Service):
                 try:
                     msg = api.recv(timeout=remaining)
                     api.process(msg)
-                except ConnectionResetError:
+                except ConnectionResetError as exc:
                     elapsed = time.monotonic() - started_at
                     self._log_repeated(
                         logging.WARNING,
@@ -343,7 +343,9 @@ class PPPPService(Service):
                         printer.name,
                         ip_addr,
                     )
-                    raise ServiceRestartSignal("Connection rejected by device", delay=self._note_connection_lost())
+                    raise ServiceRestartSignal(
+                        "Connection rejected by device", delay=self._note_connection_lost()
+                    ) from exc
         except BaseException:
             # Not yet handed to self._api, so nothing else would ever close
             # this socket or dump file on a timeout, reset or stop.
@@ -443,10 +445,10 @@ class PPPPService(Service):
         poll_started = time.monotonic()
         try:
             msg = api.poll(timeout=timeout)
-        except (ConnectionResetError, OSError):
+        except (ConnectionResetError, OSError) as exc:
             if not getattr(self, "wanted", True):
                 return
-            raise ServiceRestartSignal(delay=self._note_connection_lost())
+            raise ServiceRestartSignal(delay=self._note_connection_lost()) from exc
         if msg is None and timeout and time.monotonic() - poll_started < 0.001:
             # Nothing received, yet poll() did not wait: the socket is not blocking. This service
             # has no iteration floor (video needs every packet), so without this an empty socket

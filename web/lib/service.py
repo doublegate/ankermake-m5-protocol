@@ -200,7 +200,7 @@ class Service(Thread):
             self._start_failure_last_notice_at = now
             self._start_failure_suppressed = False
             if retrying and not isinstance(exc, ServiceStoppedError):
-                log.exception(f"{self.name}: Failed to start worker: {exc}. {action}")
+                log.exception(f"{self.name}: Failed to start worker: {exc}. {action}")  # noqa: LOG004 -- only called from the except block in worker start, so exc is the active exception
             else:
                 log.error(f"{self.name}: Failed to start worker: {exc}. {action}")
             return

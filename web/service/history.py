@@ -344,11 +344,11 @@ class PrintHistory:
         cols = "id, status, archive_relpath, archive_size, preview_url, printer_index"
         if self._printer_index is None:
             return conn.execute(
-                f"SELECT {cols} FROM print_history WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                f"SELECT {cols} FROM print_history WHERE task_id=? ORDER BY id DESC LIMIT 1",  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 (task_id,),
             ).fetchone()
         return conn.execute(
-            f"SELECT {cols} FROM print_history "
+            f"SELECT {cols} FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
             "WHERE task_id=? AND (printer_index=? OR printer_index IS NULL) "
             "ORDER BY CASE WHEN printer_index IS NULL THEN 1 ELSE 0 END, id DESC LIMIT 1",
             (task_id, self._printer_index),
@@ -519,7 +519,7 @@ class PrintHistory:
 
         placeholders = ",".join("?" * len(needs_fallback))
         rows = conn.execute(
-            "SELECT task_id, archive_relpath, archive_size, printer_index "
+            "SELECT task_id, archive_relpath, archive_size, printer_index "  # noqa: S608 -- fixed column lists and placeholders; values are bound
             f"FROM print_history WHERE task_id IN ({placeholders}) "
             "AND archive_relpath IS NOT NULL AND archive_relpath != '' "
             "ORDER BY CASE WHEN printer_index IS NULL THEN 1 ELSE 0 END, id DESC",
@@ -576,7 +576,8 @@ class PrintHistory:
         keep = {
             row[0]
             for row in conn.execute(
-                "SELECT DISTINCT archive_relpath FROM print_history WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
+                "SELECT DISTINCT archive_relpath FROM print_history "
+                "WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
             ).fetchall()
             if row[0]
         }
@@ -681,7 +682,8 @@ class PrintHistory:
             if orphans:
                 now = datetime.now(UTC).replace(tzinfo=None)
                 for row in orphans:
-                    # Optional: If we match via filename here? No, let's strictly rely on task_id for resume if possible.
+                    # Optional: If we match via filename here? No, let's strictly rely on task_id for resume
+                    # if possible.
                     # If task_id was NOT provided, maybe we fall back to filename matching?
                     # But caller (mqtt) usually provides task_id now.
 
@@ -745,7 +747,8 @@ class PrintHistory:
             duration = _elapsed_seconds(row["started_at"], now)
             if self._printer_index is None:
                 conn.execute(
-                    "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? WHERE id=?",
+                    "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? "
+                    "WHERE id=?",
                     (now.isoformat(), duration, reason, row["id"]),
                 )
             else:
@@ -899,7 +902,7 @@ class PrintHistory:
     def get_entry(self, entry_id):
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                f"SELECT {_HISTORY_SELECT} FROM print_history WHERE id=?",
+                f"SELECT {_HISTORY_SELECT} FROM print_history WHERE id=?",  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 (int(entry_id),),
             ).fetchone()
             if not row:
@@ -979,14 +982,14 @@ class PrintHistory:
             archive_relpaths = [
                 row[0]
                 for row in conn.execute(
-                    f"SELECT DISTINCT archive_relpath FROM print_history "
+                    f"SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
                     f"WHERE id IN ({placeholders}) AND archive_relpath IS NOT NULL AND archive_relpath != ''",
                     tuple(ids),
                 ).fetchall()
                 if row[0]
             ]
             cursor = conn.execute(
-                f"DELETE FROM print_history WHERE id IN ({placeholders})",
+                f"DELETE FROM print_history WHERE id IN ({placeholders})",  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 tuple(ids),
             )
             deleted = cursor.rowcount or 0
@@ -994,7 +997,7 @@ class PrintHistory:
                 still_referenced = {
                     row[0]
                     for row in conn.execute(
-                        "SELECT DISTINCT archive_relpath FROM print_history "
+                        "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
                         f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
                         tuple(archive_relpaths),
                     ).fetchall()
@@ -1048,18 +1051,18 @@ class PrintHistory:
                 archive_relpaths = [
                     row[0]
                     for row in conn.execute(
-                        "SELECT DISTINCT archive_relpath FROM print_history "
+                        "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
                         f"WHERE {where} AND archive_relpath IS NOT NULL AND archive_relpath != ''",
                         params,
                     ).fetchall()
                     if row[0]
                 ]
-                conn.execute(f"DELETE FROM print_history WHERE {where}", params)
+                conn.execute(f"DELETE FROM print_history WHERE {where}", params)  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 if archive_relpaths:
                     still_referenced = {
                         row[0]
                         for row in conn.execute(
-                            "SELECT DISTINCT archive_relpath FROM print_history "
+                            "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
                             f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
                             tuple(archive_relpaths),
                         ).fetchall()

@@ -83,7 +83,7 @@ def test_escape_html_escapes_all_five_characters():
     body = re.search(r"const HTML_ESCAPES = .*?function escapeHtml\(str\) \{.*?\n    \}", JS, re.S).group(0)
     script = body + "\nprocess.stdout.write(escapeHtml(`<a href=\"x\" title='y'>&</a>`));"
     # node from PATH runs the page's own escapeHtml, cut from the repository's ankersrv.js.
-    out = subprocess.run(  # noqa: S603
+    out = subprocess.run(
         ["node", "-e", script],  # noqa: S607
         capture_output=True,
         text=True,

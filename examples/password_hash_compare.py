@@ -113,7 +113,7 @@ def main():
 
         # hash-of-hash variants
         md5_hex = hex_digest("md5", data)
-        md5_raw = hashlib.md5(data).digest()
+        md5_raw = hashlib.md5(data).digest()  # noqa: S324 -- reproduces the vendor's md5 password hash
         sha256_md5_hex = b64_digest("sha256", md5_hex.encode("utf-8"))
         sha256_md5_raw = base64.b64encode(hashlib.sha256(md5_raw).digest()).decode("utf-8")
         if sha256_md5_hex in targets:

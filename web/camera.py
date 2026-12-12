@@ -286,10 +286,9 @@ def _run_ffmpeg_snapshot(
         if scale_filter:
             cmd.extend(["-vf", scale_filter])
         cmd.append(output_path)
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=timeout,
         )
         if result.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
@@ -355,7 +354,7 @@ def open_external_mjpeg_stream(ffmpeg_path, input_url, *, scale=None):
     cmd.extend(["-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "pipe:1"])
 
     try:
-        return subprocess.Popen(
+        return subprocess.Popen(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -395,7 +394,7 @@ def open_printer_mjpeg_stream(
         cmd.extend(["-vf", vf])
     cmd.extend(["-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", str(quality), "pipe:1"])
     try:
-        return subprocess.Popen(
+        return subprocess.Popen(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

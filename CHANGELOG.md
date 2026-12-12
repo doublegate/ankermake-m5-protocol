@@ -15,6 +15,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The last ruff findings are resolved (T-06.5-07): exceptions re-raised inside `except` blocks
+  chain their cause (`raise ... from exc`, B904; messages are unchanged, tracebacks now say "direct
+  cause"), long strings are split, `is` replaces `==` for type checks, the example scripts set
+  request timeouts and catch specific exceptions. Deliberate patterns carry a reasoned `noqa`:
+  SQL built from allowlisted column names with bound values (S608), `0.0.0.0` compared or written
+  into a packet rather than bound (S104), argument-list subprocess calls (S603), printer-side
+  `/tmp/udisk/` paths (S108), checked URLs (S310). Tests may use `0.0.0.0`, md5 and subprocess
+  freely (per-file ignores). Ruff baseline 98 → 0 findings.
 - ruff's simplification rules are clean (T-06.5-07): `contextlib.suppress` instead of
   `try`/`except`/`pass` (SIM105), conditional expressions (SIM108), merged `if` and `with`
   statements (SIM102, SIM117), `with` for temporary files (SIM115). File objects that must outlive

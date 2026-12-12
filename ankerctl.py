@@ -235,7 +235,10 @@ def mqtt_send(env, command_type, args, force):
     "source_value",
     type=int,
     default=None,
-    help="Raw value for ZZ_MQTT_CMD_FILE_LIST_REQUEST. value=1 probes printer storage; any non-1 value probes alternate storage such as USB/thumb drive.",
+    help=(
+        "Raw value for ZZ_MQTT_CMD_FILE_LIST_REQUEST. value=1 probes printer storage; "
+        "any non-1 value probes alternate storage such as USB/thumb drive."
+    ),
 )
 @click.option(
     "--timeout",

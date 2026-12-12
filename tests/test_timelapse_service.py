@@ -116,7 +116,7 @@ def test_timelapse_snapshot_helpers_list_download_and_delete(tmp_path):
 
     try:
         svc.delete_snapshot("cube_active", "frame_00000.jpg")
-        assert False, "Expected delete_snapshot to reject active captures"
+        raise AssertionError("Expected delete_snapshot to reject active captures")
     except RuntimeError:
         pass
 
@@ -690,7 +690,7 @@ def test_timelapse_assemble_uses_resolved_ffmpeg(monkeypatch, tmp_path):
     (frames_dir / "frame_00001.jpg").write_bytes(b"jpg")
     runs = []
 
-    def fake_run(cmd, stdout=None, stderr=None, timeout=None):
+    def fake_run(cmd, **_kwargs):
         runs.append(cmd)
         with open(cmd[-1], "wb") as fh:
             fh.write(b"mp4")

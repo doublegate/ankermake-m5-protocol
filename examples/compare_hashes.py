@@ -24,7 +24,7 @@ def main():
     sha256_hash = base64.b64encode(hashlib.sha256(password_plain.encode("utf-8")).digest()).decode("utf-8")
 
     # Calculate MD5 hash (alternative)
-    md5_hash = hashlib.md5(password_plain.encode("utf-8")).hexdigest()
+    md5_hash = hashlib.md5(password_plain.encode("utf-8")).hexdigest()  # noqa: S324 -- reproduces the vendor's md5 password hash
     # Calculate SHA256 of MD5 (another common pattern)
     sha256_of_md5 = base64.b64encode(hashlib.sha256(md5_hash.encode("utf-8")).digest()).decode("utf-8")
 
