@@ -15,6 +15,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- CI: the armv7 job runs on pull requests only when `requirements*.txt`, `requirements.lock`,
+  `pyproject.toml`, the Dockerfile or its workflow change; every merge to `main` or `dev/**`,
+  the weekly schedule and manual runs still run it.
 - The last routes leave `web/__init__.py` (T-06.1-01, ARCH-03, QUAL-02): the page, health,
   version, printer list, LAN search and switch, config upload, slicer import, login, manual
   setup, encrypted export and import, upload rate and server reload move into blueprint
