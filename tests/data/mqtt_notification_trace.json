@@ -1,0 +1,3729 @@
+{
+ "cancel_after_stop": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "b.gcode",
+    "progress": 20,
+    "taskId": "t5"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "b.gcode"
+   ],
+   {
+    "task_id": "t5"
+   }
+  ],
+  [
+   "timelapse.start",
+   "b.gcode"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "b.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t5"
+   }
+  ],
+  [
+   "set",
+   "_stop_requested",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "b.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": true,
+    "task_id": "t5"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "history.fail",
+   [],
+   {
+    "filename": "b.gcode",
+    "reason": "cancelled",
+    "task_id": "t5"
+   }
+  ],
+  [
+   "timelapse.fail"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "failed"
+   }
+  ],
+  [
+   "event",
+   "print_failed",
+   null,
+   "b.gcode",
+   false
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "early_activation_twice": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044,
+    "filePath": "/usr/data/local/tmpmodel/cube.gcode"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": null,
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044,
+    "filePath": "/tmp/staged.gcode"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "staged.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/tmp/staged.gcode",
+    "preview_url": null,
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "failure_reason": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "f.gcode",
+    "progress": 35,
+    "taskId": "t11"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "f.gcode"
+   ],
+   {
+    "task_id": "t11"
+   }
+  ],
+  [
+   "timelapse.start",
+   "f.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "f.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "f.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 35,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t11"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "errorMsg": "nozzle clog",
+    "name": "f.gcode",
+    "progress": 36,
+    "taskId": "t11"
+   }
+  ],
+  [
+   "history.fail",
+   [],
+   {
+    "filename": "f.gcode",
+    "reason": "nozzle clog",
+    "task_id": "t11"
+   }
+  ],
+  [
+   "timelapse.fail"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "failed"
+   }
+  ],
+  [
+   "event",
+   "print_failed",
+   null,
+   "f.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": true,
+    "filename": "f.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 35,
+    "state": "failed",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t11"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "errorMsg": "again",
+    "name": "f.gcode",
+    "progress": 37,
+    "taskId": "t11"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "f.gcode"
+   ],
+   {
+    "task_id": "t11"
+   }
+  ],
+  [
+   "timelapse.start",
+   "f.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "f.gcode",
+   false
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "f.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "f.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 37,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t11"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "g.gcode",
+    "progress": 60,
+    "status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "g.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "f.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 60,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t11"
+   }
+  ]
+ ],
+ "filament_runout_pause": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "r.gcode",
+    "progress": 45,
+    "taskId": "t13"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "r.gcode"
+   ],
+   {
+    "task_id": "t13"
+   }
+  ],
+  [
+   "timelapse.start",
+   "r.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "r.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "r.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 45,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t13"
+   }
+  ],
+  [
+   "set",
+   "_filament_runout_pending",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "r.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 45,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t13"
+   }
+  ],
+  [
+   "set_now",
+   "_filament_runout_pending_at"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "r.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 45,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t13"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 2
+   }
+  ],
+  [
+   "alert",
+   "warning",
+   "Filament runout"
+  ],
+  [
+   "timelapse.paused",
+   true,
+   "filament_runout"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "paused"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "r.gcode",
+    "pause_reason": "filament_runout",
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 45,
+    "state": "paused",
+    "state_value": 2,
+    "stop_requested": false,
+    "task_id": "t13"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "r.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 45,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t13"
+   }
+  ]
+ ],
+ "finish_by_progress_grace": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "part.gcode",
+    "progress": 30,
+    "taskId": "t3"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "part.gcode"
+   ],
+   {
+    "task_id": "t3"
+   }
+  ],
+  [
+   "timelapse.start",
+   "part.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "part.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "part.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 30,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t3"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "part.gcode",
+    "progress": 100,
+    "taskId": "t3"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "part.gcode",
+    "pause_reason": null,
+    "pending_completion": true,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 100,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t3"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "part.gcode",
+    "progress": 5,
+    "taskId": "t3"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "part.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 5,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t3"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "part.gcode",
+    "progress": 100,
+    "taskId": "t3"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "part.gcode",
+    "pause_reason": null,
+    "pending_completion": true,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 100,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t3"
+   }
+  ],
+  [
+   "age_completion"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "part.gcode",
+    "pause_reason": null,
+    "pending_completion": true,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 100,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t3"
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "part.gcode",
+   true
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "part.gcode",
+    "task_id": "t3"
+   }
+  ],
+  [
+   "timelapse.finish",
+   true
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "check_completion"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "finish_by_state_zero": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044,
+    "filePath": "/usr/data/local/tmpmodel/cube.gcode",
+    "previewUrl": "https://example.com/preview.png"
+   }
+  ],
+  [
+   "history.preview",
+   [
+    "https://example.com/preview.png"
+   ],
+   {
+    "filename": "cube.gcode",
+    "task_id": null
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "history.start",
+   [
+    "cube.gcode"
+   ],
+   {
+    "preview_url": "https://example.com/preview.png",
+    "task_id": null
+   }
+  ],
+  [
+   "timelapse.start",
+   "cube.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "cube.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 10,
+    "taskId": "t1"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": 10,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t1"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 150,
+    "taskId": "t1"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": 1,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t1"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": -5,
+    "taskId": "t1"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": 0,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t1"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 55,
+    "taskId": "t1"
+   }
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "cube.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": 55,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t1"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "cube.gcode",
+    "task_id": "t1"
+   }
+  ],
+  [
+   "timelapse.finish",
+   true
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "cube.gcode",
+   true
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "finish_by_status_text": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 40,
+    "taskId": "t2"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "cube.gcode"
+   ],
+   {
+    "task_id": "t2"
+   }
+  ],
+  [
+   "timelapse.start",
+   "cube.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "cube.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 40,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t2"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 99,
+    "status": "Finished",
+    "taskId": "t2"
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "cube.gcode",
+   true
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "cube.gcode",
+    "task_id": "t2"
+   }
+  ],
+  [
+   "timelapse.finish",
+   true
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "cube.gcode",
+    "progress": 99,
+    "taskId": "t2"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "firmware_stop_confirmation": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "c.gcode",
+    "progress": 25,
+    "taskId": "t6"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "c.gcode"
+   ],
+   {
+    "task_id": "t6"
+   }
+  ],
+  [
+   "timelapse.start",
+   "c.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "c.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "c.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 25,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t6"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1057,
+    "reply": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "c.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 25,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t6"
+   }
+  ],
+  [
+   "set",
+   "_stop_requested",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "c.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 25,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": true,
+    "task_id": "t6"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1057,
+    "reply": 0
+   }
+  ],
+  [
+   "history.fail",
+   [],
+   {
+    "filename": "c.gcode",
+    "reason": "cancelled",
+    "task_id": "t6"
+   }
+  ],
+  [
+   "timelapse.fail"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "failed"
+   }
+  ],
+  [
+   "event",
+   "print_failed",
+   null,
+   "c.gcode",
+   false
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "ignored_messages": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   "'not a dict'"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 9999,
+    "value": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "progress": null
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "pause_resume_and_runout": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "a.gcode",
+    "progress": 20,
+    "taskId": "t4"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "a.gcode"
+   ],
+   {
+    "task_id": "t4"
+   }
+  ],
+  [
+   "timelapse.start",
+   "a.gcode"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 2
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "ha",
+   {
+    "print_status": "paused"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "paused",
+    "state_value": 2,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 3
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 3,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 2
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "ha",
+   {
+    "print_status": "paused"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "paused",
+    "state_value": 2,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 2
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "ha",
+   {
+    "print_status": "paused"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "paused",
+    "state_value": 2,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 3
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 3,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 3
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "a.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 20,
+    "state": "printing",
+    "state_value": 3,
+    "stop_requested": false,
+    "task_id": "t4"
+   }
+  ]
+ ],
+ "pending_start_ends": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_stop_requested",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": true,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "history.fail",
+   [],
+   {
+    "filename": null,
+    "reason": "cancelled",
+    "task_id": null
+   }
+  ],
+  [
+   "timelapse.fail"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "failed"
+   }
+  ],
+  [
+   "event",
+   "print_failed",
+   null,
+   "-",
+   false
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "preview_and_file_selection": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044,
+    "filePath": "/usr/data/local/model/stored.gcode",
+    "previewUrl": "https://example.com/preview.png"
+   }
+  ],
+  [
+   "history.preview",
+   [
+    "https://example.com/preview.png"
+   ],
+   {
+    "filename": "stored.gcode",
+    "task_id": null
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "stored.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/model/stored.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "stored.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/model/stored.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "stored.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/model/stored.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1044,
+    "filePath": "/usr/data/local/tmpmodel/cube.gcode"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1010,
+    "fileName": "sel.gcode",
+    "reply": 0
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1010,
+    "fileName": "ignored.gcode",
+    "reply": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "cube.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": "/usr/data/local/tmpmodel/cube.gcode",
+    "preview_url": "https://example.com/preview.png",
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "progress_restart_while_paused": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "p.gcode",
+    "progress": 40,
+    "taskId": "t16"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "p.gcode"
+   ],
+   {
+    "task_id": "t16"
+   }
+  ],
+  [
+   "timelapse.start",
+   "p.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "p.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "p.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 40,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t16"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 2
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "ha",
+   {
+    "print_status": "paused"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "p.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 40,
+    "state": "paused",
+    "state_value": 2,
+    "stop_requested": false,
+    "task_id": "t16"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "q.gcode",
+    "progress": 1,
+    "taskId": "t17"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "history.start",
+   [
+    "q.gcode"
+   ],
+   {
+    "task_id": null
+   }
+  ],
+  [
+   "timelapse.start",
+   "q.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "q.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 1,
+    "state": "printing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "recent_completion_guards": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "h.gcode",
+    "progress": 50,
+    "taskId": "t12"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "h.gcode"
+   ],
+   {
+    "task_id": "t12"
+   }
+  ],
+  [
+   "timelapse.start",
+   "h.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "h.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "h.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 50,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t12"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "h.gcode",
+    "task_id": "t12"
+   }
+  ],
+  [
+   "timelapse.finish",
+   true
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "h.gcode",
+   true
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "h.gcode",
+    "progress": 50,
+    "taskId": "t12"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "h.gcode",
+    "progress": 50,
+    "taskId": "t12"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "state_eight": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 8
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 8
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 8
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_state",
+   "pre_print"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 8
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "pre_print",
+    "state_value": 8,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "d.gcode",
+    "progress": 30,
+    "taskId": "t7"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "d.gcode"
+   ],
+   {
+    "task_id": "t7"
+   }
+  ],
+  [
+   "timelapse.start",
+   "d.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "d.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "d.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 30,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t7"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 8
+   }
+  ],
+  [
+   "history.fail",
+   [],
+   {
+    "filename": "d.gcode",
+    "reason": "aborted",
+    "task_id": "t7"
+   }
+  ],
+  [
+   "timelapse.fail"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "failed"
+   }
+  ],
+  [
+   "event",
+   "print_failed",
+   null,
+   "d.gcode",
+   false
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "stored_file_schedule_enters_preprint": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "set",
+   "_state",
+   "preparing"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "set",
+   "_pending_stored_file_path",
+   "/usr/data/local/model/stored.gcode"
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "preparing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "stored.gcode",
+    "progress": 0
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "stored.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 0,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "stored.gcode",
+    "progress": 3
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "stored.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 3,
+    "state": "pre_print",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "task_and_file_changes": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "e.gcode",
+    "progress": 40,
+    "taskId": "t8"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "e.gcode"
+   ],
+   {
+    "task_id": "t8"
+   }
+  ],
+  [
+   "timelapse.start",
+   "e.gcode"
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "e.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "e.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 40,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t8"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "other.gcode",
+    "progress": 41,
+    "taskId": "t9"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "e.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 41,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t8"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "other.gcode",
+    "progress": 1,
+    "taskId": "t9"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "history.start",
+   [
+    "other.gcode"
+   ],
+   {
+    "task_id": "t9"
+   }
+  ],
+  [
+   "timelapse.start",
+   "other.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "other.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "other.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 1,
+    "state": "printing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": "t9"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "other.gcode",
+    "progress": 42,
+    "taskId": "t9"
+   }
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "other.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "other.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 42,
+    "state": "printing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": "t9"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "third.gcode",
+    "progress": 1,
+    "taskId": "t10"
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "history.start",
+   [
+    "third.gcode"
+   ],
+   {
+    "task_id": "t10"
+   }
+  ],
+  [
+   "timelapse.start",
+   "third.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "third.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "third.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 1,
+    "state": "printing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": "t10"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "fourth.gcode",
+    "progress": 0
+   }
+  ],
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "fourth.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 0,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "progress": 5
+   }
+  ],
+  [
+   "history.start",
+   [
+    "fourth.gcode"
+   ],
+   {
+    "task_id": null
+   }
+  ],
+  [
+   "timelapse.start",
+   "fourth.gcode"
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "fourth.gcode",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "fourth.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 5,
+    "state": "printing",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ],
+ "without_timelapse": [
+  [
+   "timelapse.paused",
+   false,
+   null
+  ],
+  [
+   "set",
+   "_timelapse",
+   null
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "-",
+   false
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "n.gcode",
+    "progress": 50,
+    "taskId": "t14"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "n.gcode"
+   ],
+   {
+    "task_id": "t14"
+   }
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "n.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "n.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 50,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t14"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 0
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "n.gcode",
+    "task_id": "t14"
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "n.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1000,
+    "value": 1
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "m.gcode",
+    "progress": 50,
+    "taskId": "t15"
+   }
+  ],
+  [
+   "history.start",
+   [
+    "m.gcode"
+   ],
+   {
+    "task_id": "t15"
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_status": "printing"
+   }
+  ],
+  [
+   "event",
+   "print_started",
+   null,
+   "m.gcode",
+   false
+  ],
+  [
+   "event",
+   "print_progress",
+   null,
+   "m.gcode",
+   true
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": "m.gcode",
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": 50,
+    "state": "printing",
+    "state_value": 1,
+    "stop_requested": false,
+    "task_id": "t15"
+   }
+  ],
+  [
+   "message",
+   {
+    "commandType": 1001,
+    "name": "m.gcode",
+    "progress": 80,
+    "status": "complete",
+    "taskId": "t15"
+   }
+  ],
+  [
+   "alert",
+   "success",
+   "Print complete"
+  ],
+  [
+   "event",
+   "print_finished",
+   null,
+   "m.gcode",
+   true
+  ],
+  [
+   "history.finish",
+   [],
+   {
+    "filename": "m.gcode",
+    "task_id": "t15"
+   }
+  ],
+  [
+   "ha",
+   {
+    "print_progress": 100,
+    "print_status": "complete"
+   }
+  ],
+  [
+   "state",
+   {
+    "failure_sent": false,
+    "filename": null,
+    "pause_reason": null,
+    "pending_completion": false,
+    "preview_path": null,
+    "preview_url": null,
+    "progress": null,
+    "state": "idle",
+    "state_value": 0,
+    "stop_requested": false,
+    "task_id": null
+   }
+  ]
+ ]
+}

@@ -27,6 +27,14 @@ point at that repository. 1.11.2 is the first release of this fork
   the timelapse, which each carried a copy; `web.camera.mjpeg_part()` frames the MJPEG parts
   of both `/api/camera/stream` sources. Timeouts, frame waits, the shared MJPEG transcoder and
   the token handling are unchanged.
+- The cyclomatic-complexity hot spots are split (T-06.2-01, QUAL-03), each pinned first by
+  characterization tests recorded from the unsplit code: `MqttQueue._handle_notification`
+  (complexity 108) dispatches by command type to one handler per message and per ct=1000 state
+  value, with one `_record_completed_print()` for the three completion paths (each keeps its
+  order of steps); `MqttQueue._forward_to_ha` (30) uses one reader per command type; the
+  `/ws/pppp-state` loop (40) moves its badge logic into `_PpppStateView`; and
+  `VideoQueue.worker_run` (31) splits into PPPP attach, late live-view start and stall watch.
+  No behaviour change.
 - `PrintHistory` and `FilamentStore` share one SQLite store base class (T-06.2-02, QUAL-04):
   `web/lib/sqlite_store.py` (`SqliteStore`) owns the connection (WAL, pragmas), the locked
   `_connect()`, `close()`, corruption quarantine, `reinit_schema()` and the degraded in-memory

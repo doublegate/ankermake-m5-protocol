@@ -85,8 +85,14 @@ items with a 1-second timeout to avoid blocking when the service stops.
 2. `MqttQueue.worker_run()` → `client.fetch()` decrypts and returns payload dicts.
 3. For ct=1052, `total_layer` is overridden with `_gcode_layer_count` if set.
 4. `self.notify(obj)` sends raw dict to all handlers → WebSocket stream → frontend.
-5. `self._forward_to_ha(obj)` processes same payload for Home Assistant updates.
-6. `self._handle_notification(obj)` processes for Apprise, print history, and timelapse.
+5. `self._forward_to_ha(obj)` processes same payload for Home Assistant updates: one reader per
+   `commandType` (`_HA_READERS`: `_ha_nozzle_temp`, `_ha_bed_temp`, `_ha_fan_speed`, `_ha_print_speed`,
+   `_ha_layer`, `_ha_print_schedule`).
+6. `self._handle_notification(obj)` processes for Apprise, print history, and timelapse. It dispatches by
+   `commandType`: `_handle_preview_update` (1044), `_handle_stop_confirmation` (1057 reply 0 after a stop),
+   `_handle_printer_state` (1000; one `_on_state_*` method per value) and `_handle_print_schedule` (1001).
+   A completed print always goes through `_record_completed_print()`. Its behaviour is pinned by the golden
+   trace in `tests/test_mqtt_notification_trace.py` (`tests/data/mqtt_notification_trace.json`).
 
 **Frontend** receives raw JSON and dispatches by `commandType`. No normalization of the
 0-1000 `progress` scale is done server-side for WebSocket; the frontend handles display.

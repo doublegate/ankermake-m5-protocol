@@ -6,6 +6,7 @@ import re
 import threading
 import time
 from enum import Enum
+from types import MappingProxyType
 
 import cli.model
 import cli.mqtt
@@ -81,6 +82,9 @@ PAUSE_REASON_LABELS = {
 FILAMENT_RUNOUT_ERROR_CODE = "0xFF01030001"
 FILAMENT_RUNOUT_CONFIRM_WINDOW_SEC = 8.0
 TIMELAPSE_START_PROMPT_BOOT_WINDOW_SEC = 20.0
+# The states in which a print has started on the printer (pre-print, printing or paused).
+_ACTIVE_PRINT_STATES = (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED)
+
 STOP_CONFIRMATION_COMMAND_TYPES = {
     1057,  # Observed firmware stop-complete reply on stored-file jobs
 }
@@ -1425,101 +1429,137 @@ class MqttQueue(Service):
         return client
 
     def _forward_to_ha(self, payload):
-        """Update cached MQTT state and forward relevant data to Home Assistant."""
+        """Update cached MQTT state and forward relevant data to Home Assistant.
+
+        One reader per command type (QUAL-03); each updates the cached state and returns the
+        Home Assistant fields it found.
+        """
         if not isinstance(payload, dict):
             return
 
-        command_type = payload.get("commandType")
-        ha_updates = {}
-
-        # Nozzle temperature (command 1003 = 0x03eb)
-        if command_type == MqttMsgType.ZZ_MQTT_CMD_NOZZLE_TEMP:
-            current_raw = payload.get("currentTemp") if "currentTemp" in payload else payload.get("value")
-            target_raw = payload.get("targetTemp") if "targetTemp" in payload else payload.get("target")
-            current = self._safe_int(current_raw)
-            target = self._safe_int(target_raw)
-            if current is not None:
-                # Temps may come in 1/100th degree units
-                self._nozzle_temp = self._normalize_temp(current)
-                self._nozzle_temp_updated_at = time.time()
-                ha_updates["nozzle_temp"] = self._nozzle_temp
-            if target is not None:
-                self._nozzle_temp_target = self._normalize_temp(target)
-                ha_updates["nozzle_temp_target"] = self._nozzle_temp_target
-
-        # Bed temperature (command 1004 = 0x03ec)
-        elif command_type == MqttMsgType.ZZ_MQTT_CMD_HOTBED_TEMP:
-            current_raw = payload.get("currentTemp") if "currentTemp" in payload else payload.get("value")
-            target_raw = payload.get("targetTemp") if "targetTemp" in payload else payload.get("target")
-            current = self._safe_int(current_raw)
-            target = self._safe_int(target_raw)
-            if current is not None:
-                self._bed_temp = self._normalize_temp(current)
-                ha_updates["bed_temp"] = self._bed_temp
-            if target is not None:
-                self._bed_temp_target = self._normalize_temp(target)
-                ha_updates["bed_temp_target"] = self._bed_temp_target
-
-        # Part cooling fan speed (command 1005 = 0x03ed), reported as percent.
-        elif command_type == MqttMsgType.ZZ_MQTT_CMD_FAN_SPEED:
-            speed_raw = payload.get("value") if "value" in payload else payload.get("speed")
-            speed = self._safe_int(speed_raw)
-            if speed is not None:
-                self._fan_speed = max(0, min(100, speed))
-                ha_updates["fan_speed"] = self._fan_speed
-
-        # Print speed (command 1006 = 0x03ee)
-        elif command_type == MqttMsgType.ZZ_MQTT_CMD_PRINT_SPEED:
-            speed_raw = payload.get("value") if "value" in payload else payload.get("speed")
-            speed = self._safe_int(speed_raw)
-            if speed is not None:
-                ha_updates["print_speed"] = speed
-
-        # Layer info (command 1052 = 0x041c)
-        elif command_type == MqttMsgType.ZZ_MQTT_CMD_MODEL_LAYER:
-            # Layer 0 is a real value, so pick the first key that is present
-            # rather than the first truthy one. total_layer is the GCode-header
-            # override injected by worker_run() and takes precedence.
-            layer = self._first_present(payload, ("value", "layer", "currentLayer"))
-            total_layers = self._first_present(payload, ("total_layer", "totalLayer", "total"))
-            if layer is not None:
-                layer_str = str(layer)
-                if total_layers is not None:
-                    layer_str = f"{layer}/{total_layers}"
-                ha_updates["print_layer"] = layer_str
-
-        # Print schedule / event notify — extract progress, filename, times
-        elif command_type in (
-            MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE,
-            MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY,
-        ):
-            progress = self._extract_progress(payload)
-            if progress is not None:
-                ha_updates["print_progress"] = progress
-
-            filename = self._extract_filename(payload)
-            if filename:
-                ha_updates["print_filename"] = filename
-
-            elapsed = self._extract_time(payload, ("totalTime", "elapsed", "elapsedTime"))
-            remaining = self._extract_time(payload, ("time", "remainTime", "remaining", "remainingTime"))
-            if elapsed is not None:
-                ha_updates["time_elapsed"] = elapsed
-            if remaining is not None:
-                ha_updates["time_remaining"] = remaining
-
-            # Derive print status. "complete" is deliberately not derived from
-            # progress here: the M5 reports 0 -> 100 during pre-print warm-up,
-            # and the finish handler in _handle_notification() publishes it.
-            if self._state == PrintState.PAUSED:
-                ha_updates["print_status"] = "paused"
-            elif self._state in (PrintState.PRE_PRINT, PrintState.PRINTING):
-                ha_updates["print_status"] = "printing"
+        reader = self._ha_reader(payload.get("commandType"))
+        ha_updates = reader(self, payload) if reader else {}
 
         if ha_updates and getattr(self._ha, "enabled", False):
             self._ha_update(**ha_updates)
 
+    @staticmethod
+    def _temp_fields(payload):
+        current_raw = payload.get("currentTemp") if "currentTemp" in payload else payload.get("value")
+        target_raw = payload.get("targetTemp") if "targetTemp" in payload else payload.get("target")
+        return MqttQueue._safe_int(current_raw), MqttQueue._safe_int(target_raw)
+
+    @staticmethod
+    def _speed_field(payload):
+        return MqttQueue._safe_int(payload.get("value") if "value" in payload else payload.get("speed"))
+
+    def _ha_nozzle_temp(self, payload):
+        """Nozzle temperature (command 1003 = 0x03eb)."""
+        ha_updates = {}
+        current, target = self._temp_fields(payload)
+        if current is not None:
+            # Temps may come in 1/100th degree units
+            self._nozzle_temp = self._normalize_temp(current)
+            self._nozzle_temp_updated_at = time.time()
+            ha_updates["nozzle_temp"] = self._nozzle_temp
+        if target is not None:
+            self._nozzle_temp_target = self._normalize_temp(target)
+            ha_updates["nozzle_temp_target"] = self._nozzle_temp_target
+        return ha_updates
+
+    def _ha_bed_temp(self, payload):
+        """Bed temperature (command 1004 = 0x03ec)."""
+        ha_updates = {}
+        current, target = self._temp_fields(payload)
+        if current is not None:
+            self._bed_temp = self._normalize_temp(current)
+            ha_updates["bed_temp"] = self._bed_temp
+        if target is not None:
+            self._bed_temp_target = self._normalize_temp(target)
+            ha_updates["bed_temp_target"] = self._bed_temp_target
+        return ha_updates
+
+    def _ha_fan_speed(self, payload):
+        """Part cooling fan speed (command 1005 = 0x03ed), reported as percent."""
+        speed = self._speed_field(payload)
+        if speed is None:
+            return {}
+        self._fan_speed = max(0, min(100, speed))
+        return {"fan_speed": self._fan_speed}
+
+    def _ha_print_speed(self, payload):
+        """Print speed (command 1006 = 0x03ee)."""
+        speed = self._speed_field(payload)
+        return {} if speed is None else {"print_speed": speed}
+
+    def _ha_layer(self, payload):
+        """Layer info (command 1052 = 0x041c)."""
+        # Layer 0 is a real value, so pick the first key that is present
+        # rather than the first truthy one. total_layer is the GCode-header
+        # override injected by worker_run() and takes precedence.
+        layer = self._first_present(payload, ("value", "layer", "currentLayer"))
+        total_layers = self._first_present(payload, ("total_layer", "totalLayer", "total"))
+        if layer is None:
+            return {}
+        layer_str = str(layer)
+        if total_layers is not None:
+            layer_str = f"{layer}/{total_layers}"
+        return {"print_layer": layer_str}
+
+    def _ha_print_schedule(self, payload):
+        """Print schedule / event notify: progress, file name, times and print status."""
+        ha_updates = {}
+        progress = self._extract_progress(payload)
+        if progress is not None:
+            ha_updates["print_progress"] = progress
+
+        filename = self._extract_filename(payload)
+        if filename:
+            ha_updates["print_filename"] = filename
+
+        elapsed = self._extract_time(payload, ("totalTime", "elapsed", "elapsedTime"))
+        remaining = self._extract_time(payload, ("time", "remainTime", "remaining", "remainingTime"))
+        if elapsed is not None:
+            ha_updates["time_elapsed"] = elapsed
+        if remaining is not None:
+            ha_updates["time_remaining"] = remaining
+
+        # Derive print status. "complete" is deliberately not derived from
+        # progress here: the M5 reports 0 -> 100 during pre-print warm-up,
+        # and the finish handler in _handle_notification() publishes it.
+        if self._state == PrintState.PAUSED:
+            ha_updates["print_status"] = "paused"
+        elif self._state in (PrintState.PRE_PRINT, PrintState.PRINTING):
+            ha_updates["print_status"] = "printing"
+        return ha_updates
+
+    # commandType -> reader for _forward_to_ha(); plain functions, called as reader(self, payload).
+    _HA_READERS = MappingProxyType(
+        {
+            MqttMsgType.ZZ_MQTT_CMD_NOZZLE_TEMP: _ha_nozzle_temp,
+            MqttMsgType.ZZ_MQTT_CMD_HOTBED_TEMP: _ha_bed_temp,
+            MqttMsgType.ZZ_MQTT_CMD_FAN_SPEED: _ha_fan_speed,
+            MqttMsgType.ZZ_MQTT_CMD_PRINT_SPEED: _ha_print_speed,
+            MqttMsgType.ZZ_MQTT_CMD_MODEL_LAYER: _ha_layer,
+            MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE: _ha_print_schedule,
+            MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY: _ha_print_schedule,
+        }
+    )
+
+    @classmethod
+    def _ha_reader(cls, command_type):
+        try:
+            return cls._HA_READERS.get(command_type)
+        except TypeError:  # an unhashable commandType (a list or dict) matches no reader
+            return None
+
     def _handle_notification(self, payload):
+        """Dispatch one printer notification by ``commandType`` (QUAL-03).
+
+        Every message updates the filament state and the preview URL first. Then:
+        ct=1044 (preview / staged file), a firmware stop confirmation, ct=1000 (printer
+        state machine) or ct=1001 (print schedule: progress, task and file name).
+        """
         if not isinstance(payload, dict):
             return
 
@@ -1532,220 +1572,278 @@ class MqttQueue(Service):
         if command_type == MqttMsgType.ZZ_MQTT_CMD_GCODE_FILE_REQUEST.value and payload.get("reply") == 0:
             self._note_stored_file_selection(file_name=payload.get("fileName"))
 
-        # --- commandType 1044: preview image or staged tmpmodel update ---
         if command_type == 1044:
-            file_path = payload.get("filePath", "")
-            if file_path:
-                self._preview_file_path = file_path
-                self._last_filename = os.path.basename(file_path)
-                log.info(f"History: captured filename from ct 1044: {self._last_filename}")
-                if preview_url:
-                    self._cache_stored_file_preview(file_path, preview_url)
-                self._note_stored_file_selection(file_path=file_path, file_name=self._last_filename)
-                if preview_url:
-                    self._history.update_preview_url(
-                        preview_url,
-                        filename=self._last_filename,
-                        task_id=self._last_task_id,
-                    )
-            # If ct=1000 value=1 arrived before ct=1044, record the start now that we have the filename
-            self._complete_deferred_print_start()
-            # Activate print early so Stop sends value=4 (not the prepare-cancel path)
-            # during the G28/calibration window before ct=1000 value=1 arrives.
-            # Only do this for staged tmpmodel paths; source storage previews arrive
-            # during stored-file selection and should not count as an active print yet.
-            if self._is_preprint_preview_path(file_path) and (
-                self._state == PrintState.PREPARING or self.is_preparing_print
-            ):
-                self._state = PrintState.PRE_PRINT
-                self._stop_requested = False
-                if not getattr(self, "_pending_start_marked_at", None):
-                    self._pending_start_marked_at = time.monotonic()
-                log.info("Early print activation via ct 1044")
-            return
+            self._handle_preview_update(payload, preview_url)
+        elif self._is_stop_confirmation(command_type, payload):
+            self._handle_stop_confirmation(payload, command_type)
+        elif command_type == 1000:
+            self._handle_printer_state(payload)
+        elif command_type in (
+            MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE,
+            MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY,
+        ):
+            self._handle_print_schedule(payload, command_type)
 
-        if (
+    def _handle_preview_update(self, payload, preview_url):
+        """ct=1044: a preview image or a staged tmpmodel file for the coming print."""
+        file_path = payload.get("filePath", "")
+        if file_path:
+            self._preview_file_path = file_path
+            self._last_filename = os.path.basename(file_path)
+            log.info(f"History: captured filename from ct 1044: {self._last_filename}")
+            if preview_url:
+                self._cache_stored_file_preview(file_path, preview_url)
+            self._note_stored_file_selection(file_path=file_path, file_name=self._last_filename)
+            if preview_url:
+                self._history.update_preview_url(
+                    preview_url,
+                    filename=self._last_filename,
+                    task_id=self._last_task_id,
+                )
+        # If ct=1000 value=1 arrived before ct=1044, record the start now that we have the filename
+        self._complete_deferred_print_start()
+        # Activate print early so Stop sends value=4 (not the prepare-cancel path)
+        # during the G28/calibration window before ct=1000 value=1 arrives.
+        # Only do this for staged tmpmodel paths; source storage previews arrive
+        # during stored-file selection and should not count as an active print yet.
+        if self._is_preprint_preview_path(file_path) and (
+            self._state == PrintState.PREPARING or self.is_preparing_print
+        ):
+            self._state = PrintState.PRE_PRINT
+            self._stop_requested = False
+            if not getattr(self, "_pending_start_marked_at", None):
+                self._pending_start_marked_at = time.monotonic()
+            log.info("Early print activation via ct 1044")
+
+    def _is_stop_confirmation(self, command_type, payload):
+        return (
             command_type in STOP_CONFIRMATION_COMMAND_TYPES
             and payload.get("reply") == 0
             and self._stop_requested
             and self._state in (PrintState.PREPARING, PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED)
+        )
+
+    def _handle_stop_confirmation(self, payload, command_type):
+        log.info(
+            "History: print cancelled (firmware stop confirmation %s), filename=%r",
+            command_type,
+            self._last_filename,
+        )
+        self._record_failure(payload, self._last_progress or 0, "cancelled")
+        self._reset_print_state()
+
+    def _handle_printer_state(self, payload):
+        """ct=1000: printer state machine transitions (value 0 idle, 1 printing, 2 paused,
+        3 resumed, 8 prepare/abort)."""
+        value = payload.get("value")
+        # Snapshot the previous state before mutating it so transitions like
+        # prepare(8) -> idle(0) can still be classified correctly.
+        was_preparing_print = self.is_preparing_print
+        was_pending_start = self._state == PrintState.PREPARING
+        stop_was_requested = self._stop_requested
+        previous_state = self._state
+        self._last_state_value = value
+        if value == 1:
+            self._on_state_printing(payload, previous_state, was_preparing_print, was_pending_start)
+        elif value == 2:
+            if self._state == PrintState.PRINTING:
+                self._on_state_paused()
+        elif value == 3:
+            if self._state == PrintState.PAUSED and self._transition_from_paused_to_printing():
+                log.info("Print resumed (ct 1000 value=3)")
+        elif value == 0:
+            if self._state in _ACTIVE_PRINT_STATES or was_preparing_print or was_pending_start:
+                self._on_state_idle(payload)
+        elif value == 8:
+            self._on_state_eight(payload)
+        log.debug(
+            "Printer state trace: ct=1000 value=%r (%s) internal=%s->%s "
+            "stop_requested=%s pending_start=%s preparing=%s",
+            value,
+            self._print_state_value_label(value),
+            previous_state.value,
+            self._state.value,
+            stop_was_requested,
+            was_pending_start,
+            was_preparing_print,
+        )
+
+    def _on_state_printing(self, payload, previous_state, was_preparing_print, was_pending_start):
+        """ct=1000 value=1: a resume while paused, else a print (re)starting."""
+        if self._state == PrintState.PAUSED:
+            if self._transition_from_paused_to_printing():
+                log.info("Print resumed (ct 1000 value=1)")
+        elif (
+            previous_state == PrintState.IDLE
+            and not self._last_filename
+            and not self._last_task_id
+            and not was_preparing_print
+            and not was_pending_start
+            and getattr(self, "_recent_completion_at", 0.0)
+            and (time.monotonic() - getattr(self, "_recent_completion_at", 0.0)) <= RECENT_COMPLETION_GUARD_SEC
         ):
+            if not getattr(self, "_recent_completion_bare_state_logged", False):
+                log.info("Ignoring bare ct 1000 value=1 immediately after print completion")
+                self._recent_completion_bare_state_logged = True
+        else:
+            self._transition_to_active(payload, progress=0)
+
+    def _on_state_paused(self):
+        """ct=1000 value=2 while printing."""
+        if self._has_recent_filament_runout_pending() and getattr(self, "_filament_issue", None) != "runout":
+            self._mark_filament_runout()
+        self._state = PrintState.PAUSED
+        if getattr(self, "_filament_issue", None) == "runout":
+            self._pause_reason = "filament_runout"
+        self._sync_timelapse_capture_pause()
+        self._ha_update(print_status="paused")
+        log.info("Print paused (ct 1000 value=2)")
+
+    def _on_state_idle(self, payload):
+        """ct=1000 value=0 after an active print or a pending start: finished or cancelled."""
+        if self._state in _ACTIVE_PRINT_STATES:
+            if self._stop_requested:
+                # Print was cancelled via stop command
+                log.info(f"History: print cancelled (ct 1000 value=0 after stop), filename={self._last_filename!r}")
+                self._record_failure(payload, self._last_progress or 0, "cancelled")
+            else:
+                # Print ended normally
+                log.info(f"History: print finished (ct 1000 value=0), filename={self._last_filename!r}")
+                self._record_completed_print(payload, notify_first=False)
+        elif self._stop_requested:
+            # Pre-print setup or a queued start was cancelled before the print became active.
+            log.info(f"History: pre-print start cancelled, filename={self._last_filename!r}")
+            self._record_failure(payload, self._last_progress or 0, "cancelled")
+        else:
+            log.info("Pending print start ended without an active print; resetting state")
+        self._reset_print_state()
+
+    def _on_state_eight(self, payload):
+        """ct=1000 value=8: an abort while printing; normal during pre-print and prepare."""
+        if self._state == PrintState.PRE_PRINT:
+            # value=8 during G28/calibration is normal pre-print state, not a real abort
             log.info(
-                "History: print cancelled (firmware stop confirmation %s), filename=%r",
-                command_type,
+                "History: ignoring pre-print state 8 (not a real abort yet), filename=%r",
                 self._last_filename,
             )
-            self._record_failure(payload, self._last_progress or 0, "cancelled")
-            self._reset_print_state()
-            return
-
-        # --- commandType 1000: printer state machine transitions ---
-        if command_type == 1000:
-            value = payload.get("value")
-            # Snapshot the previous state before mutating it so transitions like
-            # prepare(8) -> idle(0) can still be classified correctly.
-            was_preparing_print = self.is_preparing_print
-            was_pending_start = self._state == PrintState.PREPARING
-            stop_was_requested = self._stop_requested
-            previous_state = self._state
-            self._last_state_value = value
-            if value == 1 and self._state == PrintState.PAUSED:
-                if self._transition_from_paused_to_printing():
-                    log.info("Print resumed (ct 1000 value=1)")
-            elif value == 1:
-                if (
-                    previous_state == PrintState.IDLE
-                    and not self._last_filename
-                    and not self._last_task_id
-                    and not was_preparing_print
-                    and not was_pending_start
-                    and getattr(self, "_recent_completion_at", 0.0)
-                    and (time.monotonic() - getattr(self, "_recent_completion_at", 0.0)) <= RECENT_COMPLETION_GUARD_SEC
-                ):
-                    if not getattr(self, "_recent_completion_bare_state_logged", False):
-                        log.info("Ignoring bare ct 1000 value=1 immediately after print completion")
-                        self._recent_completion_bare_state_logged = True
-                else:
-                    self._transition_to_active(payload, progress=0)
-            elif value == 2 and self._state == PrintState.PRINTING:
-                if self._has_recent_filament_runout_pending() and getattr(self, "_filament_issue", None) != "runout":
-                    self._mark_filament_runout()
-                self._state = PrintState.PAUSED
-                if getattr(self, "_filament_issue", None) == "runout":
-                    self._pause_reason = "filament_runout"
-                self._sync_timelapse_capture_pause()
-                self._ha_update(print_status="paused")
-                log.info("Print paused (ct 1000 value=2)")
-            elif value == 3 and self._state == PrintState.PAUSED:
-                if self._transition_from_paused_to_printing():
-                    log.info("Print resumed (ct 1000 value=3)")
-            elif value == 0 and (
-                self._state in (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED)
-                or was_preparing_print
-                or was_pending_start
-            ):
-                if self._state in (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED):
-                    if self._stop_requested:
-                        # Print was cancelled via stop command
-                        log.info(
-                            f"History: print cancelled (ct 1000 value=0 after stop), filename={self._last_filename!r}"
-                        )
-                        self._record_failure(payload, self._last_progress or 0, "cancelled")
-                    else:
-                        # Print ended normally
-                        log.info(f"History: print finished (ct 1000 value=0), filename={self._last_filename!r}")
-                        self._record_print_complete_alert()
-                        self._remember_recent_completion()
-                        self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
-                        if self._timelapse:
-                            self._timelapse.finish_capture(final=True)
-                        self._ha_update(print_status="complete", print_progress=100)
-                        self._send_event(
-                            EVENT_PRINT_FINISHED,
-                            self._build_payload(payload, 100),
-                            include_image=True,
-                        )
-                elif self._stop_requested:
-                    # Pre-print setup or a queued start was cancelled before the print became active.
-                    log.info(f"History: pre-print start cancelled, filename={self._last_filename!r}")
-                    self._record_failure(payload, self._last_progress or 0, "cancelled")
-                else:
-                    log.info("Pending print start ended without an active print; resetting state")
-                self._reset_print_state()
-            elif value == 8 and self._state in (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED):
-                if self._state == PrintState.PRE_PRINT:
-                    # value=8 during G28/calibration is normal pre-print state, not a real abort
-                    log.info(
-                        "History: ignoring pre-print state 8 (not a real abort yet), filename=%r",
-                        self._last_filename,
-                    )
-                else:
-                    log.info(
-                        "History: print aborted (ct 1000 value=8), filename=%r",
-                        self._last_filename,
-                    )
-                    self._record_failure(payload, self._last_progress or 0, "aborted")
-                    self._reset_print_state()
-            elif value == 8:
-                if self._state == PrintState.PREPARING:
-                    if not getattr(self, "_pending_prepare_state_logged", False):
-                        log.info("Pending print start entered firmware prepare state (ct 1000 value=8)")
-                        self._pending_prepare_state_logged = True
-                else:
-                    self._state = PrintState.IDLE
-            log.debug(
-                "Printer state trace: ct=1000 value=%r (%s) internal=%s->%s "
-                "stop_requested=%s pending_start=%s preparing=%s",
-                value,
-                self._print_state_value_label(value),
-                previous_state.value,
-                self._state.value,
-                stop_was_requested,
-                was_pending_start,
-                was_preparing_print,
+        elif self._state in (PrintState.PRINTING, PrintState.PAUSED):
+            log.info(
+                "History: print aborted (ct 1000 value=8), filename=%r",
+                self._last_filename,
             )
-            return
+            self._record_failure(payload, self._last_progress or 0, "aborted")
+            self._reset_print_state()
+        elif self._state == PrintState.PREPARING:
+            if not getattr(self, "_pending_prepare_state_logged", False):
+                log.info("Pending print start entered firmware prepare state (ct 1000 value=8)")
+                self._pending_prepare_state_logged = True
+        else:
+            self._state = PrintState.IDLE
 
-        if command_type not in (
-            MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE,
-            MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY,
-        ):
-            return
-
-        progress = self._extract_progress(payload)
+    def _handle_print_schedule(self, payload, command_type):
+        """ct=1001: progress, task id and file name of the running print."""
+        progress = self._clamped_progress(payload)
         if progress is None:
             return
-        if progress < 0:
-            progress = 0
-        if progress > 100:
-            progress = 100
 
         prev_task_id = self._last_task_id
         prev_filename = self._last_filename
 
         task_id = self._extract_task_id(payload)
         incoming_filename = self._extract_filename(payload)
-        if (
+        if self._is_stale_post_completion_update(task_id, incoming_filename):
+            return
+        if task_id:
+            task_id = self._reconcile_task_id(task_id, progress)
+
+        filename = incoming_filename
+        if filename:
+            filename = self._reconcile_filename(filename, progress, command_type)
+
+        self._enter_preprint_from_schedule(command_type, filename, progress)
+
+        if self._is_progress_restart(progress, task_id, filename, prev_task_id, prev_filename):
+            self._reset_print_state()
+
+        failure_reason = self._extract_failure_reason(payload)
+        if failure_reason and self._state == PrintState.PRINTING and not self._failure_sent:
+            self._record_failure(payload, progress, failure_reason)
+            return
+
+        if 0 < progress < 100 and self._state not in _ACTIVE_PRINT_STATES:
+            self._transition_to_active(payload, progress, filename=filename)
+
+        if self._state == PrintState.PRINTING and self._status_text_says_finished(payload):
+            self._finish_from_progress(payload)
+            return
+
+        self._track_progress_completion(payload, progress)
+        self._emit_progress(payload, progress)
+        self._last_progress = progress
+
+    def _clamped_progress(self, payload):
+        progress = self._extract_progress(payload)
+        if progress is None:
+            return None
+        return min(max(progress, 0), 100)
+
+    def _is_progress_restart(self, progress, task_id, filename, prev_task_id, prev_filename):
+        """Progress fell back to <= 1 % for a different task and file: a new print began."""
+        if not (self._last_progress is not None and progress < self._last_progress and progress <= 1):
+            return False
+        same_task = task_id and prev_task_id and task_id == prev_task_id
+        same_file = filename and prev_filename and filename == prev_filename
+        return not (same_task or same_file)
+
+    def _is_stale_post_completion_update(self, task_id, filename):
+        """A late progress message of the print that just completed, while idle."""
+        if not (
             task_id
             and self._state == PrintState.IDLE
             and not self.has_pending_print_start
             and not self.is_preparing_print
-            and self._recent_completion_matches(task_id=task_id, filename=incoming_filename)
+            and self._recent_completion_matches(task_id=task_id, filename=filename)
         ):
-            if not getattr(self, "_recent_completion_stale_update_logged", False):
-                log.info(
-                    "Ignoring stale post-completion update for task_id=%s filename=%r",
-                    task_id,
-                    incoming_filename,
-                )
-                self._recent_completion_stale_update_logged = True
-            return
-        if task_id:
-            if self._last_task_id and task_id != self._last_task_id and self._state == PrintState.PRINTING:
-                if progress <= 1:
-                    self._reset_print_state()
-                    self._last_task_id = task_id
-                else:
-                    task_id = self._last_task_id
-            else:
+            return False
+        if not getattr(self, "_recent_completion_stale_update_logged", False):
+            log.info(
+                "Ignoring stale post-completion update for task_id=%s filename=%r",
+                task_id,
+                filename,
+            )
+            self._recent_completion_stale_update_logged = True
+        return True
+
+    def _reconcile_task_id(self, task_id, progress):
+        """A new task id while printing starts a new print only at progress <= 1."""
+        if self._last_task_id and task_id != self._last_task_id and self._state == PrintState.PRINTING:
+            if progress <= 1:
+                self._reset_print_state()
                 self._last_task_id = task_id
+                return task_id
+            return self._last_task_id
+        self._last_task_id = task_id
+        return task_id
 
-        filename = incoming_filename
-        if filename:
-            if command_type == MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE:
-                self._last_print_schedule_filename = filename
-                self._last_print_schedule_seen_at = time.monotonic()
-            if self._last_filename and filename != self._last_filename and self._state == PrintState.PRINTING:
-                if progress <= 1:
-                    self._reset_print_state()
-                    self._last_filename = filename
-                else:
-                    filename = self._last_filename
-            else:
+    def _reconcile_filename(self, filename, progress, command_type):
+        """A new file name while printing starts a new print only at progress <= 1."""
+        if command_type == MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE:
+            self._last_print_schedule_filename = filename
+            self._last_print_schedule_seen_at = time.monotonic()
+        if self._last_filename and filename != self._last_filename and self._state == PrintState.PRINTING:
+            if progress <= 1:
+                self._reset_print_state()
                 self._last_filename = filename
-                self._infer_filament_type_from_filename(filename)
-            self._complete_deferred_print_start()
+            else:
+                filename = self._last_filename
+        else:
+            self._last_filename = filename
+            self._infer_filament_type_from_filename(filename)
+        self._complete_deferred_print_start()
+        return filename
 
+    def _enter_preprint_from_schedule(self, command_type, filename, progress):
+        """A stored-file start enters pre-print when the schedule names its file at 0 %."""
         pending_name = os.path.basename(self._pending_stored_file_path) if self._pending_stored_file_path else None
         if (
             command_type == MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE
@@ -1758,40 +1856,12 @@ class MqttQueue(Service):
             self._stop_requested = False
             log.info("Stored file start entered pre-print state via print schedule for %r", filename)
 
-        if self._last_progress is not None and progress < self._last_progress and progress <= 1:
-            same_task = task_id and prev_task_id and task_id == prev_task_id
-            same_file = filename and prev_filename and filename == prev_filename
-            if not (same_task or same_file):
-                self._reset_print_state()
-
-        failure_reason = self._extract_failure_reason(payload)
-        if failure_reason and self._state == PrintState.PRINTING and not self._failure_sent:
-            self._record_failure(payload, progress, failure_reason)
-            return
-
-        if 0 < progress < 100 and self._state not in (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED):
-            self._transition_to_active(payload, progress, filename=filename)
-
+    def _status_text_says_finished(self, payload):
         status_text = self._extract_status_text(payload)
-        if (
-            self._state == PrintState.PRINTING
-            and status_text
-            and any(word in status_text for word in ("finish", "complete", "done"))
-        ):
-            self._record_print_complete_alert()
-            self._send_event(
-                EVENT_PRINT_FINISHED,
-                self._build_payload(payload, 100),
-                include_image=True,
-            )
-            self._remember_recent_completion()
-            self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
-            if self._timelapse:
-                self._timelapse.finish_capture(final=True)
-            self._ha_update(print_status="complete", print_progress=100)
-            self._reset_print_state()
-            return
+        return bool(status_text) and any(word in status_text for word in ("finish", "complete", "done"))
 
+    def _track_progress_completion(self, payload, progress):
+        """Arm the grace timer at 100 %, or disarm it when progress drops back."""
         if self._state == PrintState.PRINTING and progress >= 100:
             # Don't finish yet: this may be the end of the pre-print phase.
             # worker_run() finalises it after PROGRESS_COMPLETE_GRACE_SEC unless
@@ -1816,22 +1886,32 @@ class MqttQueue(Service):
             self._pending_progress_completion = None
             self._last_progress_bucket = None
 
-        self._emit_progress(payload, progress)
-        self._last_progress = progress
-
-    def _finish_from_progress(self, payload):
-        """Record a finish that was signalled only by progress reaching 100."""
+    def _record_completed_print(self, payload, *, notify_first):
+        """Alert, notification, recent-completion guard, history, timelapse and HA for a
+        completed print. The order of the notification is kept as it was per path: the
+        progress and status paths notify first, ct=1000 value=0 notifies last (after the
+        timelapse capture has finished)."""
         self._record_print_complete_alert()
-        self._send_event(
-            EVENT_PRINT_FINISHED,
-            self._build_payload(payload, 100),
-            include_image=True,
-        )
+        if notify_first:
+            self._send_print_finished_event(payload)
         self._remember_recent_completion()
         self._history.record_finish(filename=self._last_filename, task_id=self._last_task_id)
         if self._timelapse:
             self._timelapse.finish_capture(final=True)
         self._ha_update(print_status="complete", print_progress=100)
+        if not notify_first:
+            self._send_print_finished_event(payload)
+
+    def _send_print_finished_event(self, payload):
+        self._send_event(
+            EVENT_PRINT_FINISHED,
+            self._build_payload(payload, 100),
+            include_image=True,
+        )
+
+    def _finish_from_progress(self, payload):
+        """Record a finish that was signalled only by progress reaching 100."""
+        self._record_completed_print(payload, notify_first=True)
         self._reset_print_state()
 
     def _check_pending_progress_completion(self, now=None):
