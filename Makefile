@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
-.PHONY: update diff test check lint coverage install-tools bundle-linux clean lock lock-check
+.PHONY: update diff test check lint coverage install-tools bundle-linux clean lock lock-check env-docs
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
@@ -32,6 +32,12 @@ COVERAGE_FLOOR ?= 83
 coverage:
 	@$(PYTHON) -m coverage run -m pytest -q
 	@$(PYTHON) -m coverage report --fail-under=$(COVERAGE_FLOOR)
+
+# The environment-variable reference (docs/agents/configuration.md) and the README table are
+# generated from cli/env_registry.py; tests/test_env_registry.py fails when they are stale.
+# .env.example: python3 scripts/gen_env_docs.py --write-env-example
+env-docs:
+	@$(PYTHON) scripts/gen_env_docs.py
 
 bundle-linux:
 	@$(PYINSTALLER) --noconfirm --clean packaging/pyinstaller/ankerctl.spec

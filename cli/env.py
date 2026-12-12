@@ -9,8 +9,9 @@ turn a request into an HTTP 500. Warnings name the variable and the rejected val
 a secret through a reader that can warn (use ``env_str``).
 
 Each reader takes an optional ``env`` mapping (default ``os.environ``) so callers and tests can
-pass their own. To add a variable, call the reader for its type where it is used and add a row
-to ``tests/test_env_variables.py``.
+pass their own. To add a variable, call the reader for its type where it is used, add a row
+to ``tests/test_env_variables.py`` and an entry to ``cli/env_registry.py`` (which generates the
+documentation: ``make env-docs``).
 """
 
 import logging
