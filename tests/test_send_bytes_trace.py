@@ -120,6 +120,9 @@ def run(monkeypatch, caplog):
         monkeypatch.setattr(filetransfer.cli.pppp, "pppp_send_file", pppp_send_file)
         monkeypatch.setattr(filetransfer, "reserve_session", lambda index: contextlib.nullcontext())
         monkeypatch.setattr(filetransfer.uuid, "uuid4", lambda: SimpleNamespace(hex="abc123"))
+        # A fixed clock: progress throttling compares against 0.0 at first, so a small
+        # monotonic value (a freshly booted CI runner) would throttle the first update too.
+        monkeypatch.setattr(filetransfer.time, "monotonic", lambda: 1_000_000.0)
         monkeypatch.setitem(app.config, "config", Cfg())
         monkeypatch.setitem(app.config, "pppp_dump", None)
         monkeypatch.setitem(app.config, "printer_index", 4)
