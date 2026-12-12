@@ -982,6 +982,10 @@ def config_remove_password(env):
     log.info("API key removed. Authentication disabled.")
 
 
+# The --server choices; web/server.py's SERVER_CHOICES (kept here so `--help` does not import web).
+WEB_SERVER_CHOICES = ("auto", "gunicorn", "werkzeug")
+
+
 @main.group("webserver", help="Built-in webserver support")
 @pass_env
 def webserver(env):
@@ -991,9 +995,33 @@ def webserver(env):
 @webserver.command("run", help="Run ankerctl webserver")
 @click.option("--host", default="127.0.0.1", envvar="FLASK_HOST", help="Network interface to bind to")
 @click.option("--port", default=4470, envvar="FLASK_PORT", help="Port to bind to")
+@click.option(
+    "--server",
+    type=click.Choice(WEB_SERVER_CHOICES, case_sensitive=False),
+    default="auto",
+    show_default=True,
+    envvar="ANKERCTL_WEB_SERVER",
+    help="HTTP server: gunicorn (production), werkzeug (Flask's development server), "
+    "or auto (gunicorn where installed, except on Windows)",
+)
+@click.option(
+    "--threads",
+    type=click.IntRange(min=8, max=512),
+    default=None,
+    envvar="ANKERCTL_WEB_THREADS",
+    help="gunicorn request threads; each websocket or camera stream holds one [default: 32]",
+)
 @pass_env
-def webserver_run(env, host, port):
+def webserver_run(env, host, port, server, threads):
     import web
+    from web import server as web_server
+
+    try:
+        chosen = web_server.resolve_server(server)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--server") from exc
+    if chosen == "werkzeug" and server.lower() == "auto":
+        log.info("gunicorn is not available here: running Flask's development server")
 
     kwargs = {
         "pppp_dump": env.pppp_dump,
@@ -1007,6 +1035,8 @@ def webserver_run(env, host, port):
         host,
         port,
         env.insecure,
+        server=chosen,
+        threads=threads,
         **kwargs,
     )
 

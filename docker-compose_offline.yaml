@@ -43,17 +43,15 @@ services:
     build: .
     container_name: ankerctl
     restart: unless-stopped
-    # Hardening: no privilege gain after start; only the capabilities the entrypoint needs to
-    # reach and fix volume ownership (DAC_READ_SEARCH, CHOWN) and drop to the ankerctl user.
+    # Hardening: the image starts as the ankerctl user, with no privilege gain after start and
+    # no Linux capabilities at all. Volumes from an older setup owned by another UID: add
+    #   user: "0:0"
+    # and cap_add CHOWN, DAC_READ_SEARCH, SETUID, SETGID for one start; the entrypoint then
+    # gives the volumes to ankerctl and drops to it (documentation/install-from-docker.md).
     security_opt:
           - no-new-privileges:true
     cap_drop:
           - ALL
-    cap_add:
-          - CHOWN
-          - SETUID
-          - SETGID
-          - DAC_READ_SEARCH
     network_mode: host
     depends_on:
       mosquitto-anker:

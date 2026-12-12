@@ -62,6 +62,8 @@ ones below are supported.
 | `FLASK_PORT` | `4470` | Web server port. |
 | `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. A placeholder here would be a published signing key, so the template leaves it unset. |
 | `UPLOAD_MAX_MB` | `512` | Largest accepted upload, in MB (minimum 1). |
+| `ANKERCTL_WEB_SERVER` | `auto` | HTTP server for `webserver run` (same as `--server`): `gunicorn` (production: one process, a bounded thread pool, graceful SIGTERM), `werkzeug` (Flask's development server) or `auto` (gunicorn where installed, except on Windows). |
+| `ANKERCTL_WEB_THREADS` | `32` | gunicorn's request threads (same as `--threads`, 8 to 512). Each open websocket or camera stream holds one; a browser tab holds five. |
 | `UPLOAD_MAX_FORM_MEMORY_KB` | `512` | Largest form field kept in memory, in KB (minimum 1). |
 | `UPLOAD_MAX_FORM_PARTS` | `20` | Most parts accepted in a multipart form (minimum 1). |
 

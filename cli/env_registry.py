@@ -108,6 +108,21 @@ ENV_VARS = (
         "Largest accepted upload, in MB (minimum 1).",
         common=True,
     ),
+    EnvVar(
+        "ANKERCTL_WEB_SERVER",
+        SERVER,
+        "auto",
+        "HTTP server for `webserver run` (same as `--server`): `gunicorn` (production: one process, "
+        "a bounded thread pool, graceful SIGTERM), `werkzeug` (Flask's development server) or `auto` "
+        "(gunicorn where installed, except on Windows).",
+    ),
+    EnvVar(
+        "ANKERCTL_WEB_THREADS",
+        SERVER,
+        "32",
+        "gunicorn's request threads (same as `--threads`, 8 to 512). Each open websocket or camera "
+        "stream holds one; a browser tab holds five.",
+    ),
     EnvVar("UPLOAD_MAX_FORM_MEMORY_KB", SERVER, "512", "Largest form field kept in memory, in KB (minimum 1)."),
     EnvVar("UPLOAD_MAX_FORM_PARTS", SERVER, "20", "Most parts accepted in a multipart form (minimum 1)."),
     # --- Security and sessions ---

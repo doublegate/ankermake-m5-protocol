@@ -17,6 +17,10 @@ _START_FAILURE_REPEAT_NOTICE_SECONDS = 10.0
 _START_FAILURE_REPEAT_NOTICE_COUNT = 5
 _REPLACE_SERVICE_STOP_TIMEOUT_SECONDS = 5.0
 _REPLACE_SERVICE_JOIN_TIMEOUT_SECONDS = 1.0
+# Upper bound for stopping every service on SIGTERM/SIGINT or at exit (OPS-03). Below the web
+# server's graceful timeout (web/server.py) and the systemd unit's TimeoutStopSec, so a stuck
+# service is reported instead of the process being killed in the middle of the shutdown.
+SHUTDOWN_TIMEOUT_SECONDS = 10.0
 # How often a quiet stream() checks whether its consumer is still there.
 _STREAM_POLL_SEC = 1.0
 
@@ -160,14 +164,21 @@ class Service(Thread):
                 self.start()
                 self.await_ready()
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout: float | None = None) -> None:
+        """Stop the worker and end the thread. With ``timeout`` (seconds) the wait is bounded:
+        a worker still stopping then is left to finish on its own (the thread is a daemon)."""
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+
+        def remaining() -> float | None:
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
         if self.state != RunState.Stopped:
             self.stop()
-            self.await_stopped()
+            self.await_stopped(timeout=remaining())
 
         self.running = False
         self._event.set()
-        return self.join()
+        return self.join(remaining())
 
     def idle(self, timeout: float | None = None) -> None:
         if self._event.wait(timeout=timeout):
@@ -492,6 +503,9 @@ class ServiceManager:
         self.shutting_down = False
         # S-3: RLock for nested borrow() calls (e.g. a service borrowing another)
         self._lock = RLock()
+        # atexit() runs once: on SIGTERM/SIGINT (web/server.py) and again at interpreter exit.
+        self._shutdown_lock = Lock()
+        self._shutdown_done = Event()
         atexit.register(self.atexit)
 
     def __iter__(self):
@@ -500,8 +514,31 @@ class ServiceManager:
     def __contains__(self, name):
         return name in self.svcs
 
-    def atexit(self) -> None:
-        self.shutting_down = True
+    def atexit(self, timeout: float | None = SHUTDOWN_TIMEOUT_SECONDS) -> None:
+        """Stop every service, PPPP last (OPS-03).
+
+        Called on SIGTERM/SIGINT by the web server and registered with ``atexit``. It runs once:
+        a later call waits for the first one to finish (at most ``timeout``) and returns. The whole
+        shutdown is bounded by ``timeout`` seconds (None: no bound); a service that has not stopped
+        by then is logged and left to the process exit, as its thread is a daemon.
+        """
+        with self._shutdown_lock:
+            first = not self.shutting_down
+            self.shutting_down = True
+        if not first:
+            self._shutdown_done.wait(timeout)
+            return
+        try:
+            self._shutdown(timeout)
+        finally:
+            self._shutdown_done.set()
+
+    def _shutdown(self, timeout: float | None) -> None:
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+
+        def remaining() -> float | None:
+            return None if deadline is None else max(0.0, deadline - time.monotonic())
+
         log.debug("ServiceManager: Shutting down threads..")
         self.dump()
 
@@ -530,14 +567,20 @@ class ServiceManager:
         log.debug("ServiceManager: Waiting for threads to stop..")
         self.dump()
         for name in ordered_names:
-            self.svcs[name].await_stopped()
+            self.svcs[name].await_stopped(timeout=remaining())
 
         log.debug("ServiceManager: Cleaning up threads..")
         self.dump()
         for name in ordered_names:
-            self.svcs[name].shutdown()
+            self.svcs[name].shutdown(timeout=remaining())
 
-        log.info("ServiceManager: Shutdown complete")
+        lingering = [name for name in ordered_names if getattr(self.svcs[name], "is_alive", lambda: False)()]
+        if lingering:
+            log.warning(
+                f"ServiceManager: Shutdown timed out after {timeout:g} s; still stopping: {', '.join(lingering)}"
+            )
+        else:
+            log.info("ServiceManager: Shutdown complete")
 
     def dump(self) -> None:
         log.debug("Service state")

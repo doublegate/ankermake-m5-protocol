@@ -45,7 +45,23 @@ All persistent data (printer config, print history, timelapse videos, logs) is s
 
 ## Network Note
 
-This addon runs with `host_network: true`. This is not optional — the PPPP protocol used for LAN communication with the printer uses asymmetric UDP (the printer replies to a different port than the one it receives on). Docker bridge networking breaks this handshake. Host networking is the only reliable solution, and is the same requirement as the standalone Docker deployment.
+This addon runs with `host_network: true`. This is not optional — the PPPP protocol used for LAN communication with the printer uses asymmetric UDP (the printer replies to a different port than the one it receives on), and the printer is found by UDP broadcast. Docker bridge networking breaks both. Host networking is the only reliable solution, and is the same requirement as the standalone Docker deployment. It also means discovery does not depend on the Supervisor's multicast plugin, which [is being deprecated](https://contributors.home-assistant.io/blog/2026/11/17/multicast-plugin-deprecation/).
+
+With `flask_host` at `0.0.0.0` and no `ankerctl_api_key`, anything on your network can control the printer; the log warns about this at startup. Set an API key.
+
+## Privileges
+
+Since 1.17.0 the app asks for no extra privileges:
+
+- No `full_access` (it gave the container every host device, and set the app's security rating to 1). Earlier versions requested it for UDP discovery, which host networking already allows.
+- No `privileged` capabilities. ankerctl opens ordinary UDP and TCP sockets only (no raw or packet sockets) and the image has no file capabilities, so it also runs with the Supervisor's reduced default set without `NET_RAW`, `MKNOD`, `AUDIT_WRITE` and `SETFCAP` ([Supervisor 2026.12 for new installs, all installs by 2027.05](https://contributors.home-assistant.io/blog/2026/11/06/apps-fewer-default-capabilities/)). CI checks this by running the app image with those four dropped.
+- AppArmor stays enabled. The start script runs as root only to prepare `/data`, then ankerctl runs as the unprivileged `ankerctl` user. It changes ownership only for files under `/data` that `ankerctl` does not own yet (it used to `chown -R` everything on every start), and leaves `options.json`, which holds your option secrets, to root.
+
+Upgrading keeps your options and data: the option names and `/data` layout are unchanged. If printer discovery stops working after the upgrade, report it as an issue with the app log.
+
+## Image
+
+The app image is `ghcr.io/doublegate/ankermake-m5-protocol-ha`, one multi-arch name (no `{arch}` prefix), built by the fork's release workflow with Docker BuildKit from the same release's `ghcr.io/doublegate/ankermake-m5-protocol` image; there is no `build.yaml` and no legacy Home Assistant builder ([builder migration](https://contributors.home-assistant.io/blog/2026/04/02/builder-migration/)). A local build without `--build-arg BUILD_FROM=...` starts from the released image of the version in `config.yaml`, never `:latest`. A pre-release never changes the version in `config.yaml`, so the stable channel only sees final releases.
 
 ## HA Sidebar Access
 

@@ -1,0 +1,18 @@
+# logrotate for ankerctl's log files (install as /etc/logrotate.d/ankerctl).
+#
+# Only needed with ANKERCTL_LOG_DIR=/var/log/ankerctl. Without it ankerctl logs to stderr, which
+# systemd sends to the journal; on an SD card that is the better choice (no second copy on flash).
+#
+# ankerctl keeps its log files open and has no signal to reopen them, so the files are copied and
+# then truncated in place (copytruncate): a few lines written during the copy can be lost.
+/var/log/ankerctl/*.log {
+    su ankerctl ankerctl
+    weekly
+    maxsize 10M
+    rotate 4
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
