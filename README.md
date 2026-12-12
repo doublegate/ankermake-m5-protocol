@@ -32,8 +32,8 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.15.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.15.0): performance on a Pi 3B: PPPP packets at half the CPU, no retransmission burst after a stall, history pages in constant time, no config reads per request, one camera transcode for every viewer, a Pi-friendly timelapse encoder; the web footer shows the version |
-| **Previous release** | [v1.14.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.14.0): **Python 3.13+**, locked dependencies, armv7 CI, current front-end libraries, a hardened container, BUG-19/BUG-21 fixes, single-use internal video tokens; validated on the reference Pi with a soak and a print day |
+| **Latest release** | [v1.16.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.16.0): code quality and structure, no intended behaviour change: `web/__init__.py` (7,187 lines) split into blueprints and a service layer, the web UI's JavaScript in ES modules with one fetch helper, ruff clean and blocking, an 83% coverage floor, mypy on the public interfaces, one registry of the 76 environment variables generating their docs; small fixes (timelapse snapshots honour `--port`, NaN progress) |
+| **Previous release** | [v1.15.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.15.0): performance on a Pi 3B: PPPP packets at half the CPU, no retransmission burst after a stall, history pages in constant time, no config reads per request, one camera transcode for every viewer, a Pi-friendly timelapse encoder; the web footer shows the version |
 | **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). Release candidates for the next release are built on a `dev/v1.x` branch that merges into `main` at release |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
@@ -45,7 +45,9 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | v1.12.0 | Security and correctness, with coordinated disclosure to upstream |
 | v1.13.0 | Cloud safety net: export, restore and manual configuration |
 | v1.14.0 | Modernization: Python 3.13+, `requirements.lock`, armv7 CI, current front-end libraries, a hardened container |
-| v1.15.0 to v1.21.0 | Performance, code quality, operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
+| v1.15.0 | Performance on a Pi 3B: PPPP hot path, history pages, one camera transcode, a Pi-friendly timelapse encoder |
+| v1.16.0 | Code quality and structure: blueprints and a service layer, ES modules, blocking lint, coverage floor, type checking |
+| v1.17.0 to v1.21.0 | Operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
 | v2.0.0 | Breaking changes, with a migration guide |
 | v2.x to v3.0.0 | An API-first backend, Home Assistant (HACS), camera work, and a new web portal (provisional) |
 
