@@ -1,5 +1,5 @@
 // Active-printer selection: the printer index query helpers and the navbar printer selector.
-import { httpErrorMessage } from "./util.js";
+import { apiFetch } from "./http.js";
 
 export function getActivePrinterIndex() {
     const raw = document.body ? document.body.dataset.activePrinterIndex : null;
@@ -54,24 +54,10 @@ export function init() {
 
             if (!confirm("Switch printer? Camera / PPPP connections may reconnect.")) return;
 
-            fetch("/api/printers/active", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ index: newIndex }),
-            })
-                .then(function (resp) {
-                    return resp
-                        .json()
-                        .catch(function () {
-                            return {};
-                        })
-                        .then(function (data) {
-                            return { ok: resp.ok, resp: resp, data: data };
-                        });
-                })
+            apiFetch("/api/printers/active", { method: "POST", json: { index: newIndex } })
                 .then(function (r) {
-                    if (!r.ok) {
-                        alert("Failed to switch printer: " + httpErrorMessage(r.resp, r.data));
+                    if (r.error) {
+                        alert("Failed to switch printer: " + r.error);
                         return;
                     }
                     // Reload shortly so the UI reconnects to the selected printer.
