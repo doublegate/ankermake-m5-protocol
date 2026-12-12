@@ -22,9 +22,10 @@ class EnvVar:
     section: str
     default: str
     description: str
-    # The line written into .env.example (commented out unless ``required``); None: the default.
+    # The value written into .env.example (commented out unless ``required``); None: the default.
     example: str | None = None
-    # A credential: .env.example shows an empty or placeholder value, never a default.
+    # A credential: .env.example never shows a usable value. A required one gets an uncommented
+    # placeholder that ankerctl rejects, so a copied template cannot start until it is replaced.
     secret: bool = False
     # Must be set for a sensible deployment (.env.example lists it uncommented).
     required: bool = False
@@ -95,9 +96,9 @@ ENV_VARS = (
         "generated",
         "Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, "
         "so sessions survive restarts. Generate one with "
-        '`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.',
+        '`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. A placeholder here would '
+        "be a published signing key, so the template leaves it unset.",
         secret=True,
-        required=True,
         common=True,
     ),
     EnvVar(
@@ -115,7 +116,11 @@ ENV_VARS = (
         SECURITY,
         "unset",
         "Enables API-key authentication for write operations and sensitive endpoints; takes "
-        "precedence over the key stored in the config file. Unset: no authentication.",
+        "precedence over the key stored in the config file. Unset: no authentication. At least 16 "
+        "letters, digits, `-` or `_`; generate one with "
+        '`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.',
+        # Invalid on purpose (`<`, `>`): ankerctl refuses to start until it is replaced.
+        example="<replace-with-a-random-key>",
         secret=True,
         required=True,
         common=True,

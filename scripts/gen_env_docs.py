@@ -95,7 +95,9 @@ def render_env_example() -> str:
                 _plain(var.description), width=96, initial_indent="# ", subsequent_indent="# ", break_on_hyphens=False
             )
             if var.secret:
-                lines.append(f"#{var.name}=")
+                # A required credential gets the registry's placeholder (one ankerctl rejects),
+                # uncommented; any other credential stays unset.
+                lines.append(f"{var.name}={var.example}" if var.required else f"#{var.name}=")
                 continue
             lines.append(f"# Default: {_plain(var.default)}")
             value = var.example

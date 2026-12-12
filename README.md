@@ -270,9 +270,9 @@ The ones most people touch:
 |---|---|---|
 | `FLASK_HOST` | `127.0.0.1` | Address the web server binds to; `0.0.0.0` makes it reachable from the LAN (the Docker image sets `0.0.0.0`). |
 | `FLASK_PORT` | `4470` | Web server port. |
-| `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. A placeholder here would be a published signing key, so the template leaves it unset. |
 | `UPLOAD_MAX_MB` | `512` | Largest accepted upload, in MB (minimum 1). |
-| `ANKERCTL_API_KEY` | *unset* | Enables API-key authentication for write operations and sensitive endpoints; takes precedence over the key stored in the config file. Unset: no authentication. |
+| `ANKERCTL_API_KEY` | *unset* | Enables API-key authentication for write operations and sensitive endpoints; takes precedence over the key stored in the config file. Unset: no authentication. At least 16 letters, digits, `-` or `_`; generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `FLASK_PERMANENT_SESSION_LIFETIME` | 31536000 (365 days) | How long a browser stays signed in after `?apikey=`, in seconds (minimum 1). |
 | `PRINTER_INDEX` | `0` | Which configured printer is active. When set, it also locks the web UI's printer selector (`POST /api/printers/active` answers 403). |
 | `UPLOAD_RATE_MBPS` | `10` | Transfer rate to the printer in Mbit/s: one of 5, 10, 25, 50, 100. Overrides the per-printer setting. |

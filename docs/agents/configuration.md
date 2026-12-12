@@ -60,7 +60,7 @@ ones below are supported.
 |---|---|---|
 | `FLASK_HOST` | `127.0.0.1` | Address the web server binds to; `0.0.0.0` makes it reachable from the LAN (the Docker image sets `0.0.0.0`). |
 | `FLASK_PORT` | `4470` | Web server port. |
-| `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `FLASK_SECRET_KEY` | *generated* | Session cookie secret. Unset: generated once and kept in `<config dir>/flask_secret.key`, so sessions survive restarts. Generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. A placeholder here would be a published signing key, so the template leaves it unset. |
 | `UPLOAD_MAX_MB` | `512` | Largest accepted upload, in MB (minimum 1). |
 | `UPLOAD_MAX_FORM_MEMORY_KB` | `512` | Largest form field kept in memory, in KB (minimum 1). |
 | `UPLOAD_MAX_FORM_PARTS` | `20` | Most parts accepted in a multipart form (minimum 1). |
@@ -69,7 +69,7 @@ ones below are supported.
 
 | Variable | Default | Description |
 |---|---|---|
-| `ANKERCTL_API_KEY` | *unset* | Enables API-key authentication for write operations and sensitive endpoints; takes precedence over the key stored in the config file. Unset: no authentication. |
+| `ANKERCTL_API_KEY` | *unset* | Enables API-key authentication for write operations and sensitive endpoints; takes precedence over the key stored in the config file. Unset: no authentication. At least 16 letters, digits, `-` or `_`; generate one with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 | `ANKERCTL_CAMERA_TOKEN` | *generated* | Camera-only credential (`?camera_token=`) for clients that authenticate only through a URL, such as Home Assistant's MJPEG camera. Unset: generated once into `<config dir>/camera_token.key` (mode 0600). |
 | `ANKERCTL_TRUST_PROXY` | `false` | `1`/`true`/`yes`/`on`: trust one reverse-proxy hop (`X-Forwarded-For`/`-Proto`/`-Host`). Set it only when ankerctl is reachable solely through that proxy; the session cookie then defaults to Secure. |
 | `ANKERCTL_ALLOWED_HOSTS` | *empty* | Without an API key only IP addresses and local names (`.local`, `.lan`, `.ts.net`, ...) are accepted as `Host` (DNS-rebinding protection); comma-separated extra names. Ignored once an API key is set. |

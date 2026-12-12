@@ -165,7 +165,8 @@ def test_registry_is_well_formed():
         assert NAME_RE.match(var.name), var.name
         assert var.section in SECTIONS, var.name
         assert var.description.endswith((".", ")")), var.name
-        assert not (var.secret and var.example), f"{var.name}: a secret gets no example value"
+        if var.secret:
+            assert bool(var.example) == var.required, f"{var.name}: only a required secret gets a placeholder"
     assert set(SECTION_NOTES) <= set(SECTIONS)
 
 
@@ -220,6 +221,26 @@ def test_env_example_names_only_registered_variables():
 )
 def test_env_example_is_generated():
     assert (ROOT / ".env.example").read_text(encoding="utf-8") == _generator().render_env_example()
+
+
+def test_env_example_never_starts_an_open_or_guessable_server():
+    """A copied template must not run with a published credential or without one (Codex on #81).
+
+    Required settings are uncommented; the API key placeholder fails ankerctl's validation, so
+    the server refuses to start until it is replaced, and no other credential gets a value (a
+    published FLASK_SECRET_KEY would let anyone sign session cookies).
+    """
+    from cli.config import validate_api_key
+
+    lines = _generator().render_env_example().splitlines()
+    assigned = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+    for var in ENV_VARS:
+        if var.required:
+            assert var.name in assigned, f"{var.name} is required but commented out"
+        if var.secret and var.name in assigned:
+            assert var.name == "ANKERCTL_API_KEY", f"{var.name}: a credential with a value"
+    ok, _ = validate_api_key(assigned["ANKERCTL_API_KEY"])
+    assert not ok, "the API key placeholder must be rejected so the server cannot start with it"
 
 
 def test_deployment_files_set_only_registered_variables():
