@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `PrintHistory` and `FilamentStore` share one SQLite store base class (T-06.2-02, QUAL-04):
+  `web/lib/sqlite_store.py` (`SqliteStore`) owns the connection (WAL, pragmas), the locked
+  `_connect()`, `close()`, corruption quarantine, `reinit_schema()` and the degraded in-memory
+  mode, so a fix can no longer reach only one store (as BUG-06 did). Each store keeps its
+  schema, migrations (history schema 3) and log messages. No behaviour change; new tests pin
+  the shared plumbing for both stores.
 - CI: the armv7 job runs on pull requests only when `requirements*.txt`, `requirements.lock`,
   `pyproject.toml`, the Dockerfile or its workflow change; every merge to `main` or `dev/**`,
   the weekly schedule and manual runs still run it.

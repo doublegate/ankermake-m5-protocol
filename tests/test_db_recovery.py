@@ -187,7 +187,7 @@ def test_init_schema_never_restores_a_connection_the_corruption_path_closed(tmp_
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr(history, "_open_connection", corrupt_then_locked)
-    monkeypatch.setattr("web.service.history.quarantine_database", lambda *a, **k: None)
+    monkeypatch.setattr("web.lib.sqlite_store.quarantine_database", lambda *a, **k: None)
     with pytest.raises(sqlite3.OperationalError):
         history.init_schema()
     monkeypatch.undo()
