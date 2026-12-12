@@ -80,7 +80,7 @@ The project follows a three-tier architecture:
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
 | `templates/` | transwarp codegen templates — nothing to do with Flask |
 | `specification/` | `.stf` protocol specs, the codegen input |
-| `tests/` | pytest suite, 31 modules |
+| `tests/` | pytest suite, ~110 modules (see `docs/agents/development.md` for coverage) |
 | `hassio-addon/` | Home Assistant add-on packaging |
 | `offline/` | Offline MQTT broker (Mosquitto) for local testing |
 | `examples/` | Standalone protocol scripts |
