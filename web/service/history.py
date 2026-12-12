@@ -16,12 +16,11 @@ from typing import Any
 
 import cli.util
 from cli.env import env_int
+from web.lib import storage
 from web.lib.sqlite_store import SqliteStore
 
 log = logging.getLogger("history")
 
-# Free space to keep on the archive's filesystem after storing an upload (the SD card on a Pi).
-_ARCHIVE_MIN_FREE_BYTES = 64 * 1024 * 1024
 # The archived name gets a timestamp prefix; stay well inside the 255-byte name limit.
 _ARCHIVE_NAME_MAX = 120
 
@@ -116,6 +115,8 @@ class PrintHistory(SqliteStore):
         self._archive_dir = self._default_archive_dir()
         self._retention_days = env_int("PRINT_HISTORY_RETENTION_DAYS", retention_days or _DEFAULT_RETENTION_DAYS)
         self._max_entries = env_int("PRINT_HISTORY_MAX_ENTRIES", max_entries or _DEFAULT_MAX_ENTRIES)
+        # Bytes of archived G-code kept (T-07.2-01); 0: no quota, only the entry limits above.
+        self._max_archive_bytes = storage.archive_quota_bytes()
         self._printer_index = self._normalize_printer_index(printer_index)
         self._prune_running = threading.Lock()
         # K-1: one persistent connection behind an RLock (web.lib.sqlite_store). Degraded mode
@@ -254,6 +255,7 @@ class PrintHistory(SqliteStore):
             self._prune_running.release()
 
     def _prune_locked(self):
+        evicted = []
         with self._lock, self._connect() as conn:
             if self._retention_days > 0:
                 cutoff = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=self._retention_days)).isoformat()
@@ -273,7 +275,61 @@ class PrintHistory(SqliteStore):
                     """,
                     (self._max_entries - 1,),
                 )
-            self._delete_unreferenced_archives(conn)
+            if self._max_archive_bytes > 0:
+                evicted = self._evict_archives_over_quota(conn)
+            # The evicted files are unreferenced inside this transaction only: leave them to the
+            # post-commit deletion, so a failed commit cannot orphan rows from their files.
+            self._delete_unreferenced_archives(conn, spare=evicted)
+        # After the commit: a failed transaction must not leave rows pointing at deleted files.
+        self._delete_archive_relpaths(evicted)
+
+    def _archive_bytes(self, relpath):
+        """Bytes on disk for one archived upload and its thumbnail (0 when missing)."""
+        total = 0
+        for name in (relpath, self._thumbnail_relpath(relpath)):
+            path = self._archive_abspath(name)
+            if path:
+                total += storage.tree_size(path)
+        return total
+
+    def _evict_archives_over_quota(self, conn):
+        """Drop the stored G-code of the oldest prints until the archive fits its quota.
+
+        The history rows stay; only their archive goes (no reprint from history). An archive
+        that a running print uses (any printer) is never removed and counts against the quota
+        first; the rest are kept newest first. Returns the evicted relpaths, to delete after
+        the commit.
+        """
+        rows = conn.execute(
+            "SELECT archive_relpath, MAX(id) AS newest, "
+            "MAX(CASE WHEN status = 'started' THEN 1 ELSE 0 END) AS active "
+            "FROM print_history WHERE archive_relpath IS NOT NULL AND archive_relpath != '' "
+            "GROUP BY archive_relpath ORDER BY newest DESC"
+        ).fetchall()
+        sizes = {row["archive_relpath"]: self._archive_bytes(row["archive_relpath"]) for row in rows}
+        total = sum(sizes[row["archive_relpath"]] for row in rows if row["active"])
+        evicted = []
+        for row in rows:
+            relpath = row["archive_relpath"]
+            if row["active"]:
+                continue
+            if total + sizes[relpath] <= self._max_archive_bytes:
+                total += sizes[relpath]
+                continue
+            evicted.append(relpath)
+        for relpath in evicted:
+            conn.execute(
+                "UPDATE print_history SET archive_relpath=NULL, archive_size=NULL WHERE archive_relpath=?",
+                (relpath,),
+            )
+        if evicted:
+            log.info(
+                "History: removed the stored G-code of %d older print(s) to stay within "
+                "PRINT_HISTORY_MAX_ARCHIVE_MB=%d (the history entries are kept)",
+                len(evicted),
+                self._max_archive_bytes // storage.MB,
+            )
+        return evicted
 
     def _ensure_archive_dir(self):
         if not self._archive_dir:
@@ -300,12 +356,11 @@ class PrintHistory(SqliteStore):
         if not data:
             raise ValueError("Cannot archive an empty GCode upload")
         size = len(data)
-        free = shutil.disk_usage(archive_dir).free
-        if free < size + _ARCHIVE_MIN_FREE_BYTES:
+        if not storage.has_room(archive_dir, size):
             raise OSError(
                 errno.ENOSPC,
-                f"Not archiving {size} bytes: {free} bytes free in {archive_dir}, "
-                f"keeping at least {_ARCHIVE_MIN_FREE_BYTES} in reserve",
+                f"Not archiving {size} bytes: {storage.free_bytes(archive_dir)} bytes free in {archive_dir}, "
+                f"keeping at least {storage.min_free_bytes()} in reserve (ANKERCTL_MIN_FREE_MB)",
             )
 
         safe_name = self._sanitize_archive_filename(filename)
@@ -446,7 +501,7 @@ class PrintHistory(SqliteStore):
         entry["thumbnail_available"] = bool(thumbnail_on_disk or entry.get("preview_url"))
         return entry
 
-    def _delete_unreferenced_archives(self, conn):
+    def _delete_unreferenced_archives(self, conn, spare=()):
         archive_dir = self._archive_dir
         if not archive_dir or not os.path.isdir(archive_dir):
             return
@@ -459,6 +514,7 @@ class PrintHistory(SqliteStore):
             ).fetchall()
             if row[0]
         }
+        keep |= set(spare)
         keep |= {self._thumbnail_relpath(name) for name in keep if self._thumbnail_relpath(name)}
         for name in os.listdir(archive_dir):
             if name in keep:

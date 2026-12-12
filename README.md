@@ -138,8 +138,8 @@ Full walkthrough: [documentation/install-from-docker.md](documentation/install-f
 <details>
 <summary><b>As a systemd service</b> — Linux, e.g. a Raspberry Pi</summary>
 
-A unit with graceful shutdown, memory and CPU limits and sandboxing, a logrotate configuration
-and the install steps are in [`packaging/linux/`](packaging/linux/README.md).
+A unit with graceful shutdown, memory and CPU limits and sandboxing, an optional logrotate
+configuration and the install steps are in [`packaging/linux/`](packaging/linux/README.md).
 </details>
 
 <details>
@@ -305,7 +305,9 @@ The ones most people touch:
 | `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
+| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts. |
 | `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). |
+| `TIMELAPSE_MAX_STORAGE_MB` | 0 (no quota) | Most MB of finished timelapse media kept per printer (videos, their frames, saved snapshots). Over it the oldest go first; the newest video with its frames, the newest snapshot collection and a capture in progress are never removed. |
 
 <!-- env-registry:end -->
 
@@ -366,7 +368,9 @@ assembles an MP4 at the end; a failed print still saves what it got. Camera sour
 per-printer (`follow`, the printer camera, or an external feed), and light behaviour during
 capture is configurable. Frames and manual snapshots share the **Snapshots** gallery but are
 retained separately (each kind up to `TIMELAPSE_MAX_VIDEOS`), so snapshots never evict a
-print's frames. `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
+print's frames. `TIMELAPSE_MAX_STORAGE_MB` caps the space they take (oldest first),
+`TIMELAPSE_KEEP_RAW_FRAMES=false` drops a print's frames once its video exists, and nothing is
+written below the free-space floor (`ANKERCTL_MIN_FREE_MB`). `GET /api/snapshot` only returns a JPEG; it archives into the gallery only with
 `?save=1` (the UI's Snapshot button), so Home Assistant polling it as a still image writes nothing.
 </details>
 

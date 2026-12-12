@@ -1,6 +1,7 @@
 """Timelapse capture service — periodic snapshots assembled into video."""
 
 import contextlib
+import errno
 import json
 import logging
 import math
@@ -15,8 +16,9 @@ from typing import TYPE_CHECKING, Any
 import web.camera
 import web.snapshot
 import web.timelapse_settings
-from cli.env import env_choice, env_int, env_path
+from cli.env import env_bool, env_choice, env_int, env_path
 from web import runtime
+from web.lib import storage
 from web.lib.filenames import safe_name
 
 if TYPE_CHECKING:
@@ -52,6 +54,11 @@ def _assembly_settings(env=None):
     threads = env_int("TIMELAPSE_FFMPEG_THREADS", _DEFAULT_FFMPEG_THREADS, min_value=0, env=env)
     timeout = env_int("TIMELAPSE_ASSEMBLY_TIMEOUT_SEC", _DEFAULT_ASSEMBLY_TIMEOUT_SEC, min_value=1, env=env)
     return preset, threads, max(_MIN_ASSEMBLY_TIMEOUT_SEC, timeout)
+
+
+def _keep_raw_frames():
+    """TIMELAPSE_KEEP_RAW_FRAMES (default true): keep a print's JPG frames after its video."""
+    return bool(env_bool("TIMELAPSE_KEEP_RAW_FRAMES", True))
 
 
 def _resolve_ffmpeg_path():
@@ -105,6 +112,9 @@ class TimelapseService:
         # Serializes prune passes across concurrent finalize threads —
         # separate from self._lock so pruning never blocks capture start/stop.
         self._prune_lock = threading.Lock()
+        # Videos ffmpeg is still writing (recovery assemblies run concurrently): never pruned.
+        # Guarded by _prune_lock.
+        self._encoding: set[str] = set()
         self._capture_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._current_dir: str | None = None
@@ -117,6 +127,7 @@ class TimelapseService:
         self._recovery_active = False
         self._recovery_reason: str | None = None
         self._capture_camera: dict[str, Any] | None = None
+        self._snapshot_space = storage.LowSpaceNotice(log, "Timelapse snapshots")
 
         # Set defaults to ensure attributes exist even if config is None
         self._enabled = False
@@ -896,6 +907,8 @@ class TimelapseService:
             frame_index = self._frame_count
         if current_dir is None:
             return
+        if not self._snapshot_space.check(current_dir):
+            return
 
         # Per-snapshot light control: turn on, wait for camera to adjust, then shoot
         vq = runtime.get_video_service(self._printer_index) if self._light_mode == "snapshot" else None
@@ -1231,6 +1244,10 @@ class TimelapseService:
         source_label = self._snapshot_source_label(camera_settings)
         display_label = f"Manual snapshot {taken_at.strftime('%Y-%m-%d %H:%M:%S')}"
 
+        base = self._snapshot_archive_base()
+        if not storage.has_room(base, os.path.getsize(source_path)):
+            log.warning("Timelapse: not saving the snapshot, the disk is nearly full (ANKERCTL_MIN_FREE_MB)")
+            raise OSError(errno.ENOSPC, "Not enough free space to save the snapshot")
         try:
             os.makedirs(archive_dir, exist_ok=True)
             shutil.copy2(source_path, archive_path)
@@ -1243,6 +1260,7 @@ class TimelapseService:
                 source_label=source_label,
             )
             self._prune_old_snapshot_collections(manual=True)
+            self._prune_to_storage_quota()
             log.info(f"Timelapse: saved manual snapshot ({source_label}) as {collection_id}")
             return {
                 "collection_id": collection_id,
@@ -1264,16 +1282,21 @@ class TimelapseService:
         else:
             log.info("Timelapse: not enough frames for video assembly, keeping snapshots only")
 
-        archived = self._archive_snapshot_frames(
-            dir_path,
-            filename,
-            frame_count,
-            video_filename=video_filename,
-        )
+        archived = False
+        if video_filename and not _keep_raw_frames():
+            log.info(f"Timelapse: dropping the frames of {video_filename} (TIMELAPSE_KEEP_RAW_FRAMES=false)")
+        else:
+            archived = self._archive_snapshot_frames(
+                dir_path,
+                filename,
+                frame_count,
+                video_filename=video_filename,
+            )
         if archived:
             self._prune_old_snapshot_collections()
         else:
             self._cleanup_dir(dir_path)
+        self._prune_to_storage_quota()
         return video_filename
 
     def _scan_in_progress_captures(self):
@@ -1371,7 +1394,16 @@ class TimelapseService:
             log.warning("Timelapse: ffmpeg not available, skipping assembly")
             return None
 
+        if not storage.has_room(self._captures_dir):
+            log.warning(
+                "Timelapse: not assembling the video, the disk is nearly full (ANKERCTL_MIN_FREE_MB); "
+                "its frames are kept"
+            )
+            return None
+
         preset, threads, timeout = _assembly_settings()
+        with self._prune_lock:
+            self._encoding.add(output_path)
         try:
             result = subprocess.run(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
                 [
@@ -1412,6 +1444,9 @@ class TimelapseService:
             log.warning(f"Timelapse: assembly failed: {err}")
             with contextlib.suppress(OSError):
                 os.remove(output_path)
+        finally:
+            with self._prune_lock:
+                self._encoding.discard(output_path)
         return None
 
     def _cleanup_temp(self):
@@ -1439,7 +1474,9 @@ class TimelapseService:
                     [
                         f
                         for f in os.listdir(self._captures_dir)
-                        if f.endswith(".mp4") and self._media_name_belongs_to_this_printer(f)
+                        if f.endswith(".mp4")
+                        and self._media_name_belongs_to_this_printer(f)
+                        and os.path.join(self._captures_dir, f) not in self._encoding
                     ],
                     key=lambda f: os.path.getmtime(os.path.join(self._captures_dir, f)),
                 )
@@ -1456,6 +1493,90 @@ class TimelapseService:
                         log.info(f"Timelapse: pruned old video {oldest}")
             except OSError as err:
                 log.warning(f"Timelapse: prune failed: {err}")
+
+    def _storage_items(self):
+        """This printer's finished media: (mtime, size, path, kind, video name or None)."""
+        items = []
+        for name in os.listdir(self._captures_dir):
+            path = os.path.join(self._captures_dir, name)
+            if path in self._encoding:
+                continue
+            if name.endswith(".mp4") and os.path.isfile(path) and self._media_name_belongs_to_this_printer(name):
+                items.append((os.path.getmtime(path), storage.tree_size(path), path, "video", name))
+        base = self._snapshot_archive_base()
+        for name in os.listdir(base):
+            path = os.path.join(base, name)
+            if os.path.islink(path) or not os.path.isdir(path):
+                continue
+            meta = self._read_meta(path)
+            if not self._media_name_belongs_to_this_printer(name, meta):
+                continue
+            video = meta.get("video_filename") if isinstance(meta, dict) else None
+            items.append((os.path.getmtime(path), storage.tree_size(path), path, "frames", video))
+        return sorted(items)
+
+    def _prune_to_storage_quota(self):
+        """Remove this printer's oldest videos and snapshot collections over TIMELAPSE_MAX_STORAGE_MB.
+
+        Counts the finished media in the captures folder (videos, archived frames, manual
+        snapshots); a capture in progress (``in_progress/``) is neither counted nor touched.
+        The newest video with its frames and the newest snapshot collection are always kept.
+        0 (the default): no quota.
+        """
+        quota = storage.timelapse_quota_bytes()
+        if quota <= 0:
+            return
+        with self._prune_lock:
+            try:
+                items = self._storage_items()
+            except OSError as err:
+                log.warning(f"Timelapse: storage quota check failed: {err}")
+                return
+            videos = [item for item in items if item[3] == "video"]
+            frames = [item for item in items if item[3] == "frames"]
+            keep = set()
+            if videos:
+                newest_video = videos[-1]
+                keep.add(newest_video[2])
+                keep.update(item[2] for item in frames if item[4] == newest_video[4])
+            if frames:
+                keep.add(frames[-1][2])
+            total = sum(item[1] for item in items)
+            gone = set()
+
+            def remove(path, kind):
+                try:
+                    if kind == "video":
+                        os.remove(path)
+                    else:
+                        shutil.rmtree(path)
+                except OSError as err:
+                    log.warning(f"Timelapse: could not remove {os.path.basename(path)}: {err}")
+                    return False
+                gone.add(path)
+                return True
+
+            for _mtime, size, path, kind, video in items:
+                if total <= quota:
+                    break
+                if path in keep or path in gone or not remove(path, kind):
+                    continue
+                total -= size
+                if kind == "video":
+                    # Its frames go with it, as with TIMELAPSE_MAX_VIDEOS.
+                    for _m, frame_size, frame_path, frame_kind, frame_video in items:
+                        if (
+                            frame_kind == "frames"
+                            and frame_video == video
+                            and frame_path not in keep | gone
+                            and remove(frame_path, frame_kind)
+                        ):
+                            total -= frame_size
+            if gone:
+                log.info(
+                    f"Timelapse: removed {len(gone)} old video(s)/snapshot collection(s) to stay within "
+                    f"TIMELAPSE_MAX_STORAGE_MB={quota // storage.MB}"
+                )
 
     @staticmethod
     def _safe_media_name(filename):

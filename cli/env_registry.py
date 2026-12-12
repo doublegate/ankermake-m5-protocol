@@ -39,6 +39,7 @@ SERVER = "Server"
 SECURITY = "Security and sessions"
 PRINTER = "Printer and uploads"
 LOGGING = "Logging and development"
+DISK = "Disk space"
 HISTORY = "Print history"
 TIMELAPSE = "Timelapse"
 HOME_ASSISTANT = "Home Assistant"
@@ -54,6 +55,7 @@ SECTIONS = (
     SECURITY,
     PRINTER,
     LOGGING,
+    DISK,
     HISTORY,
     TIMELAPSE,
     HOME_ASSISTANT,
@@ -67,8 +69,13 @@ SECTIONS = (
 
 # A sentence shown under a section's heading.
 SECTION_NOTES = {
+    DISK: "On a Raspberry Pi the archive, the timelapses, the logs and the databases share the SD "
+    "card, and a full card breaks the databases. The quotas are off by default, so an upgrade "
+    "deletes nothing; see also `PRINT_HISTORY_MAX_ARCHIVE_MB`, `TIMELAPSE_MAX_STORAGE_MB` and "
+    "`ANKERCTL_LOG_MAX_MB`.",
     TIMELAPSE: "Defaults for settings stored in the config file (see *Config file vs environment*), "
-    "except `TIMELAPSE_FFMPEG_*` and `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`.",
+    "except `TIMELAPSE_FFMPEG_*`, `TIMELAPSE_ASSEMBLY_TIMEOUT_SEC`, `TIMELAPSE_MAX_STORAGE_MB` and "
+    "`TIMELAPSE_KEEP_RAW_FRAMES`.",
     HOME_ASSISTANT: "The `HA_MQTT_*` settings except `HA_MQTT_TOPIC_PREFIX` and `HA_MQTT_CA_CERT` are "
     "defaults for settings stored in the config file.",
     APPRISE: "Each one, when set, overrides the stored Apprise setting.",
@@ -218,6 +225,19 @@ ENV_VARS = (
         common=True,
     ),
     EnvVar(
+        "ANKERCTL_LOG_MAX_MB",
+        LOGGING,
+        "10",
+        "Each log file in `ANKERCTL_LOG_DIR` is renamed to `<name>.1` at this size, in MB; `0`: "
+        "never rotate (then use the logrotate file in `packaging/linux/`).",
+    ),
+    EnvVar(
+        "ANKERCTL_LOG_BACKUPS",
+        LOGGING,
+        "4",
+        "Rotated files kept per log file (`<name>.1` ... `<name>.N`), minimum 1.",
+    ),
+    EnvVar(
         "ANKERCTL_DEV_MODE",
         LOGGING,
         "false",
@@ -236,9 +256,27 @@ ENV_VARS = (
         "100",
         "Printer alerts kept in memory (`GET /api/printer/alerts`), minimum 10.",
     ),
+    # --- Disk space ---
+    EnvVar(
+        "ANKERCTL_MIN_FREE_MB",
+        DISK,
+        "64",
+        "Free space to keep, in MB: below it an upload is not archived, and timelapse frames, "
+        "timelapse videos and saved snapshots are not written (logged once). `0`: no floor.",
+    ),
     # --- Print history ---
     EnvVar("PRINT_HISTORY_RETENTION_DAYS", HISTORY, "90", "Days a history entry is kept.", common=True),
     EnvVar("PRINT_HISTORY_MAX_ENTRIES", HISTORY, "500", "Most history entries kept.", common=True),
+    EnvVar(
+        "PRINT_HISTORY_MAX_ARCHIVE_MB",
+        HISTORY,
+        "0 (no quota)",
+        "Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest "
+        "prints lose their stored G-code (their history entries stay); a running print's file is "
+        "never removed. Checked when a print starts.",
+        example="0",
+        common=True,
+    ),
     # --- Timelapse (defaults for settings stored in the config file) ---
     EnvVar(
         "TIMELAPSE_ENABLED",
@@ -277,6 +315,23 @@ ENV_VARS = (
         "x264 preset for assembling the video (`ultrafast` ... `veryslow`).",
     ),
     EnvVar("TIMELAPSE_FFMPEG_THREADS", TIMELAPSE, "2", "Encoder threads; `0` lets x264 use every core."),
+    EnvVar(
+        "TIMELAPSE_MAX_STORAGE_MB",
+        TIMELAPSE,
+        "0 (no quota)",
+        "Most MB of finished timelapse media kept per printer (videos, their frames, saved "
+        "snapshots). Over it the oldest go first; the newest video with its frames, the newest "
+        "snapshot collection and a capture in progress are never removed.",
+        example="0",
+        common=True,
+    ),
+    EnvVar(
+        "TIMELAPSE_KEEP_RAW_FRAMES",
+        TIMELAPSE,
+        "true",
+        "Keep a print's JPG frames (Snapshots tab) after its video is assembled; `false` deletes "
+        "them once the video exists. Frames of a print without a video are always kept.",
+    ),
     EnvVar(
         "TIMELAPSE_ASSEMBLY_TIMEOUT_SEC",
         TIMELAPSE,

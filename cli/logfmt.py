@@ -1,9 +1,17 @@
 import logging
+import logging.handlers
+import os
 import threading
 
 import click
 
 import cli.redact
+from cli.env import env_int
+
+# Log files rotate by size (T-07.2-01, OPS-06): each file is renamed to <name>.1 at this many MB
+# and this many old files are kept, so six log files on an SD card stay bounded.
+_DEFAULT_LOG_MAX_MB = 10
+_DEFAULT_LOG_BACKUPS = 4
 
 
 class ColorFormatter(logging.Formatter):
@@ -48,17 +56,76 @@ class ExitOnExceptionHandler(logging.StreamHandler):
             raise SystemExit(127)
 
 
+def log_rotation() -> tuple[int, int]:
+    """(max bytes, backups) of a log file: ANKERCTL_LOG_MAX_MB (0: never rotate), ANKERCTL_LOG_BACKUPS."""
+    max_mb = env_int("ANKERCTL_LOG_MAX_MB", _DEFAULT_LOG_MAX_MB, min_value=0) or 0
+    backups = env_int("ANKERCTL_LOG_BACKUPS", _DEFAULT_LOG_BACKUPS, min_value=1) or _DEFAULT_LOG_BACKUPS
+    return max_mb * 1024 * 1024, backups
+
+
+class _SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Size rotation that follows a rotation done by another process.
+
+    Under gunicorn the handlers are set up before the fork, so the master and its worker each
+    hold a descriptor for the same file. When one rotates, the other would keep writing to the
+    renamed (and later deleted) file; like ``WatchedFileHandler``, this reopens the path when
+    it no longer names the file being written.
+    """
+
+    def __init__(self, filename: str, maxBytes: int, backupCount: int) -> None:
+        super().__init__(filename, maxBytes=maxBytes, backupCount=backupCount)
+        self._identity = self._stream_identity()
+
+    def _stream_identity(self) -> tuple[int, int] | None:
+        if self.stream is None:
+            return None
+        try:
+            st = os.fstat(self.stream.fileno())
+        except (OSError, ValueError):
+            return None
+        return st.st_dev, st.st_ino
+
+    def _reopen_if_rotated(self) -> None:
+        try:
+            st = os.stat(self.baseFilename)
+            current: tuple[int, int] | None = (st.st_dev, st.st_ino)
+        except FileNotFoundError:
+            current = None
+        if self.stream is not None and current == self._identity:
+            return
+        if self.stream is not None:
+            self.stream.flush()
+            self.stream.close()
+        self.stream = self._open()
+        self._identity = self._stream_identity()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._reopen_if_rotated()
+        except OSError:
+            self.handleError(record)
+            return
+        super().emit(record)
+
+    def doRollover(self) -> None:
+        super().doRollover()
+        self._identity = self._stream_identity()
+
+
+def _log_file_handler(path: str) -> logging.Handler:
+    max_bytes, backups = log_rotation()
+    return _SharedRotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups)
+
+
 def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logging.Logger:
     handlers: list[logging.Handler] = [ExitOnExceptionHandler()]
     cli.redact.install()  # every record is redacted before any handler writes it (SEC-08)
 
     if log_dir:
-        import os
-
         os.makedirs(log_dir, exist_ok=True)
 
         # Root logger file handler (everything)
-        root_handler = logging.FileHandler(os.path.join(log_dir, "ankerctl.log"))
+        root_handler = _log_file_handler(os.path.join(log_dir, "ankerctl.log"))
         root_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
         handlers.append(root_handler)
 
@@ -73,7 +140,7 @@ def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logg
 
         for name, filename in loggers.items():
             logger = logging.getLogger(name)
-            handler = logging.FileHandler(os.path.join(log_dir, filename))
+            handler = _log_file_handler(os.path.join(log_dir, filename))
             handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s]: %(message)s"))
             logger.addHandler(handler)
             # We keep propagate=True so logs also go to root handler (stdout + ankerctl.log)

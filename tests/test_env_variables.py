@@ -13,15 +13,18 @@ import flask
 import pytest
 
 import cli.env
+import cli.logfmt
 import cli.model
 import cli.util
 import web
 import web.runtime
 import web.timelapse_settings
+from web.lib import storage
 from web.service import timelapse
 from web.service.homeassistant import HomeAssistantService
 
 UNSET = object()
+_MB = 1024 * 1024
 
 
 @pytest.fixture(autouse=True)
@@ -206,6 +209,37 @@ TABLE = [
             ("fast", (cli.model.DEFAULT_UPLOAD_RATE_MBPS, "default")),
             ("", (cli.model.DEFAULT_UPLOAD_RATE_MBPS, "default")),
         ],
+    ),
+    # --- disk-space limits (T-07.2-01): web/lib/storage.py, cli/logfmt.py, timelapse ---
+    (
+        "ANKERCTL_MIN_FREE_MB",
+        storage.min_free_bytes,
+        [(UNSET, 64 * _MB), ("0", 0), ("512", 512 * _MB), ("-1", 64 * _MB), ("", 64 * _MB), ("x", 64 * _MB)],
+    ),
+    (
+        "PRINT_HISTORY_MAX_ARCHIVE_MB",
+        storage.archive_quota_bytes,
+        [(UNSET, 0), ("0", 0), ("2048", 2048 * _MB), ("-5", 0), ("x", 0)],
+    ),
+    (
+        "TIMELAPSE_MAX_STORAGE_MB",
+        storage.timelapse_quota_bytes,
+        [(UNSET, 0), ("4096", 4096 * _MB), ("1.5", 0)],
+    ),
+    (
+        "TIMELAPSE_KEEP_RAW_FRAMES",
+        timelapse._keep_raw_frames,
+        [(UNSET, True), ("false", False), ("0", False), ("off", False), ("on", True), ("maybe", True)],
+    ),
+    (
+        "ANKERCTL_LOG_MAX_MB",
+        lambda: cli.logfmt.log_rotation()[0],
+        [(UNSET, 10 * _MB), ("0", 0), ("50", 50 * _MB), ("-1", 10 * _MB), ("x", 10 * _MB)],
+    ),
+    (
+        "ANKERCTL_LOG_BACKUPS",
+        lambda: cli.logfmt.log_rotation()[1],
+        [(UNSET, 4), ("1", 1), ("9", 9), ("0", 4), ("x", 4)],
     ),
     # --- web/timelapse_settings.py: an administrator-set captures root ---
     (
