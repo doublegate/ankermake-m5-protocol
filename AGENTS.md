@@ -75,7 +75,7 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app; `__init__.py` creates the app and holds the routes (being split into blueprints, T-06.1-01), `runtime.py` the shared runtime state (bound app, per-printer service names and access, printer selection, ffmpeg lookup), `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only), `web/lib/service.py` the service framework |
+| `web/` | Flask app; `__init__.py` creates the app and holds the routes (being split into blueprints, T-06.1-01), `runtime.py` the shared runtime state (bound app, per-printer service names and access, printer selection, ffmpeg lookup), `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer route handlers call, ARCH-02), `logbuffers.py` the console log and printer alert buffers, `routes/` the blueprints (`routes/debug.py`: console log and dev-mode debug routes), `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only), `web/lib/service.py` the service framework |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
 | `templates/` | transwarp codegen templates — nothing to do with Flask |
@@ -129,7 +129,7 @@ The project follows a three-tier architecture:
   `POST /api/printer/gcode` is **not** intercepted for `M104`/`M140` values; that endpoint is
   explicitly the "expert" escape hatch and bypasses the profile-level temperature clamp.
 - Z-offset writes (`POST /api/printer/z-offset`, `.../nudge`) are clamped to ±2.0mm
-  (`Z_OFFSET_MIN_MM`/`_MAX_MM` in `web/__init__.py`) — there is no Anker-documented safe range,
+  (`Z_OFFSET_MIN_MM`/`_MAX_MM` in `web/printer_ops.py`) — there is no Anker-documented safe range,
   this bound exists specifically to prevent driving the nozzle into the bed.
 
 ## Gotchas and institutional knowledge

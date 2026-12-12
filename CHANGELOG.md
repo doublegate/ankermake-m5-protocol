@@ -15,6 +15,17 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Route handlers no longer do synchronous MQTT work themselves (T-06.1-02, ARCH-02): the one-shot
+  printer queries (bed leveling grid via M420 V, storage file list, the M115/M503/... reports,
+  the settings summary) and the Z-offset helpers move verbatim into `web/printer_ops.py`, the
+  service layer the handlers call; every short-lived MQTT client there is disconnected in a
+  `finally`. `tests/test_service_layer_boundary.py` keeps `mqtt_open` and friends out of
+  `web/__init__.py` and `web/routes/`. Timings and responses are unchanged.
+- The console log and debug routes move into blueprint `debug` (`web/routes/debug.py`,
+  T-06.1-01); `create_blueprint()` adds the `/api/debug/*` routes only with
+  `ANKERCTL_DEV_MODE=true`, read when `web` is imported, as before. The log buffers move into
+  `web/logbuffers.py`, `_internal_error` into `web/util.py`. Pure move; endpoint names gain the
+  `debug.` prefix (no `url_for()` caller used them).
 - `web/auth.py` (T-06.1-01) holds request authentication as blueprint `auth`: the API key,
   browser sessions and the key-failure lockout, the internal video tokens and the camera token,
   websocket authentication, the Host and Origin checks, the printer guards and the security

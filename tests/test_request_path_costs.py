@@ -33,7 +33,7 @@ def _oracle_snapshot(entries, *, limit, after_id, max_lines):
 @pytest.mark.parametrize("seed", range(40))
 def test_console_snapshot_matches_the_full_scan(seed):
     rng = random.Random(seed)  # noqa: S311 -- seeded test data, not security
-    buf = web._ConsoleLogBuffer(max_lines=rng.choice([1, 5, 50, 2000]))
+    buf = web.logbuffers._ConsoleLogBuffer(max_lines=rng.choice([1, 5, 50, 2000]))
     for i in range(rng.randint(0, 120)):
         buf.append(f"line {i}")
     entries = list(buf._entries)
@@ -50,7 +50,7 @@ def test_console_snapshot_matches_the_full_scan(seed):
 @pytest.mark.parametrize("seed", range(20))
 def test_alert_snapshot_matches_the_full_scan(seed):
     rng = random.Random(seed)  # noqa: S311 -- seeded test data, not security
-    buf = web._PrinterAlertBuffer(max_entries=rng.choice([1, 10, 100]))
+    buf = web.logbuffers._PrinterAlertBuffer(max_entries=rng.choice([1, 10, 100]))
     for i in range(rng.randint(0, 60)):
         buf.append(printer_index=0, printer_name="M5", alert_type="t", title=f"a{i}", message=f"m{i}", cooldown_sec=0)
     entries = list(buf._entries)
@@ -63,7 +63,7 @@ def test_alert_snapshot_matches_the_full_scan(seed):
 
 
 def test_snapshot_entries_are_copies():
-    buf = web._ConsoleLogBuffer(max_lines=10)
+    buf = web.logbuffers._ConsoleLogBuffer(max_lines=10)
     buf.append("original")
     snap = buf.snapshot()
     snap["entries"][0]["text"] = "changed by the caller"
@@ -71,7 +71,7 @@ def test_snapshot_entries_are_copies():
 
 
 def test_an_idle_poll_does_not_copy_the_buffer(monkeypatch):
-    buf = web._ConsoleLogBuffer(max_lines=2000)
+    buf = web.logbuffers._ConsoleLogBuffer(max_lines=2000)
     for i in range(2000):
         buf.append(f"line {i}")
     last = buf.snapshot(limit=1)["last_id"]

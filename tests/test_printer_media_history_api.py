@@ -359,7 +359,7 @@ def test_printer_storage_file_list_route_returns_files_and_validates_input(monke
             None,
         )
 
-    monkeypatch.setattr("web._probe_printer_storage_files", fake_probe)
+    monkeypatch.setattr("web.printer_ops._probe_printer_storage_files", fake_probe)
 
     try:
         onboard = client.get("/api/files/printer?source=onboard", headers={"X-Api-Key": API_KEY})
@@ -418,7 +418,7 @@ def test_printer_storage_file_list_route_surfaces_probe_errors(monkeypatch):
     client = app.test_client()
     old_values, old_svc = _install_app_state(mqtt=SimpleNamespace())
     monkeypatch.setattr(
-        "web._probe_printer_storage_files",
+        "web.printer_ops._probe_printer_storage_files",
         lambda source="onboard", source_value=None, timeout=5.0, collect_window=1.0, printer_index=None: (
             None,
             ({"error": "No response from printer for storage source 'usb'"}, 504),

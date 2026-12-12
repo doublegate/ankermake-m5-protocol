@@ -28,7 +28,6 @@ Services:
     - config: Handles configuration manipulation for ankerctl
 """
 
-import itertools
 import json
 import logging
 import math
@@ -40,12 +39,10 @@ import stat
 import subprocess
 import threading
 import time
-from collections import deque
 from contextlib import suppress
 from pathlib import Path
 from secrets import token_urlsafe as token
 from types import SimpleNamespace
-from typing import ClassVar
 
 from flask import Flask, Response, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
@@ -74,205 +71,11 @@ from cli.model import (
 )
 from libflagship import ROOT_DIR
 from libflagship.notifications import AppriseClient
-from web import auth, runtime
+from web import auth, logbuffers, printer_ops, runtime, util
 from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
+from web.routes import debug
 
 log = logging.getLogger("web")
-
-
-class _AccessLogNoiseFilter(logging.Filter):
-    _IGNORED_SUBSTRINGS = (
-        '"GET /static/',
-        '"GET /favicon.ico',
-        '"GET /api/console/logs',
-        '"GET /api/printer/alerts',
-        '"GET /api/printer/runtime-state',
-        '"GET /api/camera/frame',
-        '"GET /api/camera/stream',
-        '"GET /api/filaments/service/swap',
-    )
-
-    def filter(self, record):
-        message = record.getMessage()
-        return not any(fragment in message for fragment in self._IGNORED_SUBSTRINGS)
-
-
-def _configure_access_log_noise():
-    werkzeug_log = logging.getLogger("werkzeug")
-    if not any(isinstance(f, _AccessLogNoiseFilter) for f in werkzeug_log.filters):
-        werkzeug_log.addFilter(_AccessLogNoiseFilter())
-
-
-def _tail_after(entries, *, limit, after_id):
-    """Select from a deque of entries with consecutive "id"s, oldest first: the last `limit`
-    entries, or those after `after_id`. Returns (selected copies, first_id, last_id, truncated).
-
-    The ids are consecutive, so "after after_id" is always a tail of known length: an idle poll
-    (nothing new) touches no entry, and a busy one copies only what it returns (T-05.2-02).
-    Call with the buffer's lock held.
-    """
-    first_id = entries[0]["id"] if entries else 0
-    last_id = entries[-1]["id"] if entries else 0
-    truncated = False
-    if after_id is None:
-        count = min(limit, len(entries))
-    else:
-        try:
-            after_id = int(after_id)
-        except (TypeError, ValueError):
-            after_id = 0
-        if entries and after_id < first_id - 1:
-            truncated = True
-        newer = max(0, last_id - max(after_id, first_id - 1)) if entries else 0
-        count = min(newer, len(entries))
-        if count > limit:
-            truncated = True
-            count = limit
-    selected = [dict(entry) for entry in itertools.islice(reversed(entries), count)]
-    selected.reverse()
-    return selected, first_id, last_id, truncated
-
-
-class _ConsoleLogBuffer:
-    def __init__(self, max_lines=2000):
-        self._entries = deque(maxlen=max_lines)
-        self._next_id = 1
-        self._lock = threading.Lock()
-
-    @property
-    def max_lines(self):
-        return self._entries.maxlen or 0
-
-    def append(self, text):
-        text = str(text or "").rstrip("\r\n")
-        if not text:
-            return None
-        with self._lock:
-            entry = {"id": self._next_id, "text": text}
-            self._entries.append(entry)
-            self._next_id += 1
-            return entry["id"]
-
-    def snapshot(self, *, limit=200, after_id=None):
-        limit = max(1, min(int(limit), self.max_lines or 1))
-        with self._lock:
-            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
-
-        return {
-            "entries": selected,
-            "first_id": first_id,
-            "last_id": last_id,
-            "next_after": last_id,
-            "truncated": truncated,
-            "max_lines": self.max_lines,
-        }
-
-
-class _ConsoleLogFormatter(logging.Formatter):
-    _MARKS: ClassVar[dict[int, str]] = {
-        logging.CRITICAL: "!",
-        logging.ERROR: "E",
-        logging.WARNING: "W",
-        logging.INFO: "*",
-        logging.DEBUG: "D",
-    }
-
-    def format(self, record):
-        message = record.getMessage()
-        if record.exc_info:
-            # Reuse exc_text: cli.redact's record factory has already removed secrets from it.
-            exc_text = record.exc_text or self.formatException(record.exc_info)
-            message = f"{message}\n{exc_text}"
-        if record.stack_info:
-            message = f"{message}\n{self.formatStack(record.stack_info)}"
-        message = cli.redact.redact(message)  # the console is shared; redact whatever got here
-        mark = self._MARKS.get(record.levelno, "*")
-        lines = str(message or "").splitlines() or [""]
-        return "\n".join([f"[{mark}] {lines[0]}", *lines[1:]])
-
-
-class _ConsoleLogBufferHandler(logging.Handler):
-    def __init__(self, buffer):
-        super().__init__(level=logging.DEBUG)
-        self.buffer = buffer
-        self._ankerctl_console_buffer_handler = True
-
-    def emit(self, record):
-        try:
-            formatted = self.format(record)
-            for line in str(formatted).splitlines():
-                self.buffer.append(line)
-        except Exception:
-            self.handleError(record)
-
-
-class _PrinterAlertBuffer:
-    def __init__(self, max_entries=100):
-        self._entries = deque(maxlen=max_entries)
-        self._next_id = 1
-        self._recent_keys = {}
-        self._lock = threading.Lock()
-
-    @property
-    def max_entries(self):
-        return self._entries.maxlen or 0
-
-    def append(
-        self,
-        *,
-        printer_index,
-        printer_name,
-        alert_type,
-        title,
-        message,
-        level="warning",
-        cooldown_sec=30,
-    ):
-        message = str(message or "").strip()
-        if not message:
-            return None
-
-        title = str(title or "").strip() or message
-        level = str(level or "warning").strip() or "warning"
-        alert_key = f"{printer_index}:{alert_type}:{title}:{message}"
-        now = time.monotonic()
-
-        with self._lock:
-            if cooldown_sec:
-                last_seen = self._recent_keys.get(alert_key)
-                if last_seen is not None and now - last_seen < float(cooldown_sec):
-                    return None
-            self._recent_keys[alert_key] = now
-            stale_before = now - max(float(cooldown_sec or 0) * 4, 60.0)
-            self._recent_keys = {key: seen_at for key, seen_at in self._recent_keys.items() if seen_at >= stale_before}
-
-            entry = {
-                "id": self._next_id,
-                "created_at": time.time(),
-                "printer_index": printer_index,
-                "printer_name": printer_name,
-                "type": alert_type,
-                "title": title,
-                "message": message,
-                "level": level,
-            }
-            self._entries.append(entry)
-            self._next_id += 1
-            return entry["id"]
-
-    def snapshot(self, *, limit=50, after_id=None):
-        limit = max(1, min(int(limit), self.max_entries or 1))
-        with self._lock:
-            selected, first_id, last_id, truncated = _tail_after(self._entries, limit=limit, after_id=after_id)
-
-        return {
-            "entries": selected,
-            "first_id": first_id,
-            "last_id": last_id,
-            "next_after": last_id,
-            "truncated": truncated,
-            "max_entries": self.max_entries,
-        }
 
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
@@ -294,10 +97,6 @@ app.printer_switch_lock = threading.Lock()
 app.pppp_probe = {
     "per_printer": {},
 }
-
-
-def _env_int(name, default, min_value=1, env=None):
-    return env_int(name, default, min_value=min_value, env=env)
 
 
 # Static: serialised once instead of on every page load (T-05.2-02).
@@ -353,9 +152,9 @@ def _build_windows_launcher_bat(install_dir):
 def _configure_request_limits(flask_app, env=None):
     # Keep large GCode uploads configurable, but bound multipart metadata more
     # tightly. These form limits apply to multipart parsing, not the file size.
-    max_upload_mb = _env_int("UPLOAD_MAX_MB", 512, env=env)
-    max_form_memory_kb = _env_int("UPLOAD_MAX_FORM_MEMORY_KB", 512, env=env)
-    max_form_parts = _env_int("UPLOAD_MAX_FORM_PARTS", 20, env=env)
+    max_upload_mb = runtime._env_int("UPLOAD_MAX_MB", 512, env=env)
+    max_form_memory_kb = runtime._env_int("UPLOAD_MAX_FORM_MEMORY_KB", 512, env=env)
+    max_form_parts = runtime._env_int("UPLOAD_MAX_FORM_PARTS", 20, env=env)
 
     flask_app.config["MAX_CONTENT_LENGTH"] = max_upload_mb * 1024 * 1024
     flask_app.config["MAX_FORM_MEMORY_SIZE"] = max_form_memory_kb * 1024
@@ -363,61 +162,6 @@ def _configure_request_limits(flask_app, env=None):
 
 
 _configure_request_limits(app)
-
-
-def _get_console_log_buffer():
-    buffer = getattr(app, "console_log_buffer", None)
-    if buffer is None:
-        max_lines = _env_int("ANKERCTL_CONSOLE_BUFFER_LINES", 2000, min_value=100)
-        buffer = _ConsoleLogBuffer(max_lines=max_lines)
-        app.console_log_buffer = buffer
-
-    root = logging.getLogger()
-    for handler in root.handlers:
-        if getattr(handler, "_ankerctl_console_buffer_handler", False):
-            if getattr(handler, "buffer", None) is not buffer:
-                buffer = handler.buffer
-                app.console_log_buffer = buffer
-            return buffer
-
-    if not root.handlers:
-        return buffer
-
-    handler = _ConsoleLogBufferHandler(buffer)
-    handler.setFormatter(_ConsoleLogFormatter())
-    root.addHandler(handler)
-    return buffer
-
-
-def _get_printer_alert_buffer():
-    buffer = getattr(app, "printer_alert_buffer", None)
-    if buffer is None:
-        max_entries = _env_int("ANKERCTL_PRINTER_ALERT_BUFFER_SIZE", 100, min_value=10)
-        buffer = _PrinterAlertBuffer(max_entries=max_entries)
-        app.printer_alert_buffer = buffer
-    return buffer
-
-
-def _record_printer_alert(
-    *,
-    printer_index,
-    printer_name,
-    alert_type,
-    title,
-    message,
-    level="warning",
-    cooldown_sec=30,
-):
-    buffer = _get_printer_alert_buffer()
-    return buffer.append(
-        printer_index=printer_index,
-        printer_name=printer_name,
-        alert_type=alert_type,
-        title=title,
-        message=message,
-        level=level,
-        cooldown_sec=cooldown_sec,
-    )
 
 
 def _ensure_private_secret_file(path, nbytes=24):
@@ -503,21 +247,8 @@ def _configure_session_lifetime(flask_app, env):
 _configure_session_lifetime(app, os.environ)
 
 
-def _internal_error(exc, context="Internal error"):
-    """Log ``exc`` with a reference id and return a generic 500 body (SEC-17).
+app.record_printer_alert = logbuffers._record_printer_alert
 
-    Exception text can carry file paths and library internals; the client gets the context
-    and the reference, the log gets the details.
-    """
-    ref = secrets.token_hex(4)
-    log.error("%s [ref %s]: %s", context, ref, exc, exc_info=exc)
-    return {"error": f"{context} (ref {ref}); see the server log."}, 500
-
-
-app.record_printer_alert = _record_printer_alert
-
-# Resolve log directory once: honour env var, fall back to None on bare metal
-_log_dir = os.getenv("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") else None)
 
 # Ping/pong keepalive: without it, half-open clients (laptop sleep, network
 # partition) leave zombie WS threads and service queue taps alive indefinitely.
@@ -666,13 +397,6 @@ FILAMENT_SWAP_ADVANCED_CONFIG_DEFAULT = {
         "load": ["load_length_mm", "load_feedrate"],
     },
 }
-Z_OFFSET_STEP_MM = 0.01
-Z_OFFSET_REFRESH_TIMEOUT_S = 5.0
-Z_OFFSET_CONFIRM_TIMEOUT_S = 8.0
-# No documented safe range exists; +/-2mm is a conservative bound that still
-# covers any realistic first-layer correction while preventing bed crashes.
-Z_OFFSET_MIN_MM = -2.0
-Z_OFFSET_MAX_MM = 2.0
 GCODE_CONSOLE_MAX_LINES = 200
 
 
@@ -1759,103 +1483,6 @@ def _run_legacy_swap_load(token):
             error=str(exc),
         )
         _filament_swap_cooldown(printer_index)
-
-
-def _z_offset_steps_to_mm(steps):
-    if steps is None:
-        return None
-    return round(int(steps) * Z_OFFSET_STEP_MM, 2)
-
-
-def _z_offset_mm_to_steps(mm_value):
-    return round(mm_value / Z_OFFSET_STEP_MM)
-
-
-def _format_signed_mm(mm_value):
-    return f"{mm_value:+.2f}"
-
-
-def _serialize_z_offset_state(state):
-    state = dict(state or {})
-    mm_value = state.get("mm")
-    if mm_value is None:
-        steps = state.get("steps")
-        mm_value = _z_offset_steps_to_mm(steps)
-        state["mm"] = mm_value
-    state["display"] = f"{mm_value:.2f} mm" if mm_value is not None else "unknown"
-    state.pop("seq", None)
-    return state
-
-
-def _parse_z_offset_mm(payload, key):
-    if not isinstance(payload, dict) or key not in payload:
-        raise ValueError(f"Missing {key}")
-    try:
-        value = float(payload[key])
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{key} must be a number") from exc
-    if not math.isfinite(value):
-        raise ValueError(f"{key} must be finite")
-    return round(value, 2)
-
-
-def _set_printer_z_offset(mqtt, target_mm, current=None):
-    if not (Z_OFFSET_MIN_MM <= target_mm <= Z_OFFSET_MAX_MM):
-        raise ValueError(f"target_mm must be between {Z_OFFSET_MIN_MM} and {Z_OFFSET_MAX_MM} mm")
-    target_steps = _z_offset_mm_to_steps(target_mm)
-    if current is None:
-        current = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
-    current_steps = current["steps"]
-    current_mm = current["mm"]
-    delta_steps = target_steps - current_steps
-    delta_mm = _z_offset_steps_to_mm(delta_steps)
-
-    if delta_steps == 0:
-        return {
-            "status": "ok",
-            "message": f"Z-offset already at {target_mm:.2f} mm.",
-            "changed": False,
-            "current": _serialize_z_offset_state(current),
-            "target": {
-                "steps": target_steps,
-                "mm": _z_offset_steps_to_mm(target_steps),
-                "display": f"{target_mm:.2f} mm",
-            },
-            "delta": {
-                "steps": 0,
-                "mm": 0.0,
-                "display": "+0.00 mm",
-            },
-        }
-
-    mqtt.send_gcode(f"M290 Z{_format_signed_mm(delta_mm)}")
-    confirmed = mqtt.wait_for_z_offset_target(
-        target_steps,
-        after_seq=current["seq"],
-        timeout=Z_OFFSET_CONFIRM_TIMEOUT_S,
-    )
-    mqtt.send_gcode("M500")
-
-    return {
-        "status": "ok",
-        "message": (
-            f"Z-offset moved from {current_mm:.2f} mm to {confirmed['mm']:.2f} mm "
-            f"via M290 Z{_format_signed_mm(delta_mm)} and saved with M500."
-        ),
-        "changed": True,
-        "current": _serialize_z_offset_state(current),
-        "target": {
-            "steps": target_steps,
-            "mm": _z_offset_steps_to_mm(target_steps),
-            "display": f"{target_mm:.2f} mm",
-        },
-        "delta": {
-            "steps": delta_steps,
-            "mm": delta_mm,
-            "display": f"{delta_mm:+.2f} mm",
-        },
-        "confirmed": _serialize_z_offset_state(confirmed),
-    }
 
 
 # The service modules import `app` and helpers from this package, so they load last.
@@ -3101,7 +2728,9 @@ def app_api_files_printer():
         except ValueError:
             return {"error": "value must be an integer"}, 400
 
-    result, error = _probe_printer_storage_files(source=source, source_value=source_value, printer_index=printer_index)
+    result, error = printer_ops._probe_printer_storage_files(
+        source=source, source_value=source_value, printer_index=printer_index
+    )
     if error:
         payload, status = error
         return payload, status
@@ -3650,7 +3279,7 @@ def app_api_settings_filament_service_advanced_open():
     try:
         opened = _open_file_with_default_app(path)
     except OSError as exc:
-        return _internal_error(exc, "Could not open the advanced filament swap command config")
+        return util._internal_error(exc, "Could not open the advanced filament swap command config")
 
     if not opened:
         return {"error": f"No system file opener found. Edit this file manually: {path}"}, 500
@@ -3830,12 +3459,12 @@ def app_api_printer_z_offset():
         state = mqtt.get_z_offset_state()
         if not state.get("available"):
             try:
-                state = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
+                state = mqtt.refresh_z_offset(timeout=printer_ops.Z_OFFSET_REFRESH_TIMEOUT_S)
             except TimeoutError:
                 state = mqtt.get_z_offset_state()
         return {
             "status": "ok",
-            "z_offset": _serialize_z_offset_state(state),
+            "z_offset": printer_ops._serialize_z_offset_state(state),
         }
 
 
@@ -3848,13 +3477,13 @@ def app_api_printer_z_offset_refresh():
             # the printer is off or offline, so do not wait out the refresh timeout.
             return {"error": "The printer is not responding (no MQTT messages). Is it switched on?"}, 503
         try:
-            state = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
+            state = mqtt.refresh_z_offset(timeout=printer_ops.Z_OFFSET_REFRESH_TIMEOUT_S)
         except TimeoutError as exc:
             return {"error": str(exc)}, 504
         return {
             "status": "ok",
             "message": f"Read live Z-offset {state['mm']:.2f} mm from MQTT 1021.",
-            "z_offset": _serialize_z_offset_state(state),
+            "z_offset": printer_ops._serialize_z_offset_state(state),
         }
 
 
@@ -3863,13 +3492,13 @@ def app_api_printer_z_offset_set():
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
-        target_mm = _parse_z_offset_mm(payload, "target_mm")
+        target_mm = printer_ops._parse_z_offset_mm(payload, "target_mm")
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
     with runtime.borrow_mqtt(printer_index) as mqtt:
         try:
-            return _set_printer_z_offset(mqtt, target_mm)
+            return printer_ops._set_printer_z_offset(mqtt, target_mm)
         except ValueError as exc:
             return {"error": str(exc)}, 400
         except TimeoutError as exc:
@@ -3881,15 +3510,15 @@ def app_api_printer_z_offset_nudge():
     printer_index = runtime._requested_printer_index()
     payload = request.get_json(silent=True)
     try:
-        delta_mm = _parse_z_offset_mm(payload, "delta_mm")
+        delta_mm = printer_ops._parse_z_offset_mm(payload, "delta_mm")
     except ValueError as exc:
         return {"error": str(exc)}, 400
 
     with runtime.borrow_mqtt(printer_index) as mqtt:
         try:
-            current = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
+            current = mqtt.refresh_z_offset(timeout=printer_ops.Z_OFFSET_REFRESH_TIMEOUT_S)
             target_mm = round(current["mm"] + delta_mm, 2)
-            result = _set_printer_z_offset(mqtt, target_mm, current=current)
+            result = printer_ops._set_printer_z_offset(mqtt, target_mm, current=current)
             result["nudge"] = {
                 "mm": delta_mm,
                 "display": f"{delta_mm:+.2f} mm",
@@ -3899,191 +3528,6 @@ def app_api_printer_z_offset_nudge():
             return {"error": str(exc)}, 400
         except TimeoutError as exc:
             return {"error": str(exc)}, 504
-
-
-def _read_bed_leveling_grid(printer_index=None):
-    """Read the bilinear bed leveling grid from the printer via M420 V.
-
-    Opens a short-lived MQTT connection, sends M420 V with a 4-second
-    drain window, parses BL-Grid lines from the combined response, and
-    returns the grid as a 2-D JSON array together with min/max statistics.
-
-    Returns:
-        (data_dict, None) on success where data_dict contains grid/min/max/rows/cols.
-        (None, (error_dict, http_status)) on failure.
-    """
-    import re
-
-    import cli.mqtt as cli_mqtt
-
-    config = app.config.get("config")
-    if not config:
-        return None, ({"error": "No configuration loaded"}, 503)
-
-    with config.open() as cfg:
-        if not cfg:
-            return None, ({"error": "No printers configured"}, 503)
-
-    printer_index = runtime._service_printer_index(printer_index)
-    insecure = app.config.get("insecure", False)
-
-    try:
-        client = cli_mqtt.mqtt_open(config, printer_index, insecure)
-    except Exception as exc:
-        log.warning(f"bed-leveling: MQTT connect failed: {exc}")
-        return None, ({"error": f"MQTT connection failed: {exc}"}, 503)
-
-    try:
-        msgs = cli_mqtt.mqtt_gcode_dump(client, "M420 V", collect_window=4.0)
-    except Exception as exc:
-        log.warning(f"bed-leveling: gcode dump failed: {exc}")
-        return None, ({"error": f"GCode dump failed: {exc}"}, 503)
-    finally:
-        _disconnect_mqtt_client(client)
-
-    # Combine all resData fields into one text block for parsing
-    combined = "\n".join(msg.get("resData", "") for msg in msgs if isinstance(msg, dict))
-
-    # Parse lines like: " BL-Grid-0 -0.767 -0.642 ..."
-    bl_pattern = re.compile(r"BL-Grid-\d+\s+([-\d.\s]+)")
-    grid = []
-    for line in combined.splitlines():
-        match = bl_pattern.search(line)
-        if match:
-            try:
-                values = [float(v) for v in match.group(1).split() if v]
-            except ValueError:
-                # Truncated MQTT responses can glue values together (e.g. "-0.767-0.642")
-                log.warning(f"bed-leveling: could not parse grid row: {line!r}")
-                continue
-            if values:
-                grid.append(values)
-
-    if not grid:
-        log.warning("bed-leveling: no BL-Grid data found in MQTT response")
-        return None, ({"error": "No bed leveling data received from printer"}, 504)
-
-    all_values = [v for row in grid for v in row]
-    data = {
-        "grid": grid,
-        "min": min(all_values),
-        "max": max(all_values),
-        "rows": len(grid),
-        "cols": max(len(row) for row in grid),
-        "printer_index": printer_index,
-    }
-
-    # Persist grid to log directory as a timestamped, printer-scoped .bed file
-    if _log_dir:
-        bed_dir = os.path.join(_log_dir, "bed_leveling")
-        try:
-            from datetime import datetime
-
-            os.makedirs(bed_dir, exist_ok=True)
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            bed_path = os.path.join(bed_dir, f"{ts}_p{printer_index}.bed")
-            with open(bed_path, "w") as f:
-                json.dump(data, f)
-            log.info(f"bed-leveling: saved grid to {bed_path}")
-        except Exception as exc:
-            log.warning(f"bed-leveling: could not save grid: {exc}")
-
-    return data, None
-
-
-_PRINTER_REPORT_COMMANDS = {
-    "firmware": {
-        "label": "Firmware / Capabilities",
-        "gcode": "M115",
-        "window": 2.0,
-        "drain": 2,
-    },
-    "settings": {
-        "label": "Stored Settings",
-        "gcode": "M503",
-        "window": 4.0,
-        "drain": 8,
-    },
-    "probe_offset": {
-        "label": "Probe Offset",
-        "gcode": "M851",
-        "window": 2.0,
-        "drain": 2,
-    },
-    "babystep": {
-        "label": "Babystep / Z-Offset",
-        "gcode": "M290 R",
-        "window": 2.0,
-        "drain": 2,
-    },
-    "bed_mesh": {
-        "label": "Bed Mesh",
-        "gcode": "M420 V",
-        "window": 4.0,
-        "drain": 6,
-    },
-}
-
-
-_SUMMARY_COMMAND_GROUPS = {
-    "leveling": ("M851", "M420", "M290"),
-    "motion": ("M201", "M203", "M204", "M205", "M206"),
-    "thermal": ("M301", "M145"),
-    "motors": ("M907",),
-    "tooling": ("M218",),
-}
-
-
-def _disconnect_mqtt_client(client):
-    mqtt_client = getattr(client, "_mqtt", None)
-    if mqtt_client is None:
-        return
-    try:
-        mqtt_client.disconnect()
-    except Exception as exc:
-        log.debug(f"MQTT client disconnect failed: {exc}")
-
-
-def _probe_printer_storage_files(
-    source="onboard", source_value=None, timeout=5.0, collect_window=1.0, printer_index=None
-):
-    config = app.config.get("config")
-    if not config:
-        return None, ({"error": "No configuration loaded"}, 503)
-
-    with config.open() as cfg:
-        if not cfg:
-            return None, ({"error": "No printers configured"}, 503)
-
-    try:
-        source_value = cli.mqtt.mqtt_file_list_source_value(source=source, value=source_value)
-    except (TypeError, ValueError):
-        return None, ({"error": "Invalid storage source"}, 400)
-
-    printer_index = runtime._service_printer_index(printer_index)
-    insecure = app.config.get("insecure", False)
-
-    client = None
-    try:
-        client = cli.mqtt.mqtt_open(config, printer_index, insecure)
-        result = cli.mqtt.mqtt_file_list_probe(
-            client,
-            source=source,
-            source_value=source_value,
-            timeout=timeout,
-            collect_window=collect_window,
-        )
-    except Exception as exc:
-        log.warning(f"storage-file-list: MQTT probe failed: {exc}")
-        return None, ({"error": f"MQTT storage probe failed: {exc}"}, 503)
-    finally:
-        if client is not None:
-            _disconnect_mqtt_client(client)
-
-    if not result.get("replies"):
-        return None, ({"error": f"No response from printer for storage source '{source}'"}, 504)
-
-    return result, None
 
 
 def _validate_printer_storage_path(file_path, source=None):
@@ -4206,207 +3650,6 @@ def _proxy_preview_image_response(preview_url):
     return response
 
 
-def _clean_printer_report_output(raw_output):
-    import re
-
-    if not raw_output:
-        return ""
-
-    text = re.sub(r"\x1b\[[0-9;]*m", "", raw_output).replace("\r", "\n")
-    lines = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped == "ok" or stripped.startswith("+ringbuf") or stripped == "+rin":
-            continue
-        if stripped.startswith("Unknown com") or (stripped.startswith("X:") and "Count" in stripped):
-            continue
-        lines.append(stripped)
-    return "\n".join(lines)
-
-
-def _collect_printer_gcode_output(client, gcode, *, window, drain):
-    import cli.mqtt as cli_mqtt
-
-    chunks = []
-    msgs = cli_mqtt.mqtt_gcode_dump(client, gcode, collect_window=window)
-    if not msgs:
-        raise TimeoutError(f"No response from printer for {gcode}")
-
-    for msg in msgs:
-        chunks.append(msg.get("resData", ""))
-
-    for probe_num in range(max(0, int(drain))):
-        time.sleep(0.3)
-        probe_msgs = cli_mqtt.mqtt_gcode_dump(client, "M114", collect_window=1.0)
-        if not probe_msgs:
-            break
-        chunk = probe_msgs[0].get("resData", "")
-        chunks.append(chunk)
-        ringbuf_pos = probe_msgs[0].get("resLen", 0)
-        if probe_num > 0 and ringbuf_pos <= 64 and "echo:" not in chunk and "z1:" not in chunk:
-            break
-
-    raw_output = "".join(chunks)
-    cleaned_output = _clean_printer_report_output(raw_output)
-    return {
-        "raw_output": raw_output,
-        "cleaned_output": cleaned_output,
-        "chunks": chunks,
-        "chunk_count": len(chunks),
-    }
-
-
-def _read_printer_report(name, printer_index=None, client=None):
-    import cli.mqtt as cli_mqtt
-
-    if name not in _PRINTER_REPORT_COMMANDS:
-        raise KeyError(name)
-
-    report = _PRINTER_REPORT_COMMANDS[name]
-    owns_client = client is None
-
-    if owns_client:
-        config = app.config.get("config")
-        if not config:
-            raise ConnectionError("No configuration loaded")
-        printer_index = runtime._service_printer_index(printer_index)
-        insecure = app.config.get("insecure", False)
-
-    try:
-        if owns_client:
-            client = cli_mqtt.mqtt_open(config, printer_index, insecure)
-        output = _collect_printer_gcode_output(
-            client,
-            report["gcode"],
-            window=report["window"],
-            drain=report["drain"],
-        )
-    finally:
-        if owns_client and client is not None:
-            _disconnect_mqtt_client(client)
-
-    return {
-        "name": name,
-        "label": report["label"],
-        "gcode": report["gcode"],
-        **output,
-    }
-
-
-def _extract_report_commands(*texts):
-    import re
-
-    pattern = re.compile(r"(M(?:92|145|201|203|204|205|206|218|290|301|420|425|665|851|907)\b[^\r\n+]*)")
-
-    commands = {}
-    for text in texts:
-        if not text:
-            continue
-        for match in pattern.findall(text):
-            command = match.strip()
-            prefix = command.split()[0]
-            commands.setdefault(prefix, command)
-    return commands
-
-
-def _build_command_group(commands, keys):
-    return [{"command": key, "value": commands[key]} for key in keys if key in commands]
-
-
-def _read_printer_settings_summary(printer_index=None):
-    printer_index = runtime._service_printer_index(printer_index)
-    with runtime.borrow_mqtt(printer_index) as mqtt:
-        live_z_offset = mqtt.get_z_offset_state()
-        if not live_z_offset.get("available"):
-            try:
-                live_z_offset = mqtt.refresh_z_offset(timeout=Z_OFFSET_REFRESH_TIMEOUT_S)
-            except TimeoutError:
-                live_z_offset = mqtt.get_z_offset_state()
-
-    import cli.mqtt as cli_mqtt
-
-    # One shared connection for all three reports instead of paying the full
-    # connect/login handshake per report. If the shared open fails, fall back
-    # to per-report connections so error handling matches previous behavior.
-    shared_client = None
-    config = app.config.get("config")
-    if config:
-        try:
-            shared_client = cli_mqtt.mqtt_open(config, printer_index, app.config.get("insecure", False))
-        except Exception:
-            shared_client = None
-
-    reports = {}
-    try:
-        for name in ("settings", "probe_offset", "babystep"):
-            try:
-                reports[name] = _read_printer_report(name, printer_index=printer_index, client=shared_client)
-            except Exception as exc:
-                reports[name] = {"name": name, "error": str(exc)}
-    finally:
-        if shared_client is not None:
-            _disconnect_mqtt_client(shared_client)
-
-    commands = _extract_report_commands(
-        reports.get("settings", {}).get("cleaned_output", ""),
-        reports.get("probe_offset", {}).get("cleaned_output", ""),
-        reports.get("babystep", {}).get("cleaned_output", ""),
-    )
-
-    highlights = []
-    if live_z_offset.get("available"):
-        highlights.append(
-            {
-                "label": "Live Z-Offset",
-                "command": "MQTT 1021",
-                "value": f"{live_z_offset['mm']:.2f} mm",
-            }
-        )
-    if "M851" in commands:
-        highlights.append(
-            {
-                "label": "Stored Probe Offset",
-                "command": "M851",
-                "value": commands["M851"],
-            }
-        )
-    if "M420" in commands:
-        highlights.append(
-            {
-                "label": "Bed Leveling",
-                "command": "M420",
-                "value": commands["M420"],
-            }
-        )
-    if "M301" in commands:
-        highlights.append(
-            {
-                "label": "Hotend PID",
-                "command": "M301",
-                "value": commands["M301"],
-            }
-        )
-
-    groups = {name: _build_command_group(commands, keys) for name, keys in _SUMMARY_COMMAND_GROUPS.items()}
-
-    return {
-        "status": "ok",
-        "live_z_offset": _serialize_z_offset_state(live_z_offset),
-        "highlights": highlights,
-        "groups": groups,
-        "reports": {
-            key: {
-                "name": value.get("name", key),
-                "label": value.get("label"),
-                "gcode": value.get("gcode"),
-                "available": "error" not in value,
-                "error": value.get("error"),
-            }
-            for key, value in reports.items()
-        },
-    }
-
-
 @app.get("/api/printer/bed-leveling")
 def app_api_printer_bed_leveling():
     """Read the bilinear bed leveling grid from the printer.
@@ -4421,7 +3664,7 @@ def app_api_printer_bed_leveling():
     mqtt_svc = runtime.get_mqtt_service(printer_index)
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
         return {"error": "Cannot read bed leveling data while printing"}, 409
-    data, err = _read_bed_leveling_grid(printer_index=printer_index)
+    data, err = printer_ops._read_bed_leveling_grid(printer_index=printer_index)
     if err is not None:
         return err
     return data
@@ -4434,7 +3677,7 @@ def app_api_printer_settings_summary():
     if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
         return {"error": "Cannot read printer settings while printing"}, 409
     try:
-        return _read_printer_settings_summary(printer_index=printer_index)
+        return printer_ops._read_printer_settings_summary(printer_index=printer_index)
     except TimeoutError as exc:
         return {"error": str(exc)}, 504
     except ConnectionError as exc:
@@ -4474,7 +3717,7 @@ def app_api_printer_runtime_state():
 
 @app.get("/api/printer/alerts")
 def app_api_printer_alerts():
-    buffer = _get_printer_alert_buffer()
+    buffer = logbuffers._get_printer_alert_buffer()
     limit = request.args.get("limit", 20, type=int)
     after = request.args.get("after", None, type=int)
     return buffer.snapshot(limit=limit, after_id=after)
@@ -4486,10 +3729,10 @@ def app_api_printer_bed_leveling_last():
     import glob
     import re
 
-    if not _log_dir:
+    if not runtime._log_dir:
         return {"error": "No log directory configured (set ANKERCTL_LOG_DIR)"}, 404
     printer_index = runtime._requested_printer_index()
-    bed_dir = os.path.join(_log_dir, "bed_leveling")
+    bed_dir = os.path.join(runtime._log_dir, "bed_leveling")
     files = sorted(glob.glob(os.path.join(bed_dir, f"*_p{printer_index}.bed")))
     if not files:
         # Legacy files predate per-printer tracking (no _pN suffix); keep them
@@ -4590,9 +3833,9 @@ def app_api_camera_frame():
     except subprocess.TimeoutExpired:
         return {"error": "Camera frame timed out waiting for a response."}, 504
     except RuntimeError as exc:
-        return _internal_error(exc)
+        return util._internal_error(exc)
     except OSError as exc:
-        return _internal_error(exc, "Camera frame capture failed")
+        return util._internal_error(exc, "Camera frame capture failed")
 
     @after_this_request
     def _cleanup(response):
@@ -4776,15 +4019,15 @@ def app_api_snapshot():
         payload, status = exc.args[0]
         return payload, status
     except web.camera.CameraCaptureError as exc:
-        return _internal_error(exc, "Snapshot failed")
+        return util._internal_error(exc, "Snapshot failed")
     except subprocess.TimeoutExpired:
         return {
             "error": "Snapshot timed out waiting for a camera frame. Wait for the camera to respond and try again."
         }, 504
     except RuntimeError as exc:
-        return _internal_error(exc)
+        return util._internal_error(exc)
     except OSError as err:
-        return _internal_error(err, "Snapshot could not run ffmpeg")
+        return util._internal_error(err, "Snapshot could not run ffmpeg")
     finally:
         if prewarm_vq is not None:
             prewarm_vq.viewer_disconnected()
@@ -5785,14 +5028,6 @@ def register_services(app):
         svc.start()
 
 
-@app.get("/api/console/logs")
-def app_api_console_logs():
-    buffer = _get_console_log_buffer()
-    limit = max(1, min(request.args.get("limit", 200, type=int), 1000))
-    after_id = request.args.get("after", default=None, type=int)
-    return buffer.snapshot(limit=limit, after_id=after_id)
-
-
 def webserver(config, printer_index, host, port, insecure=False, **kwargs):
     """
     Starts the Flask webserver
@@ -5806,7 +5041,7 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
     Returns:
         - None
     """
-    _get_console_log_buffer()
+    logbuffers._get_console_log_buffer()
 
     # Filament profile store — initialized once at startup (closing any earlier one, so a
     # second webserver() call in the same process does not leak its connection).
@@ -5884,160 +5119,11 @@ def webserver(config, printer_index, host, port, insecure=False, **kwargs):
     def inject_debug():
         return {"debug_mode": os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true"}
 
-    _configure_access_log_noise()
+    logbuffers._configure_access_log_noise()
     app.run(host=host, port=port)
 
 
-if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
-
-    @app.get("/api/debug/state")
-    def app_api_debug_state():
-        printer_index = runtime._requested_printer_index()
-        with runtime.borrow_mqtt(printer_index) as mqtt:
-            if not mqtt:
-                return {"error": "Service unavailable"}, 503
-            return mqtt.get_state()
-
-    @app.post("/api/debug/config")
-    def app_api_debug_config():
-        payload = request.get_json(silent=True) or {}
-        debug_logging = payload.get("debug_logging")
-        printer_index = runtime._requested_printer_index()
-        with runtime.borrow_mqtt(printer_index) as mqtt:
-            if not mqtt:
-                return {"error": "Service unavailable"}, 503
-            if debug_logging is not None:
-                mqtt.set_debug_logging(bool(debug_logging))
-        return {"status": "ok"}
-
-    @app.post("/api/debug/simulate")
-    def app_api_debug_simulate():
-        payload = request.get_json(silent=True) or {}
-        event_type = payload.get("type")
-        event_payload = payload.get("payload") or {}
-        printer_index = runtime._requested_printer_index()
-        mqtt_svc = runtime.get_mqtt_service(printer_index)
-        if (
-            event_type in ("start", "finish", "fail")
-            and mqtt_svc is not None
-            and getattr(mqtt_svc, "is_printing", False)
-        ):
-            return {"error": "Cannot simulate print lifecycle events while a real print is in progress"}, 409
-        with runtime.borrow_mqtt(printer_index) as mqtt:
-            if not mqtt:
-                return {"error": "Service unavailable"}, 503
-            mqtt.simulate_event(event_type, event_payload)
-        return {"status": "ok"}
-
-    @app.get("/api/debug/logs")
-    def app_api_debug_logs_list():
-        import glob
-
-        if not _log_dir:
-            return {"files": [], "warning": "No log directory configured (set ANKERCTL_LOG_DIR)"}
-        files = glob.glob(os.path.join(_log_dir, "*.log"))
-        return {"files": sorted([os.path.basename(f) for f in files])}
-
-    @app.get("/api/debug/logs/<filename>")
-    def app_api_debug_logs_content(filename):
-        import collections
-
-        if not _log_dir:
-            return {"error": "No log directory configured (set ANKERCTL_LOG_DIR)"}, 404
-        # basic path traversal protection
-        if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".log"):
-            return {"error": "Invalid filename"}, 400
-
-        filepath = os.path.join(_log_dir, filename)
-        if not os.path.realpath(filepath).startswith(os.path.realpath(_log_dir) + os.sep):
-            return {"error": "Invalid filename"}, 400
-        if not os.path.exists(filepath):
-            return {"error": "File not found"}, 404
-
-        lines_count = max(1, min(request.args.get("lines", 500, type=int), 10000))
-
-        try:
-            with open(filepath, encoding="utf-8", errors="replace") as f:
-                # Use collections.deque to keep only last N lines efficiently
-                lines = list(collections.deque(f, lines_count))
-                content = "".join(lines)
-                return {"filename": filename, "content": content}
-        except Exception as e:
-            return _internal_error(e, "Could not read the log file")
-
-    @app.get("/api/debug/services")
-    def app_api_debug_services():
-        result = {}
-        for name, svc in app.svc.svcs.items():
-            result[name] = {
-                "state": svc.state.name,
-                "wanted": svc.wanted,
-                "refs": app.svc.refs.get(name, 0),
-                "type": type(svc).__name__,
-            }
-        return {"services": result}
-
-    @app.post("/api/debug/services/<name>/restart")
-    def app_api_debug_service_restart(name):
-        if name not in app.svc.svcs:
-            return {"error": f"Unknown service: {name}"}, 404
-        svc = app.svc.svcs[name]
-        threading.Thread(target=svc.restart, daemon=True).start()
-        return {"status": "restarting"}
-
-    @app.post("/api/debug/services/<name>/test")
-    def app_api_debug_service_test(name):
-        """Run a quick connectivity probe for a PPPP service."""
-        if name != runtime.LEGACY_PPPP_SERVICE_NAME and not name.startswith(runtime.PPPP_SERVICE_PREFIX):
-            return {"error": f"Test not supported for service '{name}'"}, 400
-
-        import web.service.pppp as pppp_svc
-
-        config = app.config["config"]
-        idx = app.config["printer_index"]
-        if name.startswith(runtime.PPPP_SERVICE_PREFIX):
-            try:
-                idx = int(name.split(":", 1)[1])
-            except (TypeError, ValueError):
-                return {"error": f"Invalid PPPP service name '{name}'"}, 400
-
-        if not config:
-            return {"error": "No printer configured"}, 503
-
-        ok = pppp_svc.probe_pppp(config, idx)
-        return {"result": "ok" if ok else "fail"}
-
-    @app.get("/api/debug/bed-leveling")
-    def app_api_debug_bed_leveling():
-        """Read the bed leveling grid from the printer (debug endpoint).
-
-        Delegates to _read_bed_leveling_grid() for the actual work.
-        """
-        printer_index = runtime._requested_printer_index()
-        mqtt_svc = runtime.get_mqtt_service(printer_index)
-        if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
-            return {"error": "Cannot read bed leveling data while printing"}, 409
-        data, err = _read_bed_leveling_grid(printer_index=printer_index)
-        if err is not None:
-            return err
-        return data
-
-    @app.get("/api/debug/printer-report/<name>")
-    def app_api_debug_printer_report(name):
-        printer_index = runtime._requested_printer_index()
-        mqtt_svc = runtime.get_mqtt_service(printer_index)
-        if mqtt_svc is not None and getattr(mqtt_svc, "is_printing", False):
-            return {"error": "Cannot read printer report while printing"}, 409
-        try:
-            return _read_printer_report(name, printer_index=printer_index)
-        except KeyError:
-            return {"error": f"Unknown printer report: {name}"}, 404
-        except TimeoutError as exc:
-            return {"error": str(exc)}, 504
-        except ConnectionError as exc:
-            return {"error": str(exc)}, 503
-
-
+app.register_blueprint(debug.create_blueprint())
 app.register_blueprint(auth.bp)
 
 # Authentication runs before every other request hook, so an unauthenticated request gets 401

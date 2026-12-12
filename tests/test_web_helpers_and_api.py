@@ -10,31 +10,31 @@ import web as web_module
 from cli.model import Account, Config, Printer
 from libflagship import resolve_root_dir
 from web import (
-    _AccessLogNoiseFilter,
-    _build_command_group,
     _build_filament_move_gcode,
-    _clean_printer_report_output,
     _configure_request_limits,
-    _ConsoleLogBuffer,
     _deep_update,
-    _env_int,
-    _extract_report_commands,
     _filament_service_length,
     _filament_service_temp,
-    _format_signed_mm,
     _hotend_nozzle_max_c,
-    _parse_z_offset_mm,
-    _PrinterAlertBuffer,
-    _probe_printer_storage_files,
     _resolve_apprise,
-    _serialize_z_offset_state,
-    _set_printer_z_offset,
-    _z_offset_mm_to_steps,
-    _z_offset_steps_to_mm,
     app,
 )
 from web.auth import _safe_same_site_redirect_target
 from web.config import ConfigImportError
+from web.logbuffers import _AccessLogNoiseFilter, _ConsoleLogBuffer, _PrinterAlertBuffer
+from web.printer_ops import (
+    _build_command_group,
+    _clean_printer_report_output,
+    _extract_report_commands,
+    _format_signed_mm,
+    _parse_z_offset_mm,
+    _probe_printer_storage_files,
+    _serialize_z_offset_state,
+    _set_printer_z_offset,
+    _z_offset_mm_to_steps,
+    _z_offset_steps_to_mm,
+)
+from web.runtime import _env_int
 from web.util import flash_redirect
 
 
@@ -498,7 +498,7 @@ def test_api_console_logs_returns_recent_entries(monkeypatch):
     client = app.test_client()
     old_login = app.config.get("login")
     old_api_key = app.config.get("api_key")
-    monkeypatch.setattr(web_module, "_get_console_log_buffer", lambda: FakeConsoleBuffer())
+    monkeypatch.setattr(web_module.logbuffers, "_get_console_log_buffer", lambda: FakeConsoleBuffer())
     app.config["login"] = True
     app.config["api_key"] = None
 
@@ -842,7 +842,7 @@ def test_api_printer_alerts_returns_recent_entries(monkeypatch):
     }
     app.config["login"] = True
     app.config["api_key"] = None
-    monkeypatch.setattr(web_module, "_get_printer_alert_buffer", lambda: FakeAlertBuffer())
+    monkeypatch.setattr(web_module.logbuffers, "_get_printer_alert_buffer", lambda: FakeAlertBuffer())
 
     try:
         response = client.get("/api/printer/alerts?limit=15&after=3")
