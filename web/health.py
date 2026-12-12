@@ -16,7 +16,9 @@ import threading
 import time
 from typing import Any
 
+import cli.broker
 import cli.version
+import web.octoprint
 from cli.env import env_path
 from web import runtime
 
@@ -107,6 +109,9 @@ def _printer(mqtt: Any, now: float) -> dict[str, Any]:
     info: dict[str, Any] = {"mqtt": getattr(state_obj, "name", None)}
     last = _number(getattr(mqtt, "last_message_time", None))
     info["last_message_age_sec"] = round(max(0.0, now - last), 1) if last else None
+    # The printer is talking to the broker ankerctl uses when its messages are recent (the
+    # same rule as the OctoPrint-compatible API's "operational").
+    info["online"] = last is not None and last > 0 and now - last < web.octoprint.ONLINE_TIMEOUT_SEC
     try:
         state = mqtt.get_state()
     except Exception as err:  # a monitoring read must not fail on one printer's state
@@ -156,6 +161,7 @@ def collect() -> tuple[dict[str, Any], int]:
         "uptime_sec": round(time.monotonic() - _STARTED, 1),
         "services": services,
         "printers": printers,
+        "mqtt_broker": cli.broker.summary(app.config.get("mqtt_ca_cert")),
         "ffmpeg": runtime._ffmpeg_available(),
         "disk": _volumes(svcs),
         "process": {"rss_bytes": _rss_bytes(), "threads": threading.active_count()},

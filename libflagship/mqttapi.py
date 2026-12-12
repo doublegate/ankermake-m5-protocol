@@ -145,6 +145,11 @@ class AnkerMQTTBaseClient:
 
         raise OSError("Timeout while connecting to mqtt server")
 
+    def peer_certificate(self) -> dict[str, Any] | None:
+        """The broker's verified TLS certificate (ssl.SSLSocket.getpeercert()), or None."""
+        getpeercert = getattr(self._mqtt.socket(), "getpeercert", None)
+        return getpeercert() if getpeercert is not None else None
+
     @property
     def sn(self) -> str:
         return self._printersn

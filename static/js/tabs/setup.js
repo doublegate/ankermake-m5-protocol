@@ -1,7 +1,7 @@
 // Setup tab: account login, notifications, config backup, printer settings, camera,
 // hotend, timelapse and MQTT settings.
 import { apiFetch } from "../core/http.js";
-import { withActivePrinterQuery } from "../core/printer.js";
+import { getActivePrinterIndex, withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, httpErrorMessage } from "../core/util.js";
 import {
@@ -255,6 +255,68 @@ async function loadHotendSettings() {
 let timelapseForm;
 
 let mqttForm;
+
+/**
+ * The Printer MQTT Broker card (T-08.3-01): which broker ankerctl uses and whether the printer
+ * talks to it, from /api/health/details (`mqtt_broker`, and the printer's `online` and
+ * `last_message_age_sec`). Returns plain text for the three rows; the caller sets textContent.
+ */
+export function describeMqttBroker(report, printerIndex) {
+    const broker = (report && report.mqtt_broker) || {};
+    const printers = (report && report.printers) || {};
+    const printer = printers[String(printerIndex)] || null;
+    let name;
+    if (broker.mode === "local") {
+        const where = broker.host ? `${broker.host}:${broker.port}` : "not set";
+        name = `Local broker (${where})`;
+        if (broker.ca_cert) {
+            name += `, CA ${broker.ca_cert}`;
+        }
+    } else if (broker.mode === "cloud") {
+        name = "Anker cloud (by the account's region)";
+    } else {
+        name = "Unknown";
+    }
+    let client;
+    if (broker.error) {
+        client = `Not connected: ${broker.error}`;
+    } else if (printer && printer.mqtt) {
+        client = printer.mqtt === "Running" ? "Connected" : `Not connected (${printer.mqtt})`;
+    } else {
+        client = "No MQTT service for this printer";
+    }
+    let printerText;
+    if (!printer) {
+        printerText = "Unknown";
+    } else if (printer.last_message_age_sec === null || printer.last_message_age_sec === undefined) {
+        printerText = "No message from the printer yet";
+    } else {
+        const age = Math.round(printer.last_message_age_sec);
+        printerText = printer.online
+            ? `Connected (last message ${age} s ago)`
+            : `Not connected (last message ${age} s ago)`;
+    }
+    return { name, client, printer: printerText, ok: Boolean(printer && printer.online && !broker.error) };
+}
+
+async function loadMqttBrokerStatus() {
+    const nameEl = document.getElementById("mqtt-broker-name");
+    const clientEl = document.getElementById("mqtt-broker-client");
+    const printerEl = document.getElementById("mqtt-broker-printer");
+    if (!nameEl || !clientEl || !printerEl) {
+        return;
+    }
+    const { data, error } = await apiFetch("/api/health/details");
+    if (!data || !data.mqtt_broker) {
+        nameEl.textContent = `Unavailable: ${error || "no answer"}`;
+        return;
+    }
+    const text = describeMqttBroker(data, getActivePrinterIndex());
+    nameEl.textContent = text.name;
+    clientEl.textContent = text.client;
+    printerEl.textContent = text.printer;
+    printerEl.className = `col-sm-8 ${text.ok ? "text-success" : "text-warning"}`;
+}
 
 export function init() {
     appriseForm = $("#apprise-form");
@@ -653,6 +715,14 @@ export function init() {
             btn.prop("disabled", false);
         }
     });
+
+    $("#mqtt-broker-refresh-btn").on("click", function () {
+        loadMqttBrokerStatus().catch((err) => console.warn("Failed to read the MQTT broker status", err));
+    });
+    $("#setup-printer-tab").on("shown.bs.tab", function () {
+        loadMqttBrokerStatus().catch((err) => console.warn("Failed to read the MQTT broker status", err));
+    });
+    loadMqttBrokerStatus().catch((err) => console.warn("Failed to read the MQTT broker status", err));
 
     if (document.getElementById("printer-settings-summary-status")) {
         loadPrinterSettingsSummary().catch(function (err) {

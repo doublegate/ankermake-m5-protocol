@@ -246,6 +246,16 @@ ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is 
 against its format, and an existing configuration is replaced only after confirmation.
 The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
+### A local MQTT broker instead of Anker's (opt-in)
+
+Live status and printer controls travel over MQTT, through Anker's cloud broker by default.
+`ANKERCTL_MQTT_BROKER=local` points ankerctl at a Mosquitto you run instead, verified against
+your own CA (host name included) and with its own broker account; the printer reaches it
+through a DNS rewrite of Anker's MQTT names. `docker-compose_offline.yaml` and `offline/` set up
+a hardened broker (TLS only, no anonymous clients, an ACL). Setting it back to `cloud` and
+restarting returns to Anker's broker. Whether every printer firmware accepts a local broker is
+still being confirmed; see [documentation/local-mqtt-broker.md](documentation/local-mqtt-broker.md).
+
 ---
 
 ## Everyday use

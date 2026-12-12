@@ -84,7 +84,7 @@ The project follows a three-tier architecture:
 | `specification/` | `.stf` protocol specs, the codegen input |
 | `tests/` | pytest suite, ~110 modules (see `docs/agents/development.md` for coverage) |
 | `hassio-addon/` | Home Assistant add-on packaging |
-| `offline/` | Offline MQTT broker (Mosquitto) for local testing |
+| `offline/` | Local MQTT broker (Mosquitto): hardened config, ACL, certificate and account scripts (documentation/local-mqtt-broker.md) |
 | `examples/` | Standalone protocol scripts |
 | `packaging/` | PyInstaller spec and assets; `linux/` the systemd unit and logrotate configuration |
 | `benchmarks/` | Benchmark scripts (PPPP hot path, history, uploads, web requests, web server) |

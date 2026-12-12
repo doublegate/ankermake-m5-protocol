@@ -369,6 +369,32 @@
                             </div>
                             <div class="col-lg-6">
                                 <div class="card">
+                                    <div class="card-header fs-4 d-flex justify-content-between align-items-center">
+                                        <span>Printer MQTT Broker</span>
+                                        <button id="mqtt-broker-refresh-btn" type="button"
+                                            class="btn btn-sm btn-outline-primary">
+                                            {{ macro.bi_icon("arrow-clockwise") }} Refresh
+                                        </button>
+                                    </div>
+                                    <div class="card-body">
+                                        <dl class="row small mb-2">
+                                            <dt class="col-sm-4">Broker</dt>
+                                            <dd class="col-sm-8" id="mqtt-broker-name">Loading...</dd>
+                                            <dt class="col-sm-4">ankerctl</dt>
+                                            <dd class="col-sm-8" id="mqtt-broker-client">-</dd>
+                                            <dt class="col-sm-4">Printer</dt>
+                                            <dd class="col-sm-8" id="mqtt-broker-printer">-</dd>
+                                        </dl>
+                                        <p class="small text-muted mb-0">
+                                            Chosen with <code>ANKERCTL_MQTT_BROKER</code> (<code>cloud</code>, the
+                                            default, or <code>local</code>) and a restart; see
+                                            <code>documentation/local-mqtt-broker.md</code>.
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card">
                                     <div class="card-header fs-4">
                                         Upload Speed
                                     </div>
