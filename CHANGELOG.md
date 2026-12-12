@@ -60,6 +60,16 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The grade-D functions (radon complexity 21 to 29) in `cli/` and the web layer are split, each
+  pinned first by characterization tests where the suite missed a path (T-07.6-02):
+  `_find_time_patch` 28 → 6 (`_TimePatchScan`), `cli.backup.build_archive` 23 → 8,
+  `read_archive` 23 → 4, `_config_is_well_formed` 23 → 12, `build_manual_config` 24 → 12,
+  `web.auth._check_api_key` 28 → 19, `AppriseNotifier._capture_live_snapshot` 21 → 14, the home
+  page view `app_root` 22 → 12, the filament swap start 21 → 19 and `/ws/ctrl` 22 → 9. The
+  debug routes are defined at module level and registered from `_DEV_ROUTES` (ruff counted all
+  eleven nested views against `create_blueprint`, 36). Routes, answers and log lines are
+  unchanged; new tests: `test_backup_paths`, `test_auth_static_assets`, `test_home_page_context`,
+  `test_notifier_printer_snapshot`, `test_filament_swap_start`, `test_ws_ctrl_messages`.
 - `PPPPService.worker_run()`, the PPPP hot path tuned in 1.15.0, is split into steps
   (`_connected_api`, `_poll`, `_drain_socket`, `_dispatch_drw`, `_read_stream_head`,
   `_read_aabb_reply`): cyclomatic complexity 31 (radon) to 9, pinned first by
