@@ -34,6 +34,22 @@ point at that repository. 1.11.2 is the first release of this fork
   `tests/test_command_type_names.py` cross-checks the spec, the Python enum and the JS module and
   fails on a numeric comparison. Only visible difference: `ankerctl mqtt monitor` labels those
   three types by name instead of `unknown`, and `mqtt send` accepts the three names.
+||||||| 2943ee7
+- Dead code and tracked build artifacts are gone (T-06.5-02, T-06.5-03; ARCH-08, ARCH-10,
+  QUAL-13, QUAL-15). Removed without callers anywhere (code, tests, templates, the HA add-on):
+  `cli.mqtt.mqtt_query`, `libflagship.notifications.events.is_known_event`,
+  `web.runtime._camera_feature_available` and `_stop_switchable_services`,
+  `web.filament_swap._send_filament_service_gcode`, and the front-end `getPercentage()` and
+  `dbgRefreshBedLevel()` (its Debug-tab elements were gone). The `unittest.TestCase` embedded in
+  `libflagship/cyclic.py` moved to `tests/test_cyclic_and_channel_locking.py`, so it now runs.
+  `PacketWriter` (`--pppp-dump`) is a context manager, the Apprise attachment upload releases its
+  handles and temporary files through one `contextlib.ExitStack`, the never-sent
+  `PktSessionReady` reply is no longer built on every session-ready report, and the last
+  out-of-order import (`cli/config.py`) moved to the top. The Windows build outputs of
+  `examples/ankernet_probe.cpp` (`ankernet_probe.obj`, `examples/ankernet_probe.{exe,exp,lib}`,
+  about 1.4 MB that shipped in every source archive) are no longer tracked; `.gitignore` covers
+  MSVC outputs and `tests/test_repo_hygiene.py` keeps build outputs and scratch directories out
+  of git. `AnkerHTTPHubApiV1`/`V2` stay as public `libflagship` API. No behaviour change.
 - One typed environment parser (T-06.3-02, QUAL-07): `cli/env.py` gains `env_bool`,
   `env_choice`, `env_path` and `env_str` beside `env_int`/`env_float`, and every variable
   parsed in `ankerctl.py`, `cli/` and `web/` goes through them (25 sites: the config-default

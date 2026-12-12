@@ -21,6 +21,12 @@ class PacketWriter:
         if not self.fd.closed:
             self.fd.close()
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+
     def write(self, data, addr, type="-"):
         self.fd.write(f"{self.timestamp()} {type} {addr[0]}:{addr[1]} {enhex(data)}\n")
 
