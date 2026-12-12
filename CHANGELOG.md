@@ -13,6 +13,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed
+
+- `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
+  lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
+  and its test now requires the file to match the generator exactly.
+
 ## [1.16.0] - 2026-12-12
 
 **1.16.0, the code quality and structure release** (OctoPrint-RPi phase 6). Nothing here is
