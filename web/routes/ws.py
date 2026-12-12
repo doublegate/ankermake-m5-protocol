@@ -1,0 +1,444 @@
+"""WebSocket routes (blueprint `ws`): `/ws/mqtt` (printer events), `/ws/video` (H.264 frames),
+`/ws/pppp-state` (PPPP reachability, with the shared probe scheduler), `/ws/upload` (upload
+progress) and `/ws/ctrl` (light, video quality and video on/off). Every handler authenticates
+through `web.auth._validate_ws_auth` first.
+"""
+
+import json
+import logging
+import threading
+import time
+
+from flask import Blueprint
+from flask_sock import Sock
+from simple_websocket.errors import ConnectionClosed
+
+import web.service.video
+from web import auth, runtime
+from web.routes import printer as printer_routes
+
+log = logging.getLogger("web")
+bp = Blueprint("ws", __name__)
+# Routes only: flask_sock registers each handler on `bp` (`sock.route(..., bp=bp)`) and reads
+# SOCK_SERVER_OPTIONS from the app config at request time.
+sock = Sock()
+
+
+@sock.route("/ws/mqtt", bp=bp)
+def mqtt(sock):
+    """
+    Handles receiving and sending messages on the 'mqttqueue' stream service through websocket
+    """
+    if not runtime.app.config["login"]:
+        return
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
+        return
+    if not auth._validate_ws_auth(sock):
+        return
+
+    # A newly opened tab expects a live connection, so cancel a reconnect back-off, but at
+    # most once per interval: the page reconnects by itself after every watchdog restart.
+    _mqtt_svc_ref = runtime.get_mqtt_service(printer_index)
+    if _mqtt_svc_ref is not None and printer_routes._reset_backoff_for_new_viewer(_mqtt_svc_ref):
+        log.info("/ws/mqtt: new client connected, cancelling MQTT reconnect back-off")
+    try:
+        for data in runtime.stream_mqtt(
+            printer_index, maxsize=runtime.MQTT_STREAM_QUEUE_MAX, keep_streaming=runtime._ws_connected(sock)
+        ):
+            log.debug(f"MQTT message: {data}")
+            sock.send(json.dumps(data))
+    except ConnectionClosed:
+        log.debug("/ws/mqtt closed by client")
+    except OSError as exc:
+        log.debug(f"/ws/mqtt closed during send: {exc}")
+    except Exception as exc:
+        log.warning(f"/ws/mqtt error: {exc}")
+        log.info("Stack trace:", exc_info=True)
+
+
+@sock.route("/ws/video", bp=bp)
+def video(sock):
+    """
+    Handles receiving and sending messages on the 'videoqueue' stream service through websocket.
+
+    Each connected client expresses intent to receive video by connecting here.
+    video_enabled is set True on connect and cleared when the last client disconnects,
+    so multiple tabs can independently enable/disable without interfering.
+    """
+    if not runtime.app.config["login"]:
+        return
+    printer_index = runtime._requested_printer_index()
+    if not runtime._printer_video_supported(printer_index=printer_index) or runtime._printer_is_unsupported(
+        printer_index=printer_index
+    ):
+        return
+    if not auth._validate_ws_auth(sock):
+        return
+
+    vq = runtime.get_video_service(printer_index)
+    if not vq:
+        return
+
+    vq.viewer_connected()
+    try:
+        for msg in runtime.stream_videoqueue(
+            printer_index, maxsize=runtime.VIDEO_STREAM_QUEUE_MAX, keep_streaming=runtime._ws_connected(sock)
+        ):
+            payload = getattr(msg, "data", None)
+            if not payload:
+                continue
+            sock.send(payload)
+    except ConnectionClosed:
+        log.debug("/ws/video closed by client")
+    except OSError as exc:
+        log.debug(f"/ws/video closed during send: {exc}")
+    except Exception as exc:
+        log.warning(f"/ws/video error: {exc}")
+        log.info("Stack trace:", exc_info=True)
+    finally:
+        # /ws/video is only a consumer of the shared video service.
+        # The explicit owner of video enable/disable is /ws/ctrl via
+        # {"video_enabled": true/false}.  Do not tear the service down here,
+        # because transient websocket disconnects or reconnects would otherwise
+        # stop live video for the whole app.
+        try:
+            vq.viewer_disconnected()
+        except Exception as exc:
+            log.debug(f"/ws/video cleanup failed: {exc}")
+
+
+def _maybe_start_pppp_probe(reason="scheduled", printer_index=None):
+    """Spawn a shared probe thread if one isn't already running and clients are watching."""
+    import web.service.pppp as pppp_svc
+
+    printer_index = runtime._requested_printer_index() if printer_index is None else int(printer_index)
+    probe = runtime._get_pppp_probe_state(printer_index)
+
+    pppp_service = runtime.get_pppp_service(printer_index)
+    if pppp_service is not None and getattr(pppp_service, "wanted", False):
+        log.debug(
+            "Skipping PPPP probe for printer_index=%s because PPPP service is already reconnecting "
+            "(state=%s, connected=%s)",
+            printer_index,
+            getattr(pppp_service, "state", None),
+            getattr(pppp_service, "connected", False),
+        )
+        return
+
+    video_service = runtime.get_video_service(printer_index)
+    if video_service is not None and getattr(video_service, "_awaiting_pppp_recycle", False):
+        log.debug(
+            "Skipping PPPP probe for printer_index=%s because VideoQueue is recycling PPPP in place "
+            "(wanted=%s, video_enabled=%s, timelapse_enabled=%s)",
+            printer_index,
+            getattr(video_service, "wanted", False),
+            getattr(video_service, "video_enabled", False),
+            getattr(video_service, "timelapse_enabled", False),
+        )
+        return
+
+    with runtime.app.pppp_probe_lock:
+        thread = probe["thread"]
+        if thread is not None and thread.is_alive():
+            return  # already running
+        if probe["client_count"] <= 0:
+            return  # no clients watching, don't probe
+
+        config = runtime.app.config["config"]
+        idx = printer_index
+
+        def _run():
+            result = pppp_svc.probe_pppp(config, idx)
+            with runtime.app.pppp_probe_lock:
+                probe["result"] = result
+                probe["last_time"] = time.monotonic()
+                if result:
+                    probe["fail_count"] = 0
+                else:
+                    probe["fail_count"] += 1
+                fail_count = probe["fail_count"]
+            log.info(
+                "PPPP probe result for printer_index=%s: %s (fail_count=%s)",
+                idx,
+                "ok" if result else "fail",
+                fail_count,
+            )
+
+        t = threading.Thread(target=_run, daemon=True)
+        probe["thread"] = t
+        t.start()
+        log.info(
+            "Starting PPPP probe for printer_index=%s (%s, fail_count=%s)",
+            printer_index,
+            reason,
+            probe["fail_count"],
+        )
+
+
+def _pppp_probe_interval(fail_count: int) -> float:
+    """Return seconds to wait before the next PPPP probe.
+
+    fail_count 0-2  → 15 s (fast retry)
+    fail_count 3-10 → 60 s (steady state)
+    fail_count 11+  → doubles every 10 failures, capped at 300 s
+    """
+    if fail_count <= 2:
+        return 15.0
+    extra_doublings = max(0, (fail_count - 3) // 10)
+    return min(60.0 * (2**extra_doublings), 300.0)
+
+
+@sock.route("/ws/pppp-state", bp=bp)
+def pppp_state(sock):
+    """
+    Provides the status of the 'pppp' stream service through websocket.
+
+    Uses a passive read of the service registry so this handler never holds
+    a PPPP ref and never starts the service on its own.  That way the phone
+    app can open its own PPPP session even while the web UI is open.
+
+    When MQTT has been silent for >30 seconds and PPPP is not actively
+    connected, a background probe is triggered (at most once per 60s) to
+    check if the printer is reachable on the LAN.
+
+    States emitted:
+      "dormant"      — service not running (video/timelapse not active)
+      "connected"    — service running and PPPP handshake complete, or probe succeeded
+      "connecting"   — service wanted and attempting its first handshake
+      "disconnected" — service was connected but the connection was lost, or probe failed
+    """
+    if not runtime.app.config["login"]:
+        log.info("Websocket connection rejected: no printer configured (use 'config import' or 'config login')")
+        return
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
+        log.info("Websocket connection rejected: printer_index=%s is an unsupported device", printer_index)
+        return
+    if not auth._validate_ws_auth(sock):
+        return
+
+    log.info("Starting PPPP state websocket handler for printer_index=%s", printer_index)
+
+    last_status = None
+    last_source = None
+    last_keepalive = 0.0
+    pppp_was_connected = False  # True once we see "connected"; resets on dormant
+    mqtt_was_stale = False  # tracks previous stale state to detect recovery
+
+    # Scheduling constants
+    PROBE_SUCCESS_FRESH_SEC = 5.0  # only trust cached probe success briefly
+    MQTT_STALE_AFTER = 30.0  # MQTT considered stale after 30s silence
+
+    # Register this client and kick off an immediate probe if we're the first.
+    probe = runtime._get_pppp_probe_state(printer_index)
+    with runtime.app.pppp_probe_lock:
+        probe["client_count"] += 1
+        is_first = probe["client_count"] == 1
+
+    if is_first:
+        _maybe_start_pppp_probe("first client", printer_index=printer_index)
+
+    try:
+        # State only changes are sent, so a client that left during a steady
+        # state would otherwise keep this loop (and its probes) running.
+        while getattr(sock, "connected", True):
+            now = time.time()
+            mono_now = time.monotonic()  # probe intervals survive NTP steps
+
+            # Passive read — no ref-count increment, never starts the service.
+            probe = runtime._get_pppp_probe_state(printer_index)
+            pppp = runtime.get_pppp_service(printer_index)
+            current_source = "none"
+
+            if pppp is not None and bool(getattr(pppp, "connected", False)):
+                current_status = "connected"
+                current_source = "service"
+                pppp_was_connected = True
+                with runtime.app.pppp_probe_lock:
+                    probe["result"] = None
+                    probe["fail_count"] = 0
+            else:
+                # Check MQTT staleness and detect recovery transition
+                mqtt_svc = runtime.get_mqtt_service(printer_index)
+                mqtt_last = getattr(mqtt_svc, "last_message_time", 0.0) if mqtt_svc else 0.0
+                mqtt_stale = mqtt_last > 0 and (now - mqtt_last) > MQTT_STALE_AFTER
+
+                mqtt_recovered = mqtt_was_stale and not mqtt_stale
+                if mqtt_recovered:
+                    log.info("MQTT recovered — resetting PPPP probe state")
+                    with runtime.app.pppp_probe_lock:
+                        probe["result"] = None
+                        probe["fail_count"] = 0
+                mqtt_was_stale = mqtt_stale
+
+                # Snapshot shared probe state under lock
+                with runtime.app.pppp_probe_lock:
+                    probe_result = probe["result"]
+                    last_probe_time = probe["last_time"]
+                    probe_fail_count = probe["fail_count"]
+
+                # Exponential back-off: fast retries → steady 60 s → doubles every 10 failures, capped at 300 s
+                next_interval = _pppp_probe_interval(probe_fail_count)
+
+                # Also probe when PPPP was recently connected but service stopped
+                # (e.g. last video client disconnected) so the badge refreshes.
+                pppp_went_dormant = pppp_was_connected and probe_result is None
+                probe_success_fresh = (
+                    probe_result is True
+                    and last_probe_time > 0
+                    and (mono_now - last_probe_time) <= PROBE_SUCCESS_FRESH_SEC
+                )
+                # A stale successful probe should only stop cached-green badges; it should not
+                # cause another passive probe by itself or the UI loops while video is off.
+                should_probe = (mqtt_stale or mqtt_recovered or probe_result is False or pppp_went_dormant) and (
+                    mono_now - last_probe_time
+                ) > next_interval
+                if should_probe:
+                    reason = (
+                        "PPPP service stopped"
+                        if pppp_went_dormant
+                        else "MQTT recovered"
+                        if mqtt_recovered
+                        else "MQTT stale"
+                        if mqtt_stale
+                        else "retry after fail"
+                    )
+                    _maybe_start_pppp_probe(reason, printer_index=printer_index)
+
+                if probe_success_fresh:
+                    current_status = "connected"
+                    current_source = "probe"
+                elif probe_result is False:
+                    current_status = "disconnected"
+                    current_source = "probe"
+                elif pppp is not None and getattr(pppp, "wanted", False) and pppp_was_connected:
+                    # Service is still wanted but lost its PPPP connection.
+                    current_status = "disconnected"
+                    current_source = "service"
+                elif pppp is not None and getattr(pppp, "wanted", False):
+                    # Wanted but not connected yet: first handshake in progress.
+                    current_status = "connecting"
+                    current_source = "service"
+                else:
+                    # Service not running or connecting for the first time → dormant.
+                    current_status = "dormant"
+                    if pppp is None or not getattr(pppp, "wanted", False):
+                        pppp_was_connected = False
+
+            if (
+                current_status != last_status
+                or current_source != last_source
+                or (current_status == "connected" and now - last_keepalive >= 10.0)
+            ):
+                sock.send(json.dumps({"status": current_status, "source": current_source}))
+                last_status = current_status
+                last_source = current_source
+                if current_status == "connected":
+                    last_keepalive = now
+
+            time.sleep(1.0)
+    except ConnectionClosed:
+        log.debug("WebSocket connection closed by client")
+    except Exception as e:
+        log.warning(f"Error in PPPP state websocket handler: {e}")
+        log.info("Stack trace:", exc_info=True)
+    finally:
+        try:
+            probe = runtime._get_pppp_probe_state(printer_index)
+            with runtime.app.pppp_probe_lock:
+                probe["client_count"] = max(0, int(probe["client_count"]) - 1)
+        except Exception as exc:
+            log.debug(f"PPPP state cleanup failed: {exc}")
+        log.debug("PPPP state websocket handler ending")
+
+
+@sock.route("/ws/upload", bp=bp)
+def upload(sock):
+    """
+    Provides upload progress updates through websocket
+    """
+    if not runtime.app.config["login"] or runtime.app.config.get("unsupported_device"):
+        return
+    if not auth._validate_ws_auth(sock):
+        return
+
+    try:
+        for data in runtime.app.svc.stream("filetransfer", maxsize=runtime.UPLOAD_STREAM_QUEUE_MAX):
+            sock.send(json.dumps(data))
+    except ConnectionClosed:
+        log.debug("/ws/upload closed by client")
+    except OSError as exc:
+        log.debug(f"/ws/upload closed during send: {exc}")
+    except Exception as exc:
+        log.warning(f"/ws/upload error: {exc}")
+        log.info("Stack trace:", exc_info=True)
+
+
+@sock.route("/ws/ctrl", bp=bp)
+def ctrl(sock):
+    """
+    Handles controlling of light and video quality through websocket
+    """
+    if not runtime.app.config["login"]:
+        return
+    printer_index = runtime._requested_printer_index()
+    if runtime._printer_is_unsupported(printer_index=printer_index):
+        return
+    if not auth._validate_ws_auth(sock):
+        return
+
+    # send a response on connect, to let the client know the connection is ready
+    sock.send(json.dumps({"ankerctl": 1}))
+    vq = runtime.get_video_service(printer_index)
+    if vq:
+        profile_id = getattr(vq, "saved_video_profile_id", None)
+        if profile_id is None:
+            profile_id = web.service.video.VIDEO_PROFILE_DEFAULT_ID
+        sock.send(json.dumps({"video_profile": profile_id}))
+
+    while True:
+        try:
+            data = sock.receive()
+            if data is None:
+                break
+            msg = json.loads(data)
+        except ConnectionClosed:
+            break
+        except (json.JSONDecodeError, TypeError) as exc:
+            log.warning(f"/ws/ctrl: malformed message, ignoring: {exc}")
+            continue
+        except Exception as exc:
+            log.warning(f"/ws/ctrl: unexpected error, ignoring: {exc}")
+            continue
+        if not isinstance(msg, dict):
+            # JSON 123, null or "light" parsed fine and then crashed the handler (BUG-21).
+            log.warning(f"/ws/ctrl: expected a JSON object, ignoring: {type(msg).__name__}")
+            continue
+
+        if "light" in msg:
+            if isinstance(msg["light"], bool):
+                runtime.set_printer_light_state(msg["light"], printer_index)
+            else:
+                log.warning(f"Invalid 'light' value (expected bool): {msg['light']!r}")
+
+        if "video_profile" in msg:
+            if isinstance(msg["video_profile"], str):
+                with runtime.borrow_videoqueue(printer_index) as vq:
+                    vq.api_video_profile(msg["video_profile"])
+            else:
+                log.warning(f"Invalid 'video_profile' value (expected str): {msg['video_profile']!r}")
+        elif "quality" in msg:
+            if isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool):
+                with runtime.borrow_videoqueue(printer_index) as vq:
+                    vq.api_video_mode(msg["quality"])
+            else:
+                log.warning(f"Invalid 'quality' value (expected int): {msg['quality']!r}")
+
+        if "video_enabled" in msg:
+            if not isinstance(msg["video_enabled"], bool):
+                log.warning(f"Invalid 'video_enabled' value (expected bool): {msg['video_enabled']!r}")
+                continue
+            vq = runtime.get_video_service(printer_index)
+            if vq:
+                vq.set_video_enabled(msg["video_enabled"])

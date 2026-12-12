@@ -15,6 +15,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The WebSocket routes move into blueprint `ws` (`web/routes/ws.py`, T-06.1-01): `/ws/mqtt`,
+  `/ws/video`, `/ws/pppp-state` with the shared PPPP probe scheduler, `/ws/upload` and
+  `/ws/ctrl`, registered through flask_sock on the blueprint. Pure move; the ping interval
+  (`SOCK_SERVER_OPTIONS`) and the authentication before the upgrade are unchanged. Endpoint
+  names gain the `ws.` prefix.
 - The settings routes move into blueprint `settings` (`web/routes/settings.py`, T-06.1-01):
   notifications and the test message, camera, timelapse, MQTT and Home Assistant, filament
   service and its advanced command file, the Windows launcher, with the secret masking and

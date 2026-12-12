@@ -65,7 +65,9 @@ def test_debug_log_viewer_serves_only_log_files(tmp_path):
 def test_ws_ctrl_rejects_boolean_quality():
     import inspect
 
-    source = inspect.getsource(web)
+    import web.routes.ws
+
+    source = inspect.getsource(web.routes.ws)
     assert 'isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool)' in source
 
 

@@ -45,6 +45,9 @@
     ],
     "timelapse": [
       "_default_template_ctx_processor"
+    ],
+    "ws": [
+      "_default_template_ctx_processor"
     ]
   },
   "error_handlers": [
@@ -721,7 +724,7 @@
       "websocket": false
     },
     {
-      "endpoint": "ctrl",
+      "endpoint": "ws.ctrl",
       "methods": [
         "GET"
       ],
@@ -729,7 +732,7 @@
       "websocket": true
     },
     {
-      "endpoint": "mqtt",
+      "endpoint": "ws.mqtt",
       "methods": [
         "GET"
       ],
@@ -737,7 +740,7 @@
       "websocket": true
     },
     {
-      "endpoint": "pppp_state",
+      "endpoint": "ws.pppp_state",
       "methods": [
         "GET"
       ],
@@ -745,7 +748,7 @@
       "websocket": true
     },
     {
-      "endpoint": "upload",
+      "endpoint": "ws.upload",
       "methods": [
         "GET"
       ],
@@ -753,7 +756,7 @@
       "websocket": true
     },
     {
-      "endpoint": "video",
+      "endpoint": "ws.video",
       "methods": [
         "GET"
       ],
