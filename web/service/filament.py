@@ -1,14 +1,11 @@
 """Filament profile store backed by SQLite."""
 
-import contextlib
 import logging
-import os
 import re
 import sqlite3
-import threading
 
 from cli.model import HOTEND_ALL_METAL_NOZZLE_MAX_C, HOTEND_BED_MAX_C
-from web.lib.sqlite_recovery import is_corruption, quarantine_database
+from web.lib.sqlite_store import SqliteStore
 
 log = logging.getLogger(__name__)
 
@@ -540,150 +537,23 @@ _FIELDS = [
 ]
 
 
-class FilamentStore:
+class FilamentStore(SqliteStore):
     """Thread-safe SQLite filament profile store."""
+
+    _LABEL = "Filament store"
+    _DEGRADED_MESSAGE = (
+        "Filament store %s cannot be opened (%s): profile changes are not being saved "
+        "until ankerctl restarts with a working database"
+    )
 
     def __init__(self, db_path):
         self.db_path = db_path
-        self._lock = threading.RLock()
-        self._conn = None
-        self.degraded = None
-        try:
-            self._init_db()
-        except (sqlite3.Error, OSError) as exc:
-            # Only at construction; reinit_schema() keeps a working connection on failure.
-            self._run_in_memory(exc)
+        # Degraded mode only at construction; reinit_schema() keeps a working connection on
+        # failure (web.lib.sqlite_store).
+        self._init_store(log)
 
-    def _open_connection(self):
-        conn = sqlite3.connect(
-            str(self.db_path),
-            check_same_thread=False,
-            timeout=10,
-        )
-        try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.commit()
-        except BaseException as exc:
-            # A half-opened connection must not leak on a transient error ("database is
-            # locked"). On corruption, close it only after the files are quarantined: closing
-            # it first lets SQLite delete the -wal file the quarantine must keep (see
-            # _recreate_db_after_corruption).
-            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
-                self._failed_conn = conn
-            else:
-                conn.close()
-            raise
-        return conn
-
-    def _close_failed_connection(self):
-        conn = getattr(self, "_failed_conn", None)
-        self._failed_conn = None
-        if conn is not None:
-            with contextlib.suppress(Exception):
-                conn.close()
-
-    @contextlib.contextmanager
-    def _connect(self):
-        """Yield the persistent connection; auto-commits on clean exit, rolls back on exception.
-
-        Holds ``self._lock`` for the whole transaction: the connection is shared across threads
-        (``check_same_thread=False``), so two threads inside one implicit transaction corrupt
-        it.  Same fix as ``PrintHistory._connect()``; it is an RLock, so callers that already
-        hold it are unaffected.
-        """
-        with self._lock:
-            conn = self._conn
-            if conn is None:
-                raise RuntimeError("Filament store: database connection is closed")
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
-
-    def close(self):
-        """Close the persistent connection. Call from worker_stop / teardown."""
-        with self._lock:
-            if self._conn is not None:
-                with contextlib.suppress(Exception):
-                    self._conn.close()
-                self._conn = None
-
-    def _recreate_db_after_corruption(self, exc):
-        """Replace the database only for genuine corruption, keeping the old files.
-
-        Transient errors (locked, read-only, disk full, I/O) are re-raised untouched: the data
-        on disk is intact, and deleting it is the one unrecoverable response.
-        """
-        db_path = os.fspath(self.db_path)
-        if db_path == ":memory:" or not is_corruption(exc):
-            self._close_failed_connection()
-            raise exc
-        if self._conn is not None:
-            with contextlib.suppress(Exception):
-                self._conn.close()
-            self._conn = None
-        quarantine_database(db_path, "Filament store")
-        self._close_failed_connection()
-
-    def reinit_schema(self, migrate=True):
-        """Re-run schema creation and migrations on a fresh connection, then swap it in.
-
-        A backup restore can replace the database contents (possibly an older schema) under
-        the running service. The new connection is opened and initialised first; only then is
-        the old one closed, so a failure (raised to the caller) leaves the old one working.
-        ``migrate=False`` only reconnects: for a second store on an already migrated file.
-        """
-        with self._lock:
-            new = self._open_connection()
-            try:
-                if migrate:
-                    new.executescript(_SCHEMA)
-                    self._migrate_schema(new)
-                    if new.execute("SELECT COUNT(*) FROM filaments").fetchone()[0] == 0:
-                        self._seed_defaults(new)
-                    new.commit()
-            except BaseException:
-                new.close()
-                raise
-            old, self._conn = self._conn, new
-            if old is not None:
-                with contextlib.suppress(Exception):
-                    old.close()
-
-    def _init_db(self):
-        with self._lock:
-            try:
-                self._conn = self._open_connection()
-                self._prepare(self._conn)
-            except sqlite3.DatabaseError as exc:
-                self._recreate_db_after_corruption(exc)
-                self._conn = self._open_connection()
-                self._prepare(self._conn)
-
-    def _run_in_memory(self, exc):
-        """A read-only or full disk used to stop the web server at startup (BUG-21): keep the
-        profiles in memory instead and leave the file untouched."""
-        with self._lock:
-            self._close_failed_connection()
-            if self._conn is not None:
-                with contextlib.suppress(Exception):
-                    self._conn.close()
-            self.degraded = str(exc)
-            log.error(
-                "Filament store %s cannot be opened (%s): profile changes are not being saved "
-                "until ankerctl restarts with a working database",
-                os.fspath(self.db_path),
-                exc,
-            )
-            conn = sqlite3.connect(":memory:", check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            self._prepare(conn)
-            self._conn = conn
+    def _db_file(self):
+        return self.db_path
 
     def _prepare(self, conn):
         conn.executescript(_SCHEMA)
