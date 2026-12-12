@@ -25,6 +25,9 @@
     "debug": [
       "_default_template_ctx_processor"
     ],
+    "files": [
+      "_default_template_ctx_processor"
+    ],
     "printer": [
       "_default_template_ctx_processor"
     ]
@@ -231,7 +234,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_files_local",
+      "endpoint": "files.app_api_files_local",
       "methods": [
         "POST"
       ],
@@ -239,7 +242,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_files_printer",
+      "endpoint": "files.app_api_files_printer",
       "methods": [
         "GET"
       ],
@@ -247,7 +250,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_files_printer_print",
+      "endpoint": "files.app_api_files_printer_print",
       "methods": [
         "POST"
       ],
@@ -255,7 +258,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_files_printer_thumbnail",
+      "endpoint": "files.app_api_files_printer_thumbnail",
       "methods": [
         "GET"
       ],

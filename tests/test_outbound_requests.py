@@ -181,5 +181,5 @@ def test_thumbnail_proxy_refuses_internal_preview_urls(monkeypatch, url):
 
     monkeypatch.setattr("urllib.request.build_opener", no_network)
     with app.test_request_context():
-        result = web._proxy_preview_image_response(url)
+        result = web.previews._proxy_preview_image_response(url)
     assert isinstance(result, tuple) and result[1] == 400
