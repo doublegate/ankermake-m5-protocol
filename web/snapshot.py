@@ -17,11 +17,22 @@ ffmpeg's path is looked up by the caller (``runtime._ffmpeg_path()``), which rep
 binary in its own way.
 """
 
+from collections.abc import Mapping
+from typing import Any
+
 import web.camera
 from web import auth, runtime
 
 
-def capture_local_snapshot(camera_settings, ffmpeg_path, output_path, *, timeout, for_timelapse=False, scale=None):
+def capture_local_snapshot(
+    camera_settings: Mapping[str, Any],
+    ffmpeg_path: str,
+    output_path: str,
+    *,
+    timeout: float,
+    for_timelapse: bool = False,
+    scale: tuple[int, int] | None = None,
+) -> None:
     """Capture one JPEG from the selected camera into ``output_path``.
 
     Raises what ``web.camera.capture_camera_snapshot_to_file`` raises (``CameraCaptureError``,
@@ -41,7 +52,14 @@ def capture_local_snapshot(camera_settings, ffmpeg_path, output_path, *, timeout
     )
 
 
-def capture_local_snapshot_temp(camera_settings, ffmpeg_path, *, timeout, for_timelapse=False, scale=None):
+def capture_local_snapshot_temp(
+    camera_settings: Mapping[str, Any],
+    ffmpeg_path: str,
+    *,
+    timeout: float,
+    for_timelapse: bool = False,
+    scale: tuple[int, int] | None = None,
+) -> str:
     """Like :func:`capture_local_snapshot`, into a new ``.jpg`` temp file; returns its path.
 
     The caller owns the file. On failure it has already been removed.

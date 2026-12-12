@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 import web.camera
 import web.snapshot
@@ -17,6 +18,9 @@ import web.timelapse_settings
 from cli.env import env_choice, env_int, env_path
 from web import runtime
 from web.lib.filenames import safe_name
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("timelapse")
 
@@ -75,7 +79,12 @@ def _with_utc_offset(stamp):
 class TimelapseService:
     """Captures periodic snapshots during a print and assembles a timelapse video."""
 
-    def __init__(self, config_manager, captures_dir=None, printer_index=None):
+    def __init__(
+        self,
+        config_manager: "AnkerConfigManager",
+        captures_dir: str | None = None,
+        printer_index: int | None = None,
+    ) -> None:
         self._config_manager = config_manager
         self._printer_index = 0 if printer_index is None else int(printer_index)
         default_captures = os.path.join(str(config_manager.config_root), "captures")
@@ -96,25 +105,25 @@ class TimelapseService:
         # Serializes prune passes across concurrent finalize threads —
         # separate from self._lock so pruning never blocks capture start/stop.
         self._prune_lock = threading.Lock()
-        self._capture_thread = None
+        self._capture_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
-        self._current_dir = None
-        self._current_filename = None
+        self._current_dir: str | None = None
+        self._current_filename: str | None = None
         self._frame_count = 0
-        self._capture_pause_reason = None
-        self._automatic_pause_reason = None
+        self._capture_pause_reason: str | None = None
+        self._automatic_pause_reason: str | None = None
         self._manual_pause_requested = False
         self._last_recovery_request_at = 0.0
         self._recovery_active = False
-        self._recovery_reason = None
-        self._capture_camera = None
+        self._recovery_reason: str | None = None
+        self._capture_camera: dict[str, Any] | None = None
 
         # Set defaults to ensure attributes exist even if config is None
         self._enabled = False
         self._interval = _DEFAULT_INTERVAL_SEC
         self._max_videos = _DEFAULT_MAX_VIDEOS
         self._save_persistent = True
-        self._light_mode = None  # None | "session" | "snapshot"
+        self._light_mode: str | None = None  # None | "session" | "snapshot"
         self._camera_source = "follow"  # follow | printer | external
 
         # Track whether timelapse currently holds the printer-video session.
@@ -124,10 +133,10 @@ class TimelapseService:
 
         # Resume-window state: hold completed capture state while waiting to see
         # if the same print resumes (e.g. after a filament change).
-        self._resume_dir = None
-        self._resume_filename = None
+        self._resume_dir: str | None = None
+        self._resume_filename: str | None = None
         self._resume_frame_count = 0
-        self._finalize_timer = None
+        self._finalize_timer: threading.Timer | None = None
 
         self.reload_config()
         self._scan_in_progress_captures()
@@ -185,7 +194,7 @@ class TimelapseService:
         safe = self._safe_scope_component(identifier) or f"index_{self._printer_index}"
         return f"printer_{safe}"
 
-    def reload_config(self, config=None):
+    def reload_config(self, config: Any = None) -> None:
         """Update configuration from Config object or ConfigManager."""
         # If no config passed, use stored config_manager
         if config is None:
@@ -222,10 +231,10 @@ class TimelapseService:
         log.debug(config_message)
 
     @property
-    def enabled(self):
+    def enabled(self) -> bool:
         return self._enabled
 
-    def get_runtime_state(self):
+    def get_runtime_state(self) -> dict[str, Any]:
         with self._lock:
             capture_thread = self._capture_thread
             pause_reason = self._combined_pause_reason_locked()
@@ -299,7 +308,7 @@ class TimelapseService:
         else:
             log.info("Timelapse: recovery cleared")
 
-    def set_capture_paused(self, paused, reason=None):
+    def set_capture_paused(self, paused: bool, reason: str | None = None) -> None:
         with self._lock:
             previous = self._combined_pause_reason_locked()
             self._automatic_pause_reason = str(reason or "paused").strip() if paused else None
@@ -307,16 +316,16 @@ class TimelapseService:
             self._capture_pause_reason = current
         self._log_pause_state_change(previous, current)
 
-    def set_manual_pause(self, paused):
+    def set_manual_pause(self, paused: bool) -> None:
         with self._lock:
             previous, current = self._apply_pause_state_locked(manual_pause=paused)
         self._log_pause_state_change(previous, current)
 
-    def is_capture_paused(self):
+    def is_capture_paused(self) -> bool:
         with self._lock:
             return self._combined_pause_reason_locked() is not None
 
-    def has_active_capture(self):
+    def has_active_capture(self) -> bool:
         with self._lock:
             return bool(
                 self._current_dir or self._resume_dir or (self._capture_thread and self._capture_thread.is_alive())
@@ -487,7 +496,7 @@ class TimelapseService:
             self._resume_filename = None
             self._resume_frame_count = 0
 
-    def discard_pending_resume(self, filename=None):
+    def discard_pending_resume(self, filename: str | None = None) -> bool:
         """Discard a pending resumable capture, optionally scoped by filename."""
         with self._lock:
             if self._capture_thread and self._capture_thread.is_alive():
@@ -561,7 +570,7 @@ class TimelapseService:
             f"resumable for {_RESUME_WINDOW_SEC // 60} min"
         )
 
-    def start_capture(self, filename="unknown"):
+    def start_capture(self, filename: str | None = "unknown") -> None:
         """Begin periodic snapshot capture for a new print."""
         if not self._enabled:
             return
@@ -689,7 +698,7 @@ class TimelapseService:
             )
             self._spawn_finalize_thread(stale_dir, stale_filename, stale_frame_count, suffix="_recovered")
 
-    def finish_capture(self, final=False):
+    def finish_capture(self, final: bool = False) -> None:
         """Stop capture and assemble video.
 
         Args:
@@ -755,7 +764,7 @@ class TimelapseService:
             name="timelapse-assemble",
         ).start()
 
-    def fail_capture(self):
+    def fail_capture(self) -> None:
         """Stop capture on failure — assemble partial timelapse if frames exist."""
         if not self._enabled:
             return
@@ -793,7 +802,7 @@ class TimelapseService:
                 suffix="_partial",
             )
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Stop capture threads and timers when the owning service goes away.
 
         Captured frames stay in the in-progress directory; the next instance
@@ -803,7 +812,7 @@ class TimelapseService:
         with self._lock:
             self._cancel_finalize_timer()
 
-    def handle_mqtt_service_stopped(self):
+    def handle_mqtt_service_stopped(self) -> None:
         """Restore light/video state when the MQTT service stops mid-capture.
 
         Only acts when a capture is genuinely active — calling
@@ -1194,7 +1203,13 @@ class TimelapseService:
             except OSError as err:
                 log.warning(f"Timelapse: snapshot prune failed: {err}")
 
-    def save_manual_snapshot(self, source_path, *, camera_settings=None, taken_at=None):
+    def save_manual_snapshot(
+        self,
+        source_path: str,
+        *,
+        camera_settings: dict[str, Any] | None = None,
+        taken_at: datetime | None = None,
+    ) -> dict[str, Any]:
         """Persist a manually captured snapshot so it appears in the Snapshots tab."""
         if not source_path or not os.path.isfile(source_path):
             raise FileNotFoundError("Manual snapshot source file not found")
@@ -1439,7 +1454,7 @@ class TimelapseService:
         """The print's name as used in capture, snapshot and video names (BUG-19)."""
         return safe_name(filename)
 
-    def list_videos(self):
+    def list_videos(self) -> list[dict[str, Any]]:
         """Return the timelapse videos with metadata, newest first by modification time.
 
         Sorting the names put "zebra..." before a newer "apple..." (BUG-19).
@@ -1468,7 +1483,7 @@ class TimelapseService:
             del video["_mtime"]
         return videos
 
-    def list_snapshots(self):
+    def list_snapshots(self) -> list[dict[str, Any]]:
         """Return snapshot collections and their JPG frames for the Snapshots tab."""
         collections = []
         seen = set()
@@ -1522,14 +1537,14 @@ class TimelapseService:
 
         return collections
 
-    def get_video_path(self, filename):
+    def get_video_path(self, filename: str) -> str | None:
         """Return full path to a video file, or None if not found."""
         path = os.path.join(self._captures_dir, filename)
         if os.path.isfile(path) and filename.endswith(".mp4") and self._media_name_belongs_to_this_printer(filename):
             return path
         return None
 
-    def get_snapshot_path(self, collection_id, filename):
+    def get_snapshot_path(self, collection_id: str, filename: str) -> str | None:
         """Return full path to a saved snapshot JPG, or None if not found."""
         dir_path, _read_only = self._resolve_snapshot_collection_dir(collection_id)
         safe_filename = self._safe_path_component(filename)
@@ -1540,7 +1555,7 @@ class TimelapseService:
             return path
         return None
 
-    def delete_snapshot(self, collection_id, filename):
+    def delete_snapshot(self, collection_id: str, filename: str) -> bool:
         """Delete an archived snapshot JPG."""
         dir_path, read_only = self._resolve_snapshot_collection_dir(collection_id)
         if not dir_path:
@@ -1566,7 +1581,7 @@ class TimelapseService:
         log.info(f"Timelapse: deleted snapshot {filename} from {collection_id}")
         return True
 
-    def delete_snapshot_collection(self, collection_id):
+    def delete_snapshot_collection(self, collection_id: str) -> bool:
         """Delete an entire snapshot collection.
 
         Archived and manual collections are removed immediately.
@@ -1643,7 +1658,7 @@ class TimelapseService:
             removed_collections.append(os.path.basename(collection_dir))
         return removed_collections
 
-    def delete_video(self, filename):
+    def delete_video(self, filename: str) -> bool:
         """Delete a timelapse video."""
         path = self.get_video_path(filename)
         if path:

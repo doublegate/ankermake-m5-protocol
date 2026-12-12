@@ -8,6 +8,7 @@ import threading
 import time
 from enum import Enum
 from types import MappingProxyType
+from typing import Any
 
 import cli.model
 import cli.mqtt
@@ -72,11 +73,11 @@ FILAMENT_STATE_LABELS = {
     "not_loaded": "Not Loaded",
 }
 
-FILAMENT_ISSUE_LABELS = {
+FILAMENT_ISSUE_LABELS: dict[str | None, str] = {
     "runout": "Filament runout",
 }
 
-PAUSE_REASON_LABELS = {
+PAUSE_REASON_LABELS: dict[str | None, str] = {
     "filament_runout": "Filament runout",
 }
 
@@ -127,7 +128,7 @@ HOME_MOVE_ZERO_VALUE_BY_AXIS = {
 
 
 class MqttQueue(Service):
-    def __init__(self, printer_index):
+    def __init__(self, printer_index: int) -> None:
         self.printer_index = printer_index
         super().__init__()
         self.persistent = True
@@ -135,12 +136,12 @@ class MqttQueue(Service):
         self._print_state_event = threading.Event()
 
     @property
-    def name(self):
+    def name(self) -> str:  # type: ignore[override]  # read-only here; Thread.name is writable
         return f"MqttQueue[{self.printer_index}]"
 
-    def worker_init(self):
+    def worker_init(self) -> None:
         self._notifier = AppriseNotifier(runtime.app.config["config"], printer_index=self.printer_index)
-        self._notification_queue = queue.Queue()
+        self._notification_queue: queue.Queue[Any] = queue.Queue()
         self._notification_thread = threading.Thread(
             target=self._notification_worker,
             daemon=True,
@@ -153,7 +154,9 @@ class MqttQueue(Service):
             printer_index=self.printer_index,
         )
         try:
-            self._timelapse = TimelapseService(runtime.app.config["config"], printer_index=self.printer_index)
+            self._timelapse: TimelapseService | None = TimelapseService(
+                runtime.app.config["config"], printer_index=self.printer_index
+            )
         except Exception as err:
             log.error(f"TimelapseService init failed, timelapse disabled: {err}", exc_info=True)
             self._timelapse = None
@@ -174,7 +177,7 @@ class MqttQueue(Service):
                 printer_name = getattr(printer, "name", None) or "AnkerMake M5"
                 printer_model = getattr(printer, "model", None)
         try:
-            self._ha = HomeAssistantService(
+            self._ha: HomeAssistantService | None = HomeAssistantService(
                 runtime.app.config["config"],
                 printer_sn=printer_sn,
                 printer_name=printer_name,
@@ -190,7 +193,7 @@ class MqttQueue(Service):
         self._printer_sn = printer_sn
 
         self._reset_print_state()
-        self._gcode_layer_count = None  # Override from GCode header, survives print resets
+        self._gcode_layer_count: int | None = None  # Override from GCode header, survives print resets
         self._last_message_time = 0.0
         self._silent_reconnect_count = 0  # Persists across reconnects; only reset on real message
         self._nozzle_temp = None
@@ -217,11 +220,11 @@ class MqttQueue(Service):
         self._filament_runout_pending_at = 0.0
         self._stored_file_selection_cond = threading.Condition(self._state_lock)
         self._stored_file_preview_request_lock = threading.Lock()
-        self._stored_file_preview_cache = {}
+        self._stored_file_preview_cache: dict[str, dict[str, Any]] = {}
         self._stored_file_preview_seq = 0
         self._last_selected_storage_file_path = None
         self._last_selected_storage_file_name = None
-        self._pending_stored_file_path = None
+        self._pending_stored_file_path: str | None = None
         self._preview_file_path = None
         self._last_g28_command = None
         self._last_g28_command_at = 0.0
@@ -229,17 +232,17 @@ class MqttQueue(Service):
         self._recent_completion_task_id = None
         self._recent_completion_at = 0.0
 
-    def set_gcode_layer_count(self, count: int):
+    def set_gcode_layer_count(self, count: int) -> None:
         """Store the layer count extracted from a GCode header for UI display."""
         self._gcode_layer_count = count
 
-    def set_gcode_filament_info(self, vendor=None, type=None):
+    def set_gcode_filament_info(self, vendor: str | None = None, type: str | None = None) -> None:
         """Store slicer filament metadata for the next print."""
         self._filament_vendor = self._clean_filament_metadata(vendor)
         self._filament_type = self._clean_filament_metadata(type)
         self._filament_metadata_source = "gcode" if self._filament_vendor or self._filament_type else None
 
-    def reset_reconnect_backoff(self):
+    def reset_reconnect_backoff(self) -> None:
         """Cancel any reconnect back-off and attempt connection immediately.
 
         Called when a new WebSocket client connects or the user clicks Reconnect.
@@ -248,7 +251,7 @@ class MqttQueue(Service):
         self._silent_reconnect_count = 0
         self.wake()
 
-    def worker_start(self):
+    def worker_start(self) -> None:
         mqtt_ca_cert = runtime.app.config.get("mqtt_ca_cert") or cli.model.default_mqtt_ca_cert()
         try:
             self.client = cli.mqtt.mqtt_open(
@@ -263,7 +266,7 @@ class MqttQueue(Service):
             # stop() during the retry holdoff without calling worker_stop(),
             # so tear the bridge down here (a no-op if it isn't running).
             if getattr(self, "_ha", None) is not None:
-                self._ha.stop()
+                self._ha.stop()  # type: ignore[union-attr]  # checked by the getattr() above
             raise
         # A reconnect is a connection-layer event, not the end of a print: the
         # printer's own state (task_id, filename, progress) self-heals from the
@@ -276,7 +279,7 @@ class MqttQueue(Service):
         # Set True on the first message from the printer (worker_run), not on
         # broker connect: the broker accepts us even when the printer is off.
         self._printer_talking = False
-        self._last_query = 0
+        self._last_query: float = 0
         self._connection_started_at = time.time()
         self._timelapse_start_prompt_window_until = time.monotonic() + TIMELAPSE_START_PROMPT_BOOT_WINDOW_SEC
 
@@ -474,12 +477,12 @@ class MqttQueue(Service):
             log.info(f"Print start completed after filename arrived, filename={self._last_filename!r}")
 
     @property
-    def is_printing(self):
+    def is_printing(self) -> bool:
         with self._state_lock:
             return self._state in (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED)
 
     @property
-    def is_preparing_print(self):
+    def is_preparing_print(self) -> bool:
         # Hardware preparing state (firmware sent value=8) while not actively printing.
         # Distinct from PREPARING enum state (software pending start from FileTransferService).
         with self._state_lock:
@@ -490,49 +493,49 @@ class MqttQueue(Service):
             )
 
     @property
-    def has_pending_print_start(self):
+    def has_pending_print_start(self) -> bool:
         with self._state_lock:
             return self._state == PrintState.PREPARING
 
     @property
-    def history(self):
+    def history(self) -> PrintHistory:
         return self._history
 
     @property
-    def timelapse(self):
+    def timelapse(self) -> TimelapseService | None:
         return self._timelapse
 
     @property
-    def ha(self):
+    def ha(self) -> HomeAssistantService | None:
         return self._ha
 
     @property
-    def last_message_time(self):
+    def last_message_time(self) -> float:
         return self._last_message_time
 
     @property
-    def nozzle_temp(self):
+    def nozzle_temp(self) -> int | None:
         return self._nozzle_temp
 
     @property
-    def nozzle_temp_updated_at(self):
+    def nozzle_temp_updated_at(self) -> float:
         return getattr(self, "_nozzle_temp_updated_at", 0.0)
 
     @property
-    def nozzle_temp_target(self):
+    def nozzle_temp_target(self) -> int | None:
         return self._nozzle_temp_target
 
     @property
-    def z_offset_steps(self):
+    def z_offset_steps(self) -> int | None:
         return self._z_offset_steps
 
     @property
-    def z_offset_mm(self):
+    def z_offset_mm(self) -> float | None:
         if self._z_offset_steps is None:
             return None
         return round(self._z_offset_steps / 100.0, 2)
 
-    def request_status(self):
+    def request_status(self) -> None:
         self._send_status_query()
 
     def _claim_pending_archive_info(self, filename=None):
@@ -680,7 +683,12 @@ class MqttQueue(Service):
             snapshot.get("_last_filename"),
         )
 
-    def mark_pending_print_start(self, filename=None, task_id=None, archive_info=None):
+    def mark_pending_print_start(
+        self,
+        filename: str | None = None,
+        task_id: str | int | None = None,
+        archive_info: dict[str, Any] | None = None,
+    ) -> None:
         with self._state_lock:
             if filename:
                 self._last_filename = filename
@@ -770,7 +778,7 @@ class MqttQueue(Service):
             }
             self._stored_file_selection_cond.notify_all()
 
-    def get_cached_stored_file_preview_url(self, file_path):
+    def get_cached_stored_file_preview_url(self, file_path: str) -> str | None:
         self._ensure_stored_file_selection_state()
         file_path = str(file_path or "").strip()
         if not file_path:
@@ -779,7 +787,9 @@ class MqttQueue(Service):
             cached = self._stored_file_preview_cache.get(file_path) or {}
             return cached.get("url")
 
-    def get_stored_file_preview_url(self, file_path, timeout_sec=2.5, allow_probe=True):
+    def get_stored_file_preview_url(
+        self, file_path: str, timeout_sec: float = 2.5, allow_probe: bool = True
+    ) -> str | None:
         self._ensure_stored_file_selection_state()
         file_path = str(file_path or "").strip()
         if not file_path:
@@ -952,11 +962,11 @@ class MqttQueue(Service):
             "source": source,
         }
 
-    def get_z_offset_state(self):
+    def get_z_offset_state(self) -> dict[str, Any]:
         with self._z_offset_cond:
             return self._z_offset_state()
 
-    def wait_for_z_offset_update(self, *, after_seq=None, timeout=5.0):
+    def wait_for_z_offset_update(self, *, after_seq: int | None = None, timeout: float = 5.0) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         with self._z_offset_cond:
             while True:
@@ -970,13 +980,15 @@ class MqttQueue(Service):
                     raise TimeoutError("Timed out waiting for MQTT 1021 Z-offset update")
                 self._z_offset_cond.wait(timeout=remaining)
 
-    def refresh_z_offset(self, timeout=5.0):
+    def refresh_z_offset(self, timeout: float = 5.0) -> dict[str, Any]:
         with self._z_offset_cond:
             seq = self._z_offset_seq
         self._send_status_query()
         return self.wait_for_z_offset_update(after_seq=seq, timeout=timeout)
 
-    def wait_for_z_offset_target(self, target_steps, *, after_seq=None, timeout=8.0):
+    def wait_for_z_offset_target(
+        self, target_steps: int, *, after_seq: int | None = None, timeout: float = 8.0
+    ) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         next_query = 0.0
 
@@ -1007,7 +1019,7 @@ class MqttQueue(Service):
             f"(last seen: {current_text} mm / {current_steps} steps)"
         )
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
         self._check_pending_progress_completion()
         now = time.time()
 
@@ -1071,16 +1083,16 @@ class MqttQueue(Service):
                     self._handle_notification(obj)
                 self._print_state_event.set()
 
-    def worker_abandon(self):
+    def worker_abandon(self) -> None:
         """A watchdog restart was cancelled during its delay: worker_stop() kept the Home
         Assistant bridge for the restart, and no start will follow, so stop it now."""
         ha = getattr(self, "_ha", None)
         if ha is not None:
             ha.stop()
 
-    def worker_stop(self):
+    def worker_stop(self) -> None:
         if getattr(self, "_timelapse", None):
-            self._timelapse.handle_mqtt_service_stopped()
+            self._timelapse.handle_mqtt_service_stopped()  # type: ignore[union-attr]  # checked by the getattr() above
         self._printer_talking = False
         self._ha_update(mqtt_connected=False)
         # A silent-printer watchdog restart is a printer-link event, not a
@@ -1092,7 +1104,7 @@ class MqttQueue(Service):
         keep_ha = getattr(self, "_watchdog_restart", False) and getattr(self, "wanted", False)
         self._watchdog_restart = False
         if not keep_ha and getattr(self, "_ha", None) is not None:
-            self._ha.stop()
+            self._ha.stop()  # type: ignore[union-attr]  # checked by the getattr() above
         if hasattr(self, "client"):
             # close(), not only disconnect(): it also releases the paho client's sockets, which
             # otherwise stay open until garbage collection, two per reconnect.
@@ -2028,7 +2040,7 @@ class MqttQueue(Service):
                         log.exception(f"{self.name}: failed to clean up notification attachments")
                 self._notification_queue.task_done()
 
-    def run(self):
+    def run(self) -> None:
         try:
             super().run()
         finally:
@@ -2054,11 +2066,11 @@ class MqttQueue(Service):
         if notification_queue is not None:
             notification_queue.put(None)
 
-    def set_debug_logging(self, enabled):
+    def set_debug_logging(self, enabled: bool) -> None:
         self._debug_log_payloads = enabled
         log.info(f"Debug logging {'enabled' if enabled else 'disabled'}")
 
-    def get_state(self):
+    def get_state(self) -> dict[str, Any]:
         """Return structured internal state for debug inspection."""
         timelapse_state_getter = getattr(self._timelapse, "get_runtime_state", None)
         if callable(timelapse_state_getter):
@@ -2131,7 +2143,7 @@ class MqttQueue(Service):
             "timelapse": timelapse_state,
         }
 
-    def start_timelapse_for_current_print(self):
+    def start_timelapse_for_current_print(self) -> str:
         with self._state_lock:
             if not getattr(self._timelapse, "enabled", False):
                 raise RuntimeError("Timelapse is disabled.")
@@ -2142,10 +2154,10 @@ class MqttQueue(Service):
                 raise RuntimeError("Current print filename is not available yet.")
             self._clear_timelapse_start_offer()
 
-        self._timelapse.start_capture(filename)
+        self._timelapse.start_capture(filename)  # type: ignore[union-attr]  # enabled-check above: not None
         return filename
 
-    def dismiss_timelapse_start_offer(self):
+    def dismiss_timelapse_start_offer(self) -> None:
         with self._state_lock:
             filename = (
                 os.path.basename(
@@ -2158,7 +2170,7 @@ class MqttQueue(Service):
         if callable(discard_pending_resume):
             discard_pending_resume(filename)
 
-    def pause_timelapse_for_current_print(self):
+    def pause_timelapse_for_current_print(self) -> str | None:
         with self._state_lock:
             if not getattr(self._timelapse, "enabled", False):
                 raise RuntimeError("Timelapse is disabled.")
@@ -2169,10 +2181,10 @@ class MqttQueue(Service):
         if not callable(has_active_capture) or not has_active_capture():
             raise RuntimeError("No active timelapse capture is running.")
 
-        self._timelapse.set_manual_pause(True)
+        self._timelapse.set_manual_pause(True)  # type: ignore[union-attr]  # has_active_capture() check above: not None
         return os.path.basename(str(self._last_filename or "")).strip() or None
 
-    def resume_timelapse_for_current_print(self):
+    def resume_timelapse_for_current_print(self) -> str | None:
         with self._state_lock:
             if not getattr(self._timelapse, "enabled", False):
                 raise RuntimeError("Timelapse is disabled.")
@@ -2188,10 +2200,10 @@ class MqttQueue(Service):
             if not runtime_state.get("manual_paused"):
                 raise RuntimeError("Timelapse is not paused manually.")
 
-        self._timelapse.set_manual_pause(False)
+        self._timelapse.set_manual_pause(False)  # type: ignore[union-attr]  # has_active_capture() check above: not None
         return os.path.basename(str(self._last_filename or "")).strip() or None
 
-    def stop_timelapse_for_current_print(self):
+    def stop_timelapse_for_current_print(self) -> str | None:
         with self._state_lock:
             if not getattr(self._timelapse, "enabled", False):
                 raise RuntimeError("Timelapse is disabled.")
@@ -2211,10 +2223,10 @@ class MqttQueue(Service):
         if not callable(has_active_capture) or not has_active_capture():
             raise RuntimeError("No active timelapse capture is running.")
 
-        self._timelapse.finish_capture(final=True)
+        self._timelapse.finish_capture(final=True)  # type: ignore[union-attr]  # has_active_capture() check above: not None
         return filename
 
-    def simulate_event(self, event_type, payload=None):
+    def simulate_event(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         """Simulate an MQTT event for testing.
 
         Supported event types:
@@ -2298,7 +2310,7 @@ class MqttQueue(Service):
         else:
             log.warning(f"simulate_event: unknown event type {event_type!r}")
 
-    def send_gcode(self, gcode):
+    def send_gcode(self, gcode: str) -> None:
         if not gcode:
             return
 
@@ -2335,7 +2347,7 @@ class MqttQueue(Service):
             self._last_g28_command_at = now
         return duplicate
 
-    def send_home(self, axis="all"):
+    def send_home(self, axis: str = "all") -> None:
         axis = str(axis or "all").lower()
         if axis == "all":
             # On the M5, the native Z home sequence also homes the XY axes.
@@ -2353,7 +2365,7 @@ class MqttQueue(Service):
             }
         )
 
-    def start_stored_file(self, file_path):
+    def start_stored_file(self, file_path: str) -> bool:
         self._ensure_stored_file_selection_state()
         file_path = str(file_path or "").strip()
         if not file_path:
@@ -2398,7 +2410,7 @@ class MqttQueue(Service):
                 self._pending_stored_file_path = None
         return start_confirmed
 
-    def send_print_control(self, value):
+    def send_print_control(self, value: int) -> None:
         value = int(value)
 
         pre_start_window = self.is_preparing_print or self.has_pending_print_start
@@ -2461,6 +2473,6 @@ class MqttQueue(Service):
             }
             self._require_client().command(cmd)
 
-    def send_auto_leveling(self):
+    def send_auto_leveling(self) -> None:
         cmd = {"commandType": MqttMsgType.ZZ_MQTT_CMD_AUTO_LEVELING.value, "value": 0}
         self._require_client().command(cmd)

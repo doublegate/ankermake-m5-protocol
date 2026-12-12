@@ -3,13 +3,19 @@ import logging
 import secrets
 import time
 import uuid
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from tqdm import tqdm
 
 import cli.util
 from libflagship.pktdump import PacketWriter
 from libflagship.pppp import Duid, FileTransfer, P2PCmdType, PktLanSearch, PktPunchPkt
-from libflagship.ppppapi import AnkerPPPPApi, AnkerPPPPAsyncApi, PPPPState
+from libflagship.ppppapi import AnkerPPPPApi, AnkerPPPPAsyncApi, FileUploadInfo, PPPPState
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
+    from cli.model import Printer
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +48,9 @@ def _release_lan_api(api):
             log.debug(f"PPPP dump file close failed: {exc}")
 
 
-def pppp_open(config, printer_index, timeout=None, dumpfile=None):
+def pppp_open(
+    config: "AnkerConfigManager", printer_index: int, timeout: float | None = None, dumpfile: str | None = None
+) -> AnkerPPPPApi:
     deadline = time.monotonic() + timeout if timeout else None
 
     with config.open() as cfg:
@@ -102,14 +110,16 @@ def pppp_open(config, printer_index, timeout=None, dumpfile=None):
         time.sleep(_PPPP_OPEN_RETRY_GAP)
 
 
-def pppp_open_broadcast(dumpfile=None):
+def pppp_open_broadcast(dumpfile: str | None = None) -> AnkerPPPPApi:
     api = AnkerPPPPApi.open_broadcast()
     api.state = PPPPState.Connected
     _pppp_dumpfile(api, dumpfile)
     return api
 
 
-def probe_printer_ip(printer, ip_addr, timeout=2.0, attempts=_PPPP_PROBE_ATTEMPTS):
+def probe_printer_ip(
+    printer: "Printer", ip_addr: str, timeout: float = 2.0, attempts: int = _PPPP_PROBE_ATTEMPTS
+) -> bool:
     """Check if a printer is reachable at a specific IP via a lightweight LAN search.
 
     Sends a directed PktLanSearch and waits for a PktPunchPkt response.
@@ -147,7 +157,12 @@ def probe_printer_ip(printer, ip_addr, timeout=2.0, attempts=_PPPP_PROBE_ATTEMPT
             log.debug(f"PPPP socket close failed: {exc}")
 
 
-def lan_search(config, timeout=1.0, dumpfile=None, retries=_PPPP_LAN_SEARCH_RETRIES):
+def lan_search(
+    config: "AnkerConfigManager",
+    timeout: float | None = 1.0,
+    dumpfile: str | None = None,
+    retries: int | None = _PPPP_LAN_SEARCH_RETRIES,
+) -> list[dict[str, Any]]:
     discovered = []
     api = pppp_open_broadcast(dumpfile=dumpfile)
     try:
@@ -170,7 +185,7 @@ def lan_search(config, timeout=1.0, dumpfile=None, retries=_PPPP_LAN_SEARCH_RETR
                     continue
 
                 duid = str(resp.duid)
-                ip_addr = str(api.addr[0])
+                ip_addr = str(api.addr[0])  # type: ignore[index]  # recv() just set the peer address
                 if (duid, ip_addr) in seen:
                     continue
 
@@ -197,7 +212,9 @@ def lan_search(config, timeout=1.0, dumpfile=None, retries=_PPPP_LAN_SEARCH_RETR
     return discovered
 
 
-def persist_printer_ip(config, printer_duid, ip_addr, printer_index=None):
+def persist_printer_ip(
+    config: "AnkerConfigManager", printer_duid: str, ip_addr: str, printer_index: int | None = None
+) -> bool:
     ip_addr = (ip_addr or "").strip()
     if not ip_addr:
         return False
@@ -233,7 +250,13 @@ def persist_printer_ip(config, printer_duid, ip_addr, printer_index=None):
         return False
 
 
-def pppp_resolve_printer_ip(config, printer, printer_index, dumpfile=None, timeout=2.0):
+def pppp_resolve_printer_ip(
+    config: "AnkerConfigManager",
+    printer: "Printer",
+    printer_index: int | None,
+    dumpfile: str | None = None,
+    timeout: float = 2.0,
+) -> str:
     ip_addr = (printer.ip_addr or "").strip()
     if ip_addr:
         log.info(f"Validating saved printer IP {ip_addr}")
@@ -340,7 +363,14 @@ def _retry_file_transfer_data(api, chunk, pos, reply_timeout, retries=2):
             api.reset_chan_tx(chan=1)
 
 
-def pppp_send_file(api, fui, data, rate_limit_mbps=None, progress_cb=None, show_progress=True):
+def pppp_send_file(
+    api: AnkerPPPPApi,
+    fui: FileUploadInfo,
+    data: bytes | bytearray | memoryview,
+    rate_limit_mbps: float | None = None,
+    progress_cb: Callable[[int, int], object] | None = None,
+    show_progress: bool = True,
+) -> None:
     reply_timeout = 15.0
 
     _pppp_send_file_handshake(api, fui)

@@ -14,7 +14,7 @@ import secrets
 import threading
 import time
 
-from flask import Blueprint, g, jsonify, request, session, url_for
+from flask import Blueprint, Response, g, jsonify, request, session, url_for
 
 import web.hosts
 from web import runtime
@@ -68,7 +68,7 @@ _INTERNAL_VIDEO_TOKEN_TTL_S = 60.0
 _INTERNAL_VIDEO_TOKENS_MAX = 256
 
 
-_INTERNAL_VIDEO_TOKENS = {}
+_INTERNAL_VIDEO_TOKENS: dict[str, float] = {}
 
 
 _INTERNAL_VIDEO_TOKENS_LOCK = threading.Lock()
@@ -204,7 +204,7 @@ def _truthy_query_flag(value):
 
 
 @bp.after_app_request
-def add_security_headers(response):
+def add_security_headers(response: Response) -> Response:
     """Add security-relevant HTTP headers to every response."""
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
@@ -364,13 +364,13 @@ _KEY_FAILURE_LIMIT = 10
 _KEY_FAILURE_WINDOW = 60.0
 
 
-_KEY_FAILURES = {}
+_KEY_FAILURES: dict[str, list[float]] = {}
 
 
 _KEY_FAILURES_LOCK = threading.Lock()
 
 
-_SHARED_PEER_WARNED = []
+_SHARED_PEER_WARNED: list[bool] = []
 
 
 def _key_failure_client():

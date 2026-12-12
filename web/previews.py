@@ -35,7 +35,7 @@ class PreviewGone(RuntimeError):
 _GONE_PREVIEW_MAX = 1024
 
 
-_GONE_PREVIEW_URLS = {}
+_GONE_PREVIEW_URLS: dict[str, bool] = {}
 
 
 _GONE_PREVIEW_LOCK = threading.Lock()

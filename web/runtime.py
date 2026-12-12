@@ -9,7 +9,9 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from typing import TYPE_CHECKING, Any
 
 from flask import has_request_context, request
 
@@ -18,10 +20,16 @@ from cli.env import env_bool, env_path
 from libflagship.pppp import P2PSubCmdType
 from web.lib.service import ServiceUnavailableError
 
+if TYPE_CHECKING:
+    from web.service.mqtt import MqttQueue
+    from web.service.pppp import PPPPService
+    from web.service.video import VideoQueue
+
 log = logging.getLogger("web")
 
-# The Flask app, bound by web/__init__.py right after it creates it.
-app = None
+# The Flask app, bound by web/__init__.py right after it creates it. Typed Any: the app carries
+# attributes Flask does not declare (svc, the per-printer locks and state).
+app: Any = None
 
 
 def _default_pppp_probe_state():
@@ -271,7 +279,7 @@ def _service_printer_index(printer_index=None):
         return 0
 
 
-def mqtt_service_name(printer_index=None):
+def mqtt_service_name(printer_index: int | None = None) -> str:
     printer_index = _service_printer_index(printer_index)
     return f"{MQTT_SERVICE_PREFIX}{printer_index}"
 
@@ -294,7 +302,7 @@ def _mqtt_service_candidates(printer_index=None):
     return candidates
 
 
-def video_service_name(printer_index=None):
+def video_service_name(printer_index: int | None = None) -> str:
     printer_index = _service_printer_index(printer_index)
     return f"{VIDEO_SERVICE_PREFIX}{printer_index}"
 
@@ -316,7 +324,7 @@ def _video_service_candidates(printer_index=None):
     return candidates
 
 
-def pppp_service_name(printer_index=None):
+def pppp_service_name(printer_index: int | None = None) -> str:
     printer_index = _service_printer_index(printer_index)
     return f"{PPPP_SERVICE_PREFIX}{printer_index}"
 
@@ -347,7 +355,9 @@ _REQUEST_DEFAULT = object()
 
 
 @contextmanager
-def borrow_mqtt(printer_index=None, timeout=_REQUEST_DEFAULT):
+def borrow_mqtt(
+    printer_index: int | None = None, timeout: float | object | None = _REQUEST_DEFAULT
+) -> Iterator["MqttQueue | None"]:
     """Borrow the printer's MQTT service.
 
     Inside a web request the wait for readiness is bounded by MQTT_REQUEST_WAIT_SEC and ends
@@ -378,7 +388,7 @@ def borrow_mqtt(printer_index=None, timeout=_REQUEST_DEFAULT):
 
 
 @contextmanager
-def borrow_pppp(printer_index=None, ready=True):
+def borrow_pppp(printer_index: int | None = None, ready: bool = True) -> Iterator["PPPPService"]:
     last_error = None
     for name in _pppp_service_candidates(printer_index):
         pppp = None
@@ -405,7 +415,9 @@ def _ws_connected(sock):
     return lambda: bool(getattr(sock, "connected", True))
 
 
-def stream_mqtt(printer_index=None, maxsize=0, keep_streaming=None):
+def stream_mqtt(
+    printer_index: int | None = None, maxsize: int = 0, keep_streaming: Callable[[], bool] | None = None
+) -> Iterator[Any]:
     last_error = None
     for name in _mqtt_service_candidates(printer_index):
         try:
@@ -420,7 +432,7 @@ def stream_mqtt(printer_index=None, maxsize=0, keep_streaming=None):
     return iter(())
 
 
-def get_mqtt_service(printer_index=None):
+def get_mqtt_service(printer_index: int | None = None) -> "MqttQueue | None":
     svcs = getattr(app.svc, "svcs", None)
     if isinstance(svcs, dict):
         for name in _mqtt_service_candidates(printer_index):
@@ -431,7 +443,7 @@ def get_mqtt_service(printer_index=None):
 
 
 @contextmanager
-def borrow_videoqueue(printer_index=None):
+def borrow_videoqueue(printer_index: int | None = None) -> Iterator["VideoQueue"]:
     last_error = None
     for name in _video_service_candidates(printer_index):
         try:
@@ -448,7 +460,9 @@ def borrow_videoqueue(printer_index=None):
     raise RuntimeError("No videoqueue service candidates available")
 
 
-def stream_videoqueue(printer_index=None, maxsize=0, keep_streaming=None):
+def stream_videoqueue(
+    printer_index: int | None = None, maxsize: int = 0, keep_streaming: Callable[[], bool] | None = None
+) -> Iterator[Any]:
     ordered_names = [resolve_video_service_name(printer_index)]
     ordered_names.extend(name for name in _video_service_candidates(printer_index) if name not in ordered_names)
     last_error = None
@@ -465,7 +479,7 @@ def stream_videoqueue(printer_index=None, maxsize=0, keep_streaming=None):
     return iter(())
 
 
-def get_video_service(printer_index=None):
+def get_video_service(printer_index: int | None = None) -> "VideoQueue | None":
     svcs = getattr(app.svc, "svcs", None)
     if isinstance(svcs, dict):
         for name in _video_service_candidates(printer_index):
@@ -475,7 +489,7 @@ def get_video_service(printer_index=None):
     return getattr(app.svc, "_videoqueue", None)
 
 
-def get_pppp_service(printer_index=None):
+def get_pppp_service(printer_index: int | None = None) -> "PPPPService | None":
     svcs = getattr(app.svc, "svcs", None)
     if isinstance(svcs, dict):
         for name in _pppp_service_candidates(printer_index):
@@ -548,7 +562,7 @@ def _send_light_via_videoqueue_session(vq, light, printer_index=None, timeout=10
     return False
 
 
-def set_printer_light_state(light, printer_index=None):
+def set_printer_light_state(light: object, printer_index: int | None = None) -> bool:
     light = bool(light)
     vq = get_video_service(printer_index)
     if vq is not None:
@@ -596,7 +610,7 @@ def set_printer_light_state(light, printer_index=None):
         return False
 
 
-def resolve_video_service_name(printer_index=None):
+def resolve_video_service_name(printer_index: int | None = None) -> str:
     svcs = getattr(app.svc, "svcs", None)
     resolved_index = _service_printer_index(printer_index)
     candidates = _video_service_candidates(printer_index)
@@ -609,7 +623,7 @@ def resolve_video_service_name(printer_index=None):
     return candidates[0]
 
 
-def resolve_pppp_service_name(printer_index=None):
+def resolve_pppp_service_name(printer_index: int | None = None) -> str:
     svcs = getattr(app.svc, "svcs", None)
     resolved_index = _service_printer_index(printer_index)
     candidates = _pppp_service_candidates(printer_index)
@@ -622,7 +636,7 @@ def resolve_pppp_service_name(printer_index=None):
     return candidates[0]
 
 
-def iter_mqtt_services():
+def iter_mqtt_services() -> Iterator[tuple[str, "MqttQueue"]]:
     svcs = getattr(app.svc, "svcs", None)
     if isinstance(svcs, dict):
         for name, svc in svcs.items():
@@ -636,9 +650,9 @@ def iter_mqtt_services():
             yield _mqtt_service_candidates()[0], mqtt
 
 
-def dev_mode_enabled():
+def dev_mode_enabled() -> bool:
     """ANKERCTL_DEV_MODE: only "true" (any case) enables the Debug tab and /api/debug/*."""
-    return env_bool("ANKERCTL_DEV_MODE", False, true_values=("true",), false_values=None)
+    return env_bool("ANKERCTL_DEV_MODE", False, true_values=("true",), false_values=None)  # type: ignore[return-value]  # a bool default gives a bool
 
 
 # Resolve log directory once: honour env var, fall back to None on bare metal

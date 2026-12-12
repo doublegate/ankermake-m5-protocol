@@ -10,7 +10,9 @@ import sqlite3
 import stat
 import threading
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import cli.util
 from cli.env import env_int
@@ -103,7 +105,13 @@ class PrintHistory(SqliteStore):
         "restarts with a working database"
     )
 
-    def __init__(self, db_path=None, retention_days=None, max_entries=None, printer_index=None):
+    def __init__(
+        self,
+        db_path: str | os.PathLike[str] | None = None,
+        retention_days: int | None = None,
+        max_entries: int | None = None,
+        printer_index: int | None = None,
+    ) -> None:
         self._db_path = db_path or os.path.expanduser("~/.config/ankerctl/history.db")
         self._archive_dir = self._default_archive_dir()
         self._retention_days = env_int("PRINT_HISTORY_RETENTION_DAYS", retention_days or _DEFAULT_RETENTION_DAYS)
@@ -284,7 +292,7 @@ class PrintHistory(SqliteStore):
             safe = stem[: _ARCHIVE_NAME_MAX - len(ext)].rstrip(" .") + ext
         return safe or "upload.gcode"
 
-    def archive_upload(self, filename, data):
+    def archive_upload(self, filename: str | None, data: bytes) -> dict[str, Any] | None:
         archive_dir = self._ensure_archive_dir()
         if not archive_dir:
             return None
@@ -482,7 +490,14 @@ class PrintHistory(SqliteStore):
                 except Exception as exc:
                     log.warning(f"History: could not delete archive file {path}: {exc}")
 
-    def record_start(self, filename, task_id=None, archive_relpath=None, archive_size=None, preview_url=None):
+    def record_start(
+        self,
+        filename: str | None,
+        task_id: str | int | None = None,
+        archive_relpath: str | None = None,
+        archive_size: int | None = None,
+        preview_url: str | None = None,
+    ) -> int | None:
         """Record a print start. Returns the row id.
 
         If an open 'started' entry exists with the same task_id, it is resumed.
@@ -543,7 +558,7 @@ class PrintHistory(SqliteStore):
             # 2. Close any *other* open entries (orphans)
             # If we reached here, we are starting a NEW print session.
             orp_sql = "SELECT id, started_at FROM print_history WHERE status='started'"
-            orp_params = ()
+            orp_params: tuple[int, ...] = ()
             if self._printer_index is not None:
                 orp_sql += " AND printer_index=?"
                 orp_params = (self._printer_index,)
@@ -584,7 +599,9 @@ class PrintHistory(SqliteStore):
         threading.Thread(target=self._prune, daemon=True, name="history-prune").start()
         return row_id
 
-    def record_finish(self, filename=None, progress=100, task_id=None):
+    def record_finish(
+        self, filename: str | None = None, progress: int | float = 100, task_id: str | int | None = None
+    ) -> None:
         """Mark the most recent matching print as finished."""
         with self._lock, self._connect() as conn:
             row = self._find_active(conn, filename, task_id)
@@ -606,7 +623,9 @@ class PrintHistory(SqliteStore):
                     (now.isoformat(), duration, progress, self._printer_index, row["id"]),
                 )
 
-    def record_fail(self, filename=None, reason=None, task_id=None):
+    def record_fail(
+        self, filename: str | None = None, reason: str | None = None, task_id: str | int | None = None
+    ) -> None:
         """Mark the most recent matching print as failed."""
         with self._lock, self._connect() as conn:
             row = self._find_active(conn, filename, task_id)
@@ -695,7 +714,7 @@ class PrintHistory(SqliteStore):
         # 3. Fallback: Any active print (weakest)
         return conn.execute("SELECT * FROM print_history WHERE status='started' ORDER BY id DESC LIMIT 1").fetchone()
 
-    def init_schema(self):
+    def init_schema(self) -> None:
         """Backward-compatible alias used by older tests and callers.
 
         _init_db() opens a new connection. The old one is closed only once the new one is set
@@ -717,7 +736,7 @@ class PrintHistory(SqliteStore):
             if old is not None and old is not self._conn:
                 old.close()
 
-    def get_history(self, limit=50, offset=0, printer_index=None):
+    def get_history(self, limit: int = 50, offset: int = 0, printer_index: int | None = None) -> list[dict[str, Any]]:
         """Return recent print history as list of dicts.
 
         Pass printer_index to restrict to one printer while still including
@@ -769,7 +788,7 @@ class PrintHistory(SqliteStore):
             rows += conn.execute(self._LEGACY_PAGE, (limit - len(rows), legacy_offset)).fetchall()
         return rows
 
-    def get_entry(self, entry_id):
+    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
                 f"SELECT {_HISTORY_SELECT} FROM print_history WHERE id=?",  # noqa: S608 -- fixed column lists and placeholders; values are bound
@@ -779,7 +798,7 @@ class PrintHistory(SqliteStore):
                 return None
             return self._decorate_entry(row, conn=conn)
 
-    def get_archive_path(self, entry_id):
+    def get_archive_path(self, entry_id: int) -> str | None:
         entry = self.get_entry(entry_id)
         if not entry:
             return None
@@ -788,7 +807,7 @@ class PrintHistory(SqliteStore):
             return None
         return archive_path
 
-    def get_thumbnail_path(self, entry_id):
+    def get_thumbnail_path(self, entry_id: int) -> str | None:
         entry = self.get_entry(entry_id)
         if not entry:
             return None
@@ -797,7 +816,9 @@ class PrintHistory(SqliteStore):
             return None
         return thumbnail_path
 
-    def update_preview_url(self, preview_url, filename=None, task_id=None):
+    def update_preview_url(
+        self, preview_url: str | None, filename: str | None = None, task_id: str | int | None = None
+    ) -> bool:
         if not preview_url:
             return False
         with self._lock, self._connect() as conn:
@@ -816,11 +837,11 @@ class PrintHistory(SqliteStore):
                 )
             return True
 
-    def list_entries(self, limit=50, offset=0):
+    def list_entries(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         """Backward-compatible alias for get_history()."""
         return self.get_history(limit=limit, offset=offset)
 
-    def get_count(self, printer_index=None):
+    def get_count(self, printer_index: int | None = None) -> int:
         """Return total number of entries.
 
         Pass printer_index to filter by printer while still counting legacy
@@ -834,7 +855,7 @@ class PrintHistory(SqliteStore):
             legacy = conn.execute(self._LEGACY_COUNT).fetchone()[0]
             return scoped + legacy
 
-    def delete_entries(self, entry_ids):
+    def delete_entries(self, entry_ids: Iterable[Any] | None) -> int:
         ids = []
         for entry_id in entry_ids or []:
             try:
@@ -889,7 +910,7 @@ class PrintHistory(SqliteStore):
             params = (int(printer_index),)
         return conn.execute(sql + " LIMIT 1", params).fetchone() is not None
 
-    def has_active_entry(self, printer_index=None):
+    def has_active_entry(self, printer_index: int | None = None) -> bool:
         """Return True if an in-progress (status='started') entry exists.
 
         When printer_index is provided, only that printer's rows are checked.
@@ -897,7 +918,7 @@ class PrintHistory(SqliteStore):
         with self._lock, self._connect() as conn:
             return self._has_active_entry_locked(conn, printer_index)
 
-    def clear(self, printer_index=None):
+    def clear(self, printer_index: int | None = None) -> None:
         """Delete history entries.
 
         When printer_index is provided, only rows for that printer are removed.
@@ -914,7 +935,7 @@ class PrintHistory(SqliteStore):
             else:
                 if printer_index is None:
                     where = "status != 'started'"
-                    params = ()
+                    params: tuple[int, ...] = ()
                 else:
                     where = "printer_index=? AND status != 'started'"
                     params = (int(printer_index),)

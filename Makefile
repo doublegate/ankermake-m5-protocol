@@ -1,7 +1,7 @@
 PYTHON ?= python3
 PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
-.PHONY: update diff test check lint coverage install-tools bundle-linux clean lock lock-check env-docs
+.PHONY: update diff test check lint typecheck coverage install-tools bundle-linux clean lock lock-check env-docs
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
@@ -23,6 +23,11 @@ check:
 lint:
 	@$(PYTHON) -m ruff check .
 	@$(PYTHON) -m ruff format --check .
+
+# mypy (pinned in requirements-dev.txt; scope and settings in [tool.mypy] in pyproject.toml) over
+# the annotated public interfaces of cli/, libflagship/ and web/. CI runs it as a blocking gate.
+typecheck:
+	@$(PYTHON) -m mypy
 
 # Statement coverage of ankerctl.py, cli/, libflagship/ and web/ ([tool.coverage.run] in
 # pyproject.toml). CI fails below COVERAGE_FLOOR: the total measured when the floor was set,

@@ -253,7 +253,7 @@ country_codes = [
 ]
 
 
-def code_to_country(code):
+def code_to_country(code: object) -> str | None:
     if isinstance(code, str):
         code = code.upper()
     try:

@@ -2,6 +2,7 @@ import base64
 import json
 import re
 import urllib.parse
+from typing import Any
 
 import Cryptodome.Cipher.AES
 
@@ -23,7 +24,7 @@ _WEBVIEW_JSON_EMAIL_RE = re.compile(r'"email"\s*:\s*"([^"]+)"')
 _WEBVIEW_WINDOW_BYTES = 8192
 
 
-def guess_region(cc):
+def guess_region(cc: str | None) -> str:
     us_regions = {"US", "CA", "MX", "BR", "AR", "CU", "BS", "AU", "NZ"}
     if cc in us_regions:
         return "us"
@@ -31,7 +32,7 @@ def guess_region(cc):
         return "eu"
 
 
-def decrypt(data, key=cachekey):
+def decrypt(data: str | bytes, key: bytes = cachekey) -> str:
     raw = b64d(data)
 
     aes = Cryptodome.Cipher.AES.new(key=key, mode=Cryptodome.Cipher.AES.MODE_ECB)
@@ -49,7 +50,7 @@ def _to_bytes(data):
     return bytes(data)
 
 
-def has_webview_session_marker(data):
+def has_webview_session_marker(data: str | bytes | bytearray) -> bool:
     blob = _to_bytes(data)
     return any(key in blob for key in _WEBVIEW_USERINFO_KEYS)
 
@@ -210,7 +211,8 @@ def _load_webview_session(data):
     return {"data": merged}
 
 
-def load(data, key=cachekey):
+def load(data: str | bytes, key: bytes = cachekey) -> Any:
+    raw: str | bytes
     try:
         raw = decrypt(data, key)
     except (TypeError, ValueError):

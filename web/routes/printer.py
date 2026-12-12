@@ -160,7 +160,7 @@ def app_api_printer_autolevel():
 _VIEWER_BACKOFF_RESET_INTERVAL_S = 600.0
 
 
-_VIEWER_BACKOFF_RESETS = {}
+_VIEWER_BACKOFF_RESETS: dict[int, float] = {}
 
 
 _VIEWER_BACKOFF_LOCK = threading.Lock()

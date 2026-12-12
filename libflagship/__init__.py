@@ -4,7 +4,13 @@ import sys
 from pathlib import Path
 
 
-def resolve_root_dir(*, frozen=None, meipass=None, executable=None, file_path=None):
+def resolve_root_dir(
+    *,
+    frozen: bool | None = None,
+    meipass: str | None = None,
+    executable: str | None = None,
+    file_path: str | None = None,
+) -> Path:
     """Resolve the application root for source and PyInstaller bundles."""
     if frozen is None:
         frozen = bool(getattr(sys, "frozen", False))

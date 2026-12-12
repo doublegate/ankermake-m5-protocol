@@ -1,8 +1,11 @@
 """Filament profile store backed by SQLite."""
 
 import logging
+import os
 import re
 import sqlite3
+from collections.abc import Mapping
+from typing import Any
 
 from cli.model import HOTEND_ALL_METAL_NOZZLE_MAX_C, HOTEND_BED_MAX_C
 from web.lib.sqlite_store import SqliteStore
@@ -546,7 +549,7 @@ class FilamentStore(SqliteStore):
         "until ankerctl restarts with a working database"
     )
 
-    def __init__(self, db_path):
+    def __init__(self, db_path: str | os.PathLike[str]) -> None:
         self.db_path = db_path
         # Degraded mode only at construction; reinit_schema() keeps a working connection on
         # failure (web.lib.sqlite_store).
@@ -636,19 +639,19 @@ class FilamentStore(SqliteStore):
             )
         log.info("Filament store: seeded %d default profiles", len(_DEFAULTS))
 
-    def list_all(self):
+    def list_all(self) -> list[dict[str, Any]]:
         """Return all filament profiles as list of dicts, ordered by id."""
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
             return [dict(r) for r in rows]
 
-    def get(self, profile_id):
+    def get(self, profile_id: int) -> dict[str, Any] | None:
         """Return a single profile dict or None."""
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
             return dict(row) if row else None
 
-    def create(self, data):
+    def create(self, data: Mapping[str, Any]) -> dict[str, Any]:
         """Insert a new profile. Returns the new profile dict."""
         safe = {k: data[k] for k in _FIELDS if k in data}
         for field in _TEXT_FIELDS:
@@ -673,7 +676,7 @@ class FilamentStore(SqliteStore):
             row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
             return dict(row)
 
-    def update(self, profile_id, data):
+    def update(self, profile_id: int, data: Mapping[str, Any]) -> dict[str, Any] | None:
         """Update an existing profile. Returns the updated profile dict or None."""
         safe = {k: data[k] for k in _FIELDS if k in data}
         for field in _TEXT_FIELDS:
@@ -700,13 +703,13 @@ class FilamentStore(SqliteStore):
             row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
             return dict(row) if row else None
 
-    def delete(self, profile_id):
+    def delete(self, profile_id: int) -> bool:
         """Delete a profile. Returns True if deleted, False if not found."""
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
             return cur.rowcount > 0
 
-    def duplicate(self, profile_id):
+    def duplicate(self, profile_id: int) -> dict[str, Any] | None:
         """Duplicate a profile (copies all fields, appends ' (copy)' to name).
 
         Returns the new profile dict or None if source not found.

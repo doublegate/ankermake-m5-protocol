@@ -1,5 +1,7 @@
 import copy
 import logging
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 import click
 
@@ -7,6 +9,9 @@ import cli.model
 import cli.util
 from libflagship.mqtt import MqttMsgType
 from libflagship.mqttapi import AnkerMQTTBaseClient
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("cli.mqtt")
 
@@ -22,7 +27,9 @@ FILE_LIST_SOURCE_VALUES = {
 }
 
 
-def mqtt_open(config, printer_index, insecure, mqtt_ca_cert=None):
+def mqtt_open(
+    config: "AnkerConfigManager", printer_index: int, insecure: bool, mqtt_ca_cert: str | None = None
+) -> AnkerMQTTBaseClient:
     mqtt_ca_cert = mqtt_ca_cert or cli.model.default_mqtt_ca_cert()
 
     with config.open() as cfg:
@@ -50,7 +57,7 @@ def mqtt_open(config, printer_index, insecure, mqtt_ca_cert=None):
         return client
 
 
-def mqtt_gcode_dump(client, gcode, collect_window=3.0):
+def mqtt_gcode_dump(client: AnkerMQTTBaseClient, gcode: str, collect_window: float = 3.0) -> list[dict[str, Any]]:
     """Send a GCode command and collect all response packets.
 
     Unlike mqtt_command, this waits for multiple MQTT responses and
@@ -67,7 +74,7 @@ def mqtt_gcode_dump(client, gcode, collect_window=3.0):
     return msgs
 
 
-def mqtt_command(client, msg):
+def mqtt_command(client: AnkerMQTTBaseClient, msg: Mapping[str, Any]) -> None:
     client.command(msg)
 
     reply = client.await_response(msg["commandType"])
@@ -77,7 +84,9 @@ def mqtt_command(client, msg):
         log.error("No response from printer")
 
 
-def mqtt_collect_command(client, msg, timeout=10, collect_window=3.0):
+def mqtt_collect_command(
+    client: AnkerMQTTBaseClient, msg: Mapping[str, Any], timeout: float = 10, collect_window: float = 3.0
+) -> list[dict[str, Any]]:
     client.command(msg)
     return client.await_responses(
         msg["commandType"],
@@ -86,7 +95,7 @@ def mqtt_collect_command(client, msg, timeout=10, collect_window=3.0):
     )
 
 
-def infer_storage_source_from_path(path):
+def infer_storage_source_from_path(path: object) -> str | None:
     if not isinstance(path, str):
         return None
     if path.startswith("/tmp/udisk/"):  # noqa: S108 -- a path on the printer's file system, not a local temp file
@@ -96,7 +105,7 @@ def infer_storage_source_from_path(path):
     return None
 
 
-def mqtt_file_list_source_value(source="onboard", value=None):
+def mqtt_file_list_source_value(source: str | None = "onboard", value: str | int | None = None) -> int:
     if value is not None:
         return int(value)
 
@@ -106,7 +115,7 @@ def mqtt_file_list_source_value(source="onboard", value=None):
     return FILE_LIST_SOURCE_VALUES[normalized]
 
 
-def parse_file_list_replies(replies, requested_source=None):
+def parse_file_list_replies(replies: Any, requested_source: str | None = None) -> dict[str, Any]:
     parsed_replies = cli.util.parse_json(copy.deepcopy(replies or []))
     files = []
 
@@ -143,7 +152,13 @@ def parse_file_list_replies(replies, requested_source=None):
     }
 
 
-def mqtt_file_list_probe(client, source="onboard", source_value=None, timeout=10, collect_window=3.0):
+def mqtt_file_list_probe(
+    client: AnkerMQTTBaseClient,
+    source: str | None = "onboard",
+    source_value: str | int | None = None,
+    timeout: float = 10,
+    collect_window: float = 3.0,
+) -> dict[str, Any]:
     source_value = mqtt_file_list_source_value(source=source, value=source_value)
     requested_source = "onboard" if source_value == 1 else "usb"
     cmd = {

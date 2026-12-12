@@ -4,6 +4,8 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any
 
 import cli.pppp
 from libflagship.pktdump import PacketWriter
@@ -12,6 +14,9 @@ from libflagship.ppppapi import AnkerPPPPAsyncApi, PPPPState
 from web import runtime
 
 from ..lib.service import Service, ServiceRestartSignal, ServiceStoppedError
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("pppp")
 
@@ -41,7 +46,7 @@ _STABLE_CONNECTION_SEC = 10.0
 # per-service-name locks let a transfer reserve the slot: it stops this
 # service for the duration, and worker_start() below refuses to reconnect
 # while the reservation is held.
-_session_locks = {}
+_session_locks: dict[str, threading.Lock] = {}
 _session_locks_guard = threading.Lock()
 
 
@@ -55,7 +60,7 @@ def _get_session_lock(service_name):
 
 
 @contextlib.contextmanager
-def reserve_session(printer_index=None):
+def reserve_session(printer_index: int | None = None) -> Iterator[None]:
     """Exclusively reserve a printer's PPPP session for a file transfer.
 
     Stops the shared PPPPService for the printer (if it currently wants to
@@ -77,22 +82,22 @@ def reserve_session(printer_index=None):
                 # the printer only supports one PPPP session, so a file transfer
                 # must preempt video/timelapse holders. VideoQueue self-heals
                 # once the service restarts below.
-                svc.stop()
+                svc.stop()  # type: ignore[union-attr]  # was_wanted implies svc is not None
                 # Field data: an actively streaming video session can take
                 # longer than 5s to fully relinquish its hold; proceeding
                 # before the stop is confirmed makes the transfer connect
                 # against a still-occupied printer session slot.
-                svc.await_stopped(timeout=15.0)
+                svc.await_stopped(timeout=15.0)  # type: ignore[union-attr]  # was_wanted implies svc is not None
             yield
     finally:
         # Restart outside the lock: worker_start() probes this same lock, and
         # starting while still holding it makes the service thread lose the
         # race and eat its default holdoff (~1s) on every upload.
         if was_wanted:
-            svc.start()
+            svc.start()  # type: ignore[union-attr]  # was_wanted implies svc is not None
 
 
-def probe_pppp(config, printer_index) -> bool:
+def probe_pppp(config: "AnkerConfigManager", printer_index: int) -> bool:
     """Try a PPPP LAN connection. Returns True if handshake succeeds, False otherwise.
 
     This intentionally does not use pppp_resolve_printer_ip(). The normal
@@ -141,14 +146,14 @@ class PPPPService(Service):
     # full speed to match master behavior.
     _min_iteration_sec = 0.0
 
-    def __init__(self, printer_index=0):
+    def __init__(self, printer_index: int | None = 0) -> None:
         self.printer_index = 0 if printer_index is None else int(printer_index)
-        self.xzyh_handlers = []
+        self.xzyh_handlers: list[Callable[[Any], object]] = []
         self._handler_lock = threading.Lock()
-        self._log_repeat_state = OrderedDict()
+        self._log_repeat_state: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._connected_event = threading.Event()
         self._connect_failure_count = 0
-        self._connected_since = None
+        self._connected_since: float | None = None
         # Incremented per established connection; consumers compare it
         # instead of id(self._api), which CPython can reuse.
         self.connection_generation = 0
@@ -181,7 +186,7 @@ class PPPPService(Service):
         return self._connected_event.wait(timeout)
 
     @property
-    def name(self):
+    def name(self) -> str:  # type: ignore[override]  # read-only here; Thread.name is writable
         return f"PPPPService[{self.printer_index}]"
 
     def _force_close_api(self):
@@ -222,7 +227,7 @@ class PPPPService(Service):
             with contextlib.suppress(AttributeError):
                 self._api = None
 
-    def stop(self):
+    def stop(self) -> None:
         was_wanted = self.wanted
         super().stop()
         if was_wanted:
@@ -249,14 +254,14 @@ class PPPPService(Service):
         formatted = message % args if args else message
         log.log(level, "%s (seen %s times)", formatted, state["count"])
 
-    def api_command(self, commandType, **kwargs):
+    def api_command(self, commandType: int, **kwargs: Any) -> tuple[int, int]:
         api = getattr(self, "_api", None)
         if api is None or getattr(api, "state", None) != PPPPState.Connected:
             raise ConnectionError("No pppp connection")
         cmd = {"commandType": commandType, **kwargs}
         return api.send_xzyh(json.dumps(cmd).encode(), cmd=P2PCmdType.P2P_JSON_CMD, block=False)
 
-    def worker_start(self):
+    def worker_start(self) -> None:
 
         printer_index = getattr(self, "printer_index", runtime.app.config.get("printer_index", 0))
         service_name = runtime.resolve_pppp_service_name(printer_index)
@@ -424,7 +429,7 @@ class PPPPService(Service):
         aabb, data = Aabb.parse_with_crc(p)[:2]
         return aabb, data
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
         api = getattr(self, "_api", None)
         if api is None:
             if getattr(self, "wanted", True):
@@ -528,7 +533,7 @@ class PPPPService(Service):
         if drain_xzyh:
             self._drain_xzyh(chan=msg.chan)
 
-    def worker_stop(self):
+    def worker_stop(self) -> None:
         if hasattr(self, "_connected_event"):
             self._connected_event.clear()
         self._force_close_api()
@@ -545,7 +550,7 @@ class PPPPService(Service):
             log.debug(f"PPPP: could not report pppp_connected to HA: {err}")
 
     @property
-    def connected(self):
+    def connected(self) -> bool:
         api = getattr(self, "_api", None)
         if api is None:
             return False

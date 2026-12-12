@@ -4,7 +4,7 @@ import platform as py_platform
 import libflagship.logincache
 
 
-def os_platform(os_family: str):
+def os_platform(os_family: str) -> str | None:
     if os_family.startswith("Mac OS") or os_family.startswith("Darwin"):
         return "macos"
     elif os_family.startswith("Windows"):
@@ -15,11 +15,11 @@ def os_platform(os_family: str):
         return None
 
 
-def current_platform():
+def current_platform() -> str | None:
     return os_platform(py_platform.system())
 
 
-def login_path(platform: str):
+def login_path(platform: str | None) -> str:
     if platform == "macos":
         return "~/Library/Application Support/AnkerMake/AnkerMake_64bit_fp/login.json"
     elif platform == "windows":
@@ -28,7 +28,7 @@ def login_path(platform: str):
         return "Unsupported OS: You must supply path to login.json/user_info"
 
 
-def _login_candidates(platform: str):
+def _login_candidates(platform: str | None) -> list[str]:
     if platform == "macos":
         return [os.path.expanduser("~/Library/Application Support/AnkerMake/AnkerMake_64bit_fp/login.json")]
 
@@ -54,7 +54,7 @@ def _login_candidates(platform: str):
     return []
 
 
-def autodetect_login_path(platform: str | None = None):
+def autodetect_login_path(platform: str | None = None) -> str | None:
     platform = platform or current_platform()
 
     for candidate in _login_candidates(platform):

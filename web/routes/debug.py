@@ -13,7 +13,7 @@ from flask import Blueprint, request
 from web import logbuffers, printer_ops, runtime, util
 
 
-def create_blueprint():
+def create_blueprint() -> Blueprint:
     """The `debug` blueprint: the console log route, plus the `/api/debug/*` routes when
     `ANKERCTL_DEV_MODE=true`. Called once per app by `web/__init__.py`, when it is imported."""
     bp = Blueprint("debug", __name__)

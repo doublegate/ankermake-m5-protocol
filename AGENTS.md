@@ -41,6 +41,7 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 | **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone; `make coverage` for the CI coverage floor |
 | **Regenerate** | `make diff` to preview, `make update` to write (see Build System below); `make env-docs` after changing `cli/env_registry.py` |
 | **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI. Deliberate exceptions take `# noqa: CODE -- reason` |
+| **Types** | `make typecheck` (mypy, pinned in `requirements-dev.txt`, scope in `[tool.mypy]`) — blocking in CI; public functions in `cli/`, `libflagship/` (hand-written) and `web/` (not the views) are annotated |
 
 ### Fork lineage
 

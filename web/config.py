@@ -20,6 +20,7 @@ Returns:
 """
 
 import json
+from typing import Any
 
 import requests
 
@@ -36,12 +37,12 @@ class ConfigImportError(Exception):
     Raised when there is an error with the config api.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: object, **kwargs: Any) -> None:
         if "captcha" in kwargs:
             self.captcha = kwargs["captcha"]
             del kwargs["captcha"]
-            args = list(args)
-            args.append(self.captcha)
+            args = list(args)  # type: ignore[assignment]  # rebinds *args to a list on purpose
+            args.append(self.captcha)  # type: ignore[attr-defined]  # a list since the line above
         else:
             self.captcha = None
 
@@ -52,7 +53,7 @@ def _redacted(value, empty):
     return f"{value[:10]}...[REDACTED]" if value else empty
 
 
-def config_show(config: object):
+def config_show(config: cli.model.Config) -> str:
     """
     Takes a configuration object as input and returns a string representation of the configuration.
 
@@ -108,7 +109,7 @@ MAX_LOGIN_FILE_BYTES = 8 * 1024 * 1024  # real login.json/leveldb caches are tin
 # for GCode uploads and is far too permissive here.
 
 
-def config_import(login_file: object, config: object):
+def config_import(login_file: Any, config: cli.config.AnkerConfigManager) -> None:
     """
     Loads the configuration from the API. login_file is a file object containing the user's login information,
     while config is a configuration object.
@@ -144,7 +145,14 @@ def config_import(login_file: object, config: object):
         ) from err
 
 
-def config_login(email: str, password: str, country: str, captcha_id: str, captcha_answer: str, config: object):
+def config_login(
+    email: str | None,
+    password: str,
+    country: str | None,
+    captcha_id: str | None,
+    captcha_answer: str | None,
+    config: cli.config.AnkerConfigManager,
+) -> None:
     """
     Loads the login information and then the configuration from the API.
     """
