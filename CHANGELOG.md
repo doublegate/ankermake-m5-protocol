@@ -105,6 +105,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The grade-D functions in the service layer are split the same way (T-07.6-02), each pinned
+  first: `HomeAssistantService.reload_config` 29 → 13, `FileTransferService.send_bytes` 28 → 14
+  (traced step by step in `test_send_bytes_trace`), `lifecycle.register_services` 27 → 14,
+  `TimelapseService.start_capture` 24 → 12 and `MqttQueue._update_filament_state` 22 → 12
+  (radon); `web.camera.iter_mjpeg_frames` and `examples/password_hash_compare.py`'s `main`
+  (ruff 21 and 47) likewise. New tests: `test_homeassistant_reload_actions`,
+  `test_send_bytes_trace`, `test_filament_state_updates`, `test_timelapse_start_guards`,
+  `test_register_services_paths`, `test_mjpeg_frame_reader`.
 - Pinned: a clean shutdown (`ServiceManager.atexit()`, which the server runs on SIGTERM/SIGINT)
   closes the MQTT service's print history (`history.db`) before it returns, and a service restart
   keeps it open (`tests/test_mqtt_shutdown_closes_history.py`). The close itself already happened
