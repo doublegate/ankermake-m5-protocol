@@ -71,6 +71,6 @@ and Web Services Reference sections above. Brief architectural notes per feature
 ### Bed Level Map
 - `GET /api/printer/bed-leveling` — sends `M420 V`, parses `BL-Grid-*` lines (~15s, do not call during print)
 - Returns: `{"grid": [[...], ...], "min": float, "max": float, "rows": 7, "cols": 7}`
-- `GET /api/printer/bed-leveling/last` — most recent saved grid from `ANKERCTL_LOG_DIR/bed_leveling/YYYYMMDD_HHMMSS.bed`
+- `GET /api/printer/bed-leveling/last` — most recent saved grid from `ANKERCTL_LOG_DIR/bed_leveling/YYYYMMDD_HHMMSS_p<printer index>.bed` (older files without the `_p` suffix are still read)
 - Frontend: Setup tab heatmap (blue=low, red=high), before/after comparison via `localStorage` snapshots
 - ct=1007 during G29: `value` = current probe index (50 total: 1 center + 7×7)

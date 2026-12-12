@@ -74,6 +74,9 @@ The following command types are known (hexadecimal values):
 | `ZZ_MQTT_CMD_MODEL_LAYER` | `0x041c` | Model layer information |
 | `ZZ_MQTT_CMD_MODEL_DL_PROCESS` | `0x041d` | Model download process |
 | `ZZ_MQTT_CMD_PRINT_MAX_SPEED` | `0x041f` | Maximum print speed setting |
+| `ZZ_MQTT_CMD_STOP_COMPLETE` | `0x0421` | (observed) A stop of a print started from a stored file has completed |
+| `ZZ_MQTT_CMD_FILAMENT_RUNOUT` | `0x043d` | (observed) Filament runout, `errorCode` `0xFF01030001` |
+| `ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR` | `0x043e` | (observed) Filament runout cleared, `errorCode` `0xFF01030001` |
 | `ZZ_MQTT_CMD_ALEXA_MSG` | `0x0bb8` | Alexa voice assistant integration |
 
 ## Printer Notification Types
@@ -83,13 +86,19 @@ The following `commandType` values are emitted by the printer as unsolicited sta
 | commandType (decimal) | Hex | Field(s) | Description |
 | :--- | :--- | :--- | :--- |
 | `1000` | `0x03e8` | `value` | Printer state machine: `0` = idle/finished, `1` = active/printing, `2` = paused, `8` = aborted (user cancelled via touchscreen or calibration phase) |
-| `1001` | `0x03e9` | `time` | Remaining print time in seconds |
+| `1001` | `0x03e9` | `progress`, `time`, `totalTime`, `name` | Print schedule: `progress` on a 0-10000 scale is the source of print progress; `time` is the remaining print time in seconds |
 | `1003` | `0x03eb` | `currentTemp`, `targetTemp` | Nozzle temperature (units: 1/100 °C), `targetTemp` intermittently missing on M5C |
 | `1004` | `0x03ec` | `currentTemp`, `targetTemp` | Hotbed temperature (units: 1/100 °C), `targetTemp` intermittently missing on M5C |
+| `1005` | `0x03ed` | `value` | Part-cooling fan speed, in percent |
 | `1006` | `0x03ee` | `value` | Print speed in mm/s |
 | `1007` | `0x03ef` | `value` | Auto-leveling probe progress — emitted after each probe point during G29; `value` = current point index (50 total: 1 initial center probe + 7×7 grid). Use this to display a live progress bar. |
 | `1044` | `0x0414` | `filePath` | GCode file path — sent when a print job starts; basename is used as the filename |
-| `1052` | `0x041c` | `real_print_layer`, `total_layer` | Current and total layer counts; derive print progress from these |
+| `1021` | `0x03fd` | `value` | Z-offset in steps of 0.01 mm (the reply to a Z-offset query or change) |
+| `1023` | `0x03ff` | `value`, `progress`, `stepLen` | Filament change (load/unload) state and progress |
+| `1052` | `0x041c` | `real_print_layer`, `total_layer` | Current and total layer counts, for display only: print progress comes from `1001` |
+| `1057` | `0x0421` | `reply` | Stop completed (stored-file prints) |
+| `1085` | `0x043d` | `errorCode` | Filament runout (`0xFF01030001`) |
+| `1086` | `0x043e` | `errorCode` | Filament runout cleared (`0xFF01030001`) |
 
 ## Payload Examples
 
