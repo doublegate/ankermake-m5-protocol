@@ -112,6 +112,17 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `make lint` (ruff) now enforces a cyclomatic-complexity ceiling: rule `C901` with
+  `max-complexity = 20` in `pyproject.toml`, and no per-function exemptions (T-07.6-02). The
+  highest function today is at 19 (ruff's McCabe count).
+- The grade-D functions in the service layer are split the same way (T-07.6-02), each pinned
+  first: `HomeAssistantService.reload_config` 29 → 13, `FileTransferService.send_bytes` 28 → 14
+  (traced step by step in `test_send_bytes_trace`), `lifecycle.register_services` 27 → 14,
+  `TimelapseService.start_capture` 24 → 12 and `MqttQueue._update_filament_state` 22 → 12
+  (radon); `web.camera.iter_mjpeg_frames` and `examples/password_hash_compare.py`'s `main`
+  (ruff 21 and 47) likewise. New tests: `test_homeassistant_reload_actions`,
+  `test_send_bytes_trace`, `test_filament_state_updates`, `test_timelapse_start_guards`,
+  `test_register_services_paths`, `test_mjpeg_frame_reader`.
 - The grade-D functions (radon complexity 21 to 29) in `cli/` and the web layer are split, each
   pinned first by characterization tests where the suite missed a path (T-07.6-02):
   `_find_time_patch` 28 → 6 (`_TimePatchScan`), `cli.backup.build_archive` 23 → 8,

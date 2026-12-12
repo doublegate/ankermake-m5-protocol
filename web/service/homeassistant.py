@@ -106,15 +106,7 @@ class HomeAssistantService:
         self.reload_config()
 
     def reload_config(self, config: Any = None) -> None:
-        # If no config passed, use stored config_manager
-        if config is None:
-            config = self._config_manager
-
-        # If config is a ConfigManager (has .open() method), load the actual config
-        if config and hasattr(config, "open"):
-            with config.open() as cfg:
-                config = cfg
-
+        config = self._loaded_config(config)
         if not config or not getattr(config, "home_assistant", None):
             return
 
@@ -139,15 +131,9 @@ class HomeAssistantService:
             need_restart = False
             action = None
             if self._client:  # Only if currently running
-                if (
-                    self._host != new_host
-                    or self._port != new_port
-                    or self._user != new_user
-                    or self._password != new_password
-                    or self._discovery_prefix != new_discovery_prefix
-                    or self._topic_prefix != new_topic_prefix
-                ):
-                    need_restart = True
+                need_restart = self._broker_changed(
+                    (new_host, new_port, new_user, new_password, new_discovery_prefix, new_topic_prefix)
+                )
                 if self._enabled and not new_enabled:
                     action = "stop"
                     need_restart = False
@@ -169,11 +155,35 @@ class HomeAssistantService:
             self._ha_token = os.getenv("HA_TOKEN") or cfg.get("ha_token", "")
 
             if action is None:
-                if need_restart and self._enabled:
-                    action = "restart"
-                elif self._enabled and not self._client:
-                    action = "start"
+                action = self._start_or_restart(need_restart)
 
+        self._run_reload_action(action)
+
+    def _loaded_config(self, config: Any) -> Any:
+        """The config object to read: the stored config manager's when none is given, and the
+        opened config when given a manager (anything with ``.open()``)."""
+        if config is None:
+            config = self._config_manager
+        if config and hasattr(config, "open"):
+            with config.open() as cfg:
+                config = cfg
+        return config
+
+    def _broker_changed(self, new: tuple[Any, ...]) -> bool:
+        """Whether (host, port, user, password, discovery prefix, topic prefix) differ from the
+        running connection's (called with ``self._lock`` held)."""
+        current = (self._host, self._port, self._user, self._password, self._discovery_prefix, self._topic_prefix)
+        return current != new
+
+    def _start_or_restart(self, need_restart: bool) -> str | None:
+        if need_restart and self._enabled:
+            return "restart"
+        if self._enabled and not self._client:
+            return "start"
+        return None
+
+    def _run_reload_action(self, action: str | None) -> None:
+        # Outside self._lock: stop() and start() take it themselves (a plain Lock).
         if action == "stop":
             self.stop()
         elif action == "restart":

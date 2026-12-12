@@ -55,62 +55,59 @@ def register_services(app: Any) -> None:
     with config.open() as cfg:
         if not cfg:
             return
-
-        supported_indexes = []
-        camera_supported_indexes = []
-        for index, printer in enumerate(getattr(cfg, "printers", [])):
-            if printer.model in runtime.UNSUPPORTED_PRINTERS:
-                continue
-            supported_indexes.append(index)
-            if printer.model not in runtime.PRINTERS_WITHOUT_CAMERA:
-                camera_supported_indexes.append(index)
+        supported_indexes, camera_supported_indexes = _supported_printer_indexes(cfg)
 
     wanted_mqtt_services = {runtime.mqtt_service_name(index) for index in supported_indexes}
     wanted_video_services = {runtime.video_service_name(index) for index in camera_supported_indexes}
     wanted_pppp_services = {runtime.pppp_service_name(index) for index in camera_supported_indexes}
     for name, svc in list(runtime.iter_mqtt_services()):
-        if name in wanted_mqtt_services:
-            continue
-        if app.svc.refs.get(name, 0) > 0:
-            # Active WebSocket handlers are still holding references. Stopping the service
-            # now would close the MQTT connection under them. Skip and retry on next reload.
-            log.warning(
-                f"Skipping stop of MQTT service {name!r}: {app.svc.refs[name]} active reference(s); "
-                "will retry on next reload"
-            )
-            continue
-        svc.stop()
-        try:
-            svc.await_stopped()
-        except Exception as exc:
-            log.debug(f"Service {name} stop wait failed: {exc}")
-        app.svc.unregister(name)
+        if name not in wanted_mqtt_services:
+            # Active WebSocket handlers holding a reference would lose their MQTT connection.
+            _retire_service(app, name, svc, "MQTT")
 
     for prefix, legacy_name, wanted_names, label in (
         (runtime.VIDEO_SERVICE_PREFIX, runtime.LEGACY_VIDEO_SERVICE_NAME, wanted_video_services, "video"),
         (runtime.PPPP_SERVICE_PREFIX, runtime.LEGACY_PPPP_SERVICE_NAME, wanted_pppp_services, "PPPP"),
     ):
         for name, svc in list(getattr(app.svc, "svcs", {}).items()):
-            if not (name.startswith(prefix) or name == legacy_name):
-                continue
-            if name in wanted_names:
-                continue
-            if app.svc.refs.get(name, 0) > 0:
-                log.warning(
-                    f"Skipping stop of {label} service {name!r}: "
-                    f"{app.svc.refs[name]} active reference(s); will retry on next reload"
-                )
-                continue
-            svc.stop()
-            try:
-                svc.await_stopped()
-            except Exception as exc:
-                log.debug(f"Service {name} stop wait failed: {exc}")
-            app.svc.unregister(name)
+            if (name.startswith(prefix) or name == legacy_name) and name not in wanted_names:
+                _retire_service(app, name, svc, label)
 
-    if not supported_indexes:
+    if supported_indexes:
+        _register_printer_services(app, supported_indexes, camera_supported_indexes)
+
+
+def _supported_printer_indexes(cfg: Any) -> tuple[list[int], list[int]]:
+    """(printers ankerctl serves, those of them with a camera), by index."""
+    supported_indexes = []
+    camera_supported_indexes = []
+    for index, printer in enumerate(getattr(cfg, "printers", [])):
+        if printer.model in runtime.UNSUPPORTED_PRINTERS:
+            continue
+        supported_indexes.append(index)
+        if printer.model not in runtime.PRINTERS_WITHOUT_CAMERA:
+            camera_supported_indexes.append(index)
+    return supported_indexes, camera_supported_indexes
+
+
+def _retire_service(app: Any, name: str, svc: Any, label: str) -> None:
+    """Stop and unregister a service no printer needs any more, unless something still holds
+    a reference to it: then it is left for the next reload."""
+    if app.svc.refs.get(name, 0) > 0:
+        log.warning(
+            f"Skipping stop of {label} service {name!r}: "
+            f"{app.svc.refs[name]} active reference(s); will retry on next reload"
+        )
         return
+    svc.stop()
+    try:
+        svc.await_stopped()
+    except Exception as exc:
+        log.debug(f"Service {name} stop wait failed: {exc}")
+    app.svc.unregister(name)
 
+
+def _register_printer_services(app: Any, supported_indexes: list[int], camera_supported_indexes: list[int]) -> None:
     if "filetransfer" not in app.svc:
         app.svc.register("filetransfer", web.service.filetransfer.FileTransferService())
 

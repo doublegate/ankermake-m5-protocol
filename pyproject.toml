@@ -40,11 +40,16 @@ extend-exclude = ["libflagship/amtypes.py", "libflagship/mqtt.py", "libflagship/
 [tool.ruff.lint]
 # An explicit rule set, so every ruff version checks the same things. `make lint` (CI) must
 # report nothing; a deliberate exception takes `# noqa: CODE -- reason` on its line.
-select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "LOG", "BLE"]
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "LOG", "BLE", "C90"]
 # Deliberate patterns in this code base, not defects:
 ignore = [
     "BLE001",  # service loops and request handlers catch everything so one failure cannot kill them
 ]
+
+[tool.ruff.lint.mccabe]
+# C901 ceiling (T-07.6-02): no function above 20 (radon grade D starts at 21), with no
+# per-function exemptions. Split a function that grows past it; do not raise the ceiling.
+max-complexity = 20
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = [

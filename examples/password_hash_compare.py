@@ -36,33 +36,7 @@ def variants(password):
     return variants
 
 
-def main():
-    trace_path = sys.argv[1] if len(sys.argv) > 1 else "tmp/login_request.full.json"
-
-    try:
-        with open(trace_path) as f:
-            trace_pw = json.load(f)["password"]
-    except Exception as exc:
-        print(f"Failed to read trace password from {trace_path}: {exc}", file=sys.stderr)
-        return 2
-
-    pw = input("Password: ")
-    email = input("Email (optional): ").strip()
-    share_key = os.getenv("ANKER_SHARE_KEY", "").strip()
-    client_secret_key = os.getenv("ANKER_CLIENT_SECRET_PUBLIC_KEY", "").strip()
-    profile_root = os.getenv("ANKER_PROFILE_ROOT", "").strip()
-    entry_id = os.getenv("ANKER_ENTRY_ID", "").strip()
-    targets = {trace_pw}
-    print(f"Trace hash: {trace_pw}")
-    try:
-        decoded = base64.b64decode(trace_pw, validate=True)
-        print(f"Trace hash decoded length: {len(decoded)} bytes")
-    except Exception:
-        print("Trace hash decoded length: invalid base64")
-
-    algos = ["sha256", "sha1", "md5"]
-    matches = []
-
+def _build_combos(pw, email):
     combos = []
     combos.extend(variants(pw))
     combos.extend(
@@ -90,7 +64,12 @@ def main():
             ("utf8_pw_upper", pw.upper().encode("utf-8")),
         ]
     )
+    return combos
 
+
+def _digest_matches(combos, targets):
+    algos = ["sha256", "sha1", "md5"]
+    matches = []
     print("\nQuick compare (sha256_b64):")
     for label, data in combos:
         quick = b64_digest("sha256", data)
@@ -120,7 +99,11 @@ def main():
             matches.append(("sha256_b64(md5_hex)", label, sha256_md5_hex))
         if sha256_md5_raw in targets:
             matches.append(("sha256_b64(md5_raw)", label, sha256_md5_raw))
+    return matches
 
+
+def _salted_matches(combos, targets, email, share_key, client_secret_key):
+    matches = []
     # salted variants (simple)
     salts = ["anker", "ankermake", "eufymake", "makeitreal"]
     salts.extend(
@@ -148,7 +131,11 @@ def main():
             b64 = b64_digest("sha256", salt.encode("utf-8") + data)
             if b64 in targets:
                 matches.append(("sha256_b64(salt+)", f"{salt}+{label}", b64))
+    return matches
 
+
+def _hmac_matches(combos, targets, email, share_key, client_secret_key):
+    matches = []
     # HMAC variants
     keys = ["anker", "ankermake", "eufymake"]
     if email:
@@ -173,7 +160,11 @@ def main():
             b64 = base64.b64encode(h).decode("utf-8")
             if b64 in targets:
                 matches.append(("hmac_sha256_b64", f"key({key_label})={key} {label}", b64))
+    return matches
 
+
+def _pbkdf2_matches(combos, targets, email, share_key, client_secret_key):
+    matches = []
     # PBKDF2 variants (common iteration counts)
     pbk_iters = [1000, 2000, 4096, 10000]
     pbk_salts = ["anker", "ankermake", "eufymake"]
@@ -200,34 +191,72 @@ def main():
                 b64 = base64.b64encode(dk).decode("utf-8")
                 if b64 in targets:
                     matches.append((f"pbkdf2_sha256_b64_{iters}", f"{label} salt({salt_label})={salt}", b64))
+    return matches
+
+
+def _derive_share_key(profile_root, entry_id):
+    share_key = ""
+    log_dir = Path(profile_root) / "Default" / "IndexedDB"
+    if log_dir.exists():
+        logs = list(log_dir.rglob("*.log"))
+        for path in logs:
+            try:
+                content = path.read_bytes()
+            except OSError:
+                continue
+            for token in re.findall(rb"U2FsdGVkX1[0-9A-Za-z+/=]{20,}", content):
+                try:
+                    dec = cryptojs_decrypt(token.decode(), "anker-make-secret-key")
+                except Exception:  # noqa: S112 -- a token that does not decrypt is skipped
+                    continue
+                if not dec:
+                    continue
+                try:
+                    obj = json.loads(dec)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(obj, dict) and obj.get("entryId") == entry_id:
+                    share_key = obj.get("shareKey", "")
+                    print(f"Derived share key from profile: {share_key}")
+                    break
+            if share_key:
+                break
+    return share_key
+
+
+def main():
+    trace_path = sys.argv[1] if len(sys.argv) > 1 else "tmp/login_request.full.json"
+
+    try:
+        with open(trace_path) as f:
+            trace_pw = json.load(f)["password"]
+    except Exception as exc:
+        print(f"Failed to read trace password from {trace_path}: {exc}", file=sys.stderr)
+        return 2
+
+    pw = input("Password: ")
+    email = input("Email (optional): ").strip()
+    share_key = os.getenv("ANKER_SHARE_KEY", "").strip()
+    client_secret_key = os.getenv("ANKER_CLIENT_SECRET_PUBLIC_KEY", "").strip()
+    profile_root = os.getenv("ANKER_PROFILE_ROOT", "").strip()
+    entry_id = os.getenv("ANKER_ENTRY_ID", "").strip()
+    targets = {trace_pw}
+    print(f"Trace hash: {trace_pw}")
+    try:
+        decoded = base64.b64decode(trace_pw, validate=True)
+        print(f"Trace hash decoded length: {len(decoded)} bytes")
+    except Exception:
+        print("Trace hash decoded length: invalid base64")
+
+    combos = _build_combos(pw, email)
+    matches = _digest_matches(combos, targets)
+    matches += _salted_matches(combos, targets, email, share_key, client_secret_key)
+    matches += _hmac_matches(combos, targets, email, share_key, client_secret_key)
+    matches += _pbkdf2_matches(combos, targets, email, share_key, client_secret_key)
 
     # Try to derive share_key from profile if requested
     if not share_key and profile_root and entry_id:
-        log_dir = Path(profile_root) / "Default" / "IndexedDB"
-        if log_dir.exists():
-            logs = list(log_dir.rglob("*.log"))
-            for path in logs:
-                try:
-                    content = path.read_bytes()
-                except OSError:
-                    continue
-                for token in re.findall(rb"U2FsdGVkX1[0-9A-Za-z+/=]{20,}", content):
-                    try:
-                        dec = cryptojs_decrypt(token.decode(), "anker-make-secret-key")
-                    except Exception:  # noqa: S112 -- a token that does not decrypt is skipped
-                        continue
-                    if not dec:
-                        continue
-                    try:
-                        obj = json.loads(dec)
-                    except (TypeError, ValueError):
-                        continue
-                    if isinstance(obj, dict) and obj.get("entryId") == entry_id:
-                        share_key = obj.get("shareKey", "")
-                        print(f"Derived share key from profile: {share_key}")
-                        break
-                if share_key:
-                    break
+        _derive_share_key(profile_root, entry_id)
 
     if matches:
         print("MATCHES:")
