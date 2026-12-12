@@ -12,9 +12,10 @@ import time
 from datetime import datetime
 
 import web.camera
+import web.snapshot
 import web.timelapse_settings
 from cli.env import env_int
-from web import auth, runtime
+from web import runtime
 from web.lib.filenames import safe_name
 
 log = logging.getLogger("timelapse")
@@ -877,13 +878,6 @@ class TimelapseService:
             log.warning("Timelapse: no camera source is configured for this printer")
             return
 
-        host = os.getenv("FLASK_HOST") or "127.0.0.1"
-        if host in {"0.0.0.0", "::"}:  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
-            host = "127.0.0.1"
-        port = os.getenv("FLASK_PORT") or "4470"
-        # Authenticate to /video with the internal token, never the API key (SEC-08).
-        extra_headers = auth._internal_video_header  # a fresh single-use token per ffmpeg run
-
         # Snapshot the session: finish_capture() may end it while ffmpeg runs.
         with self._lock:
             current_dir = self._current_dir
@@ -907,15 +901,14 @@ class TimelapseService:
                 log.debug("Timelapse: no recent video frame, skipping snapshot")
                 return
 
-            web.camera.capture_camera_snapshot_to_file(
+            # Host and port of /video and a fresh single-use token per ffmpeg run, never the
+            # API key (SEC-08): web.snapshot.
+            web.snapshot.capture_local_snapshot(
                 camera_settings,
                 ffmpeg_path,
                 frame_path,
-                host=host,
-                port=port,
                 timeout=_SNAPSHOT_TIMEOUT,
                 for_timelapse=(effective_source == web.camera.CAMERA_SOURCE_PRINTER),
-                extra_headers=extra_headers,
             )
             self._set_recovery_state(False)
             with self._lock:

@@ -232,6 +232,16 @@ def runtime_camera_state(camera_settings):
     }
 
 
+def mjpeg_part(frame):
+    """One JPEG as a part of a ``multipart/x-mixed-replace; boundary=frame`` stream."""
+    return (
+        b"--frame\r\n"
+        b"Content-Type: image/jpeg\r\n"
+        b"Cache-Control: no-store\r\n"
+        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n"
+    )
+
+
 def create_temp_snapshot_file():
     with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
         return temp_file.name

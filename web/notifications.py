@@ -2,18 +2,18 @@ import contextlib
 import logging
 import os
 import subprocess
-import tempfile
 import threading
 import time
 
 import web.camera
+import web.snapshot
 from cli.model import (
     default_apprise_config,
     default_notifications_config,
     merge_dict_defaults,
 )
 from libflagship.notifications import AppriseClient
-from web import auth, runtime
+from web import runtime
 from web.lib.service import RunState, ServiceStoppedError
 
 log = logging.getLogger(__name__)
@@ -364,18 +364,12 @@ class AppriseNotifier:
                     # Give it a moment to actually turn on and for the camera to adjust exposure
                     time.sleep(1.5)
 
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
-                    temp_path = temp_file.name
-
-                host, port = runtime._local_web_host_port()
-                web.camera.capture_camera_snapshot_to_file(
+                temp_path = web.camera.create_temp_snapshot_file()
+                web.snapshot.capture_local_snapshot(
                     camera_settings,
                     ffmpeg_path,
                     temp_path,
-                    host=host,
-                    port=port,
                     timeout=_SNAPSHOT_TIMEOUT,
-                    extra_headers=auth._internal_video_header,  # a fresh single-use token per ffmpeg run
                     scale=(width, height),
                 )
                 if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:

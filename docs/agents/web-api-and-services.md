@@ -188,6 +188,9 @@ Because all configured printers share one history DB, most read/write methods ac
 ### TimelapseService (`web/service/timelapse.py`)
 
 Periodic JPEG snapshots assembled into MP4. Not a `Service` — accessed via `mqtt.timelapse`.
+Each frame is captured through `web/snapshot.py` (`capture_local_snapshot()`), the same path as
+the snapshot route and the Apprise notifier: the local `/video` route on `runtime._local_web_host_port()`
+with a fresh single-use internal token per ffmpeg run.
 FPS formula: `max(1, min(30, ceil(frame_count / 30)))` (targets ~30-second videos).
 Resume window: 60 min after `finish_capture(final=False)` — same filename restarts reuse frames.
 Persistent frames: `TIMELAPSE_CAPTURES_DIR/in_progress/<name>_<ts>/` with `.meta` sidecar (survives restarts).

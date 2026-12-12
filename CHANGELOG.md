@@ -13,8 +13,20 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Fixed
+
+- Timelapse snapshots now reach the web server on the port it was started with
+  (`webserver run --port`): they read only `FLASK_PORT` and fell back to 4470, unlike the
+  snapshot button and the Apprise snapshots (T-06.2-03, QUAL-05).
+
 ### Changed (internal)
 
+- One module for local camera snapshots (T-06.2-03, QUAL-05): `web/snapshot.py` builds the
+  ffmpeg capture against the local `/video` route (host and port, temp file, a fresh
+  single-use internal token per ffmpeg run) for the snapshot route, the Apprise notifier and
+  the timelapse, which each carried a copy; `web.camera.mjpeg_part()` frames the MJPEG parts
+  of both `/api/camera/stream` sources. Timeouts, frame waits, the shared MJPEG transcoder and
+  the token handling are unchanged.
 - The cyclomatic-complexity hot spots are split (T-06.2-01, QUAL-03), each pinned first by
   characterization tests recorded from the unsplit code: `MqttQueue._handle_notification`
   (complexity 108) dispatches by command type to one handler per message and per ct=1000 state
