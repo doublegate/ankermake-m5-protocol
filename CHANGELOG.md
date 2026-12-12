@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The filament routes move into blueprint `filaments` (`web/routes/filaments.py`, T-06.1-01):
+  profiles (list, create, update, delete, duplicate, apply) and the filament service (preheat,
+  move, guided swap start, confirm, cancel). The filament service machinery (settings
+  normalisation, the advanced swap command config, hotend limits, the swap state registry and
+  the background unload/load workers with their heat, motion and homing waits) moves into
+  `web/filament_swap.py`. Pure move; endpoint names gain the `filaments.` prefix.
 - The print history and timelapse routes move into blueprints `history` and `timelapse`
   (`web/routes/history.py`, `web/routes/timelapse.py`, T-06.1-01). Pure move; endpoint names
   gain the blueprint prefix and the history thumbnail `url_for()` call follows.

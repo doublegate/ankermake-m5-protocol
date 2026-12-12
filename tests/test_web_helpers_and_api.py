@@ -9,18 +9,15 @@ import pytest
 import web as web_module
 from cli.model import Account, Config, Printer
 from libflagship import resolve_root_dir
-from web import (
+from web import _configure_request_limits, _deep_update, _resolve_apprise, app
+from web.auth import _safe_same_site_redirect_target
+from web.config import ConfigImportError
+from web.filament_swap import (
     _build_filament_move_gcode,
-    _configure_request_limits,
-    _deep_update,
     _filament_service_length,
     _filament_service_temp,
     _hotend_nozzle_max_c,
-    _resolve_apprise,
-    app,
 )
-from web.auth import _safe_same_site_redirect_target
-from web.config import ConfigImportError
 from web.logbuffers import _AccessLogNoiseFilter, _ConsoleLogBuffer, _PrinterAlertBuffer
 from web.printer_ops import (
     _build_command_group,

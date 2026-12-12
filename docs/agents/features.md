@@ -40,7 +40,7 @@ and Web Services Reference sections above. Brief architectural notes per feature
   Backend: `GET/POST /api/settings/filament-service` carries an independent `all_metal_hotend`
   field and the resulting `nozzle_max_temp` (which the Home tab's nozzle input uses as its `max`)
   alongside the rest of that endpoint's tuning payload; resolved server-side by
-  `_hotend_all_metal_enabled()` / `_hotend_nozzle_max_c()` in `web/__init__.py`, backed by
+  `_hotend_all_metal_enabled()` / `_hotend_nozzle_max_c()` in `web/filament_swap.py`, backed by
   `HOTEND_STANDARD_NOZZLE_MAX_C = 260` / `HOTEND_ALL_METAL_NOZZLE_MAX_C = 300` in `cli/model.py`.
   Every server-side code path that sets a nozzle target — raw GCode temperature commands are not
   intercepted, but filament-profile apply, Filament Service preheat, and manual-swap preheat all

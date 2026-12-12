@@ -153,13 +153,13 @@ def test_web_import_survives_bad_filament_timing_env():
     env.pop("ANKERCTL_LOG_DIR", None)
     code = (
         "import web; "
-        "print(web.FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C, "
-        "web.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S, "
-        "web.FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S, "
-        "web.FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S, "
-        "web.FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM, "
-        "web.FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S, "
-        "web.FILAMENT_SERVICE_TEMP_MAX_AGE_S)"
+        "print(web.filament_swap.FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM, "
+        "web.filament_swap.FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S, "
+        "web.filament_swap.FILAMENT_SERVICE_TEMP_MAX_AGE_S)"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],

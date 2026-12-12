@@ -28,6 +28,9 @@
     "debug": [
       "_default_template_ctx_processor"
     ],
+    "filaments": [
+      "_default_template_ctx_processor"
+    ],
     "files": [
       "_default_template_ctx_processor"
     ],
@@ -147,7 +150,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_list",
+      "endpoint": "filaments.app_api_filaments_list",
       "methods": [
         "GET"
       ],
@@ -155,7 +158,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_create",
+      "endpoint": "filaments.app_api_filaments_create",
       "methods": [
         "POST"
       ],
@@ -163,7 +166,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_delete",
+      "endpoint": "filaments.app_api_filaments_delete",
       "methods": [
         "DELETE"
       ],
@@ -171,7 +174,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_update",
+      "endpoint": "filaments.app_api_filaments_update",
       "methods": [
         "PUT"
       ],
@@ -179,7 +182,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_apply",
+      "endpoint": "filaments.app_api_filaments_apply",
       "methods": [
         "POST"
       ],
@@ -187,7 +190,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filaments_duplicate",
+      "endpoint": "filaments.app_api_filaments_duplicate",
       "methods": [
         "POST"
       ],
@@ -195,7 +198,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_move",
+      "endpoint": "filaments.app_api_filament_service_move",
       "methods": [
         "POST"
       ],
@@ -203,7 +206,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_preheat",
+      "endpoint": "filaments.app_api_filament_service_preheat",
       "methods": [
         "POST"
       ],
@@ -211,7 +214,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_swap_state",
+      "endpoint": "filaments.app_api_filament_service_swap_state",
       "methods": [
         "GET"
       ],
@@ -219,7 +222,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_swap_cancel",
+      "endpoint": "filaments.app_api_filament_service_swap_cancel",
       "methods": [
         "POST"
       ],
@@ -227,7 +230,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_swap_confirm",
+      "endpoint": "filaments.app_api_filament_service_swap_confirm",
       "methods": [
         "POST"
       ],
@@ -235,7 +238,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_filament_service_swap_start",
+      "endpoint": "filaments.app_api_filament_service_swap_start",
       "methods": [
         "POST"
       ],

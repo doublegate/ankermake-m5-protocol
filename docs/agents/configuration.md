@@ -155,7 +155,7 @@ FILAMENT_SWAP_LOAD_LENGTH_MM=120          # Default load length
 FILAMENT_SWAP_HOME_PAUSE_S=70             # Pause after Home-All before Z-lift/park move
                                           # (legacy alias: FILAMENT_SWAP_HOME_SETTLE_S)
 
-# Advanced swap-wizard timing/thresholds (module-level constants in web/__init__.py;
+# Advanced swap-wizard timing/thresholds (module-level constants in web/filament_swap.py;
 # also overridable via the local JSON file exposed at
 # GET/POST /api/settings/filament-service/advanced[/open]):
 FILAMENT_SWAP_HOME_READY_TEMP_C=180       # Min nozzle temp considered "ready" before homing move
