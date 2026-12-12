@@ -35,11 +35,12 @@ ARG GIT_COMMIT=unknown
 
 LABEL org.opencontainers.image.revision=$GIT_COMMIT
 
-# Create non-root user for running the application
+# Create non-root user for running the application. The data directories exist in the image,
+# owned by ankerctl, so a new named volume mounted there starts out owned by ankerctl too.
 RUN groupadd -g ${GID} ankerctl && \
     useradd -u ${UID} -g ${GID} -m -s /bin/bash ankerctl && \
-    mkdir -p /home/ankerctl/.config/ankerctl && \
-    chown -R ankerctl:ankerctl /home/ankerctl
+    mkdir -p /home/ankerctl/.config/ankerctl /captures /logs && \
+    chown -R ankerctl:ankerctl /home/ankerctl /captures /logs
 
 # Security updates on top of the pinned base, then the two runtime packages.
 RUN apt-get update && \
@@ -70,6 +71,10 @@ STOPSIGNAL SIGINT
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python3 -c "import urllib.request, os; h=os.getenv('FLASK_HOST','127.0.0.1'); h='127.0.0.1' if h in ('0.0.0.0','::','') else h; urllib.request.urlopen('http://'+h+':'+os.getenv('FLASK_PORT','4470')+'/api/health',timeout=4)" 2>/dev/null || exit 1
+
+# Start as ankerctl (T-07.3-06). Volumes owned by another UID: start once as root (`--user 0`);
+# the entrypoint then gives them to ankerctl and drops to it with gosu.
+USER ankerctl
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 # The bind address comes from FLASK_HOST, so `-e FLASK_HOST=127.0.0.1` (behind a reverse proxy)

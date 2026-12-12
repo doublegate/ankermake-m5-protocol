@@ -49,7 +49,7 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | v1.16.0 | Code quality and structure: blueprints and a service layer, ES modules, blocking lint, coverage floor, type checking |
 | v1.17.0 to v1.21.0 | Operations, a local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
 | v2.0.0 | Breaking changes, with a migration guide |
-| v2.x to v3.0.0 | An API-first backend, Home Assistant (HACS), camera work, and a new web portal (provisional) |
+| v2.x to v3.0.0 | An API-first backend, a native Home Assistant integration, camera work, and a new web portal (provisional) |
 
 Version numbers match upstream's on purpose: each release here contains everything in upstream's
 release of the same number, and adds this fork's work on top (for example, v1.13.0 here also has
@@ -128,7 +128,9 @@ docker compose up
 ```
 
 Host networking is required — PPPP is an asymmetric UDP protocol and will not survive
-a bridge network.
+a bridge network. The container runs as the unprivileged `ankerctl` user with no capabilities;
+upgrading from 1.16 or earlier with a bind mount owned by another user needs a one-time step
+([volume ownership](documentation/install-from-docker.md#upgrading-from-116-or-earlier-volume-ownership)).
 
 Full walkthrough: [documentation/install-from-docker.md](documentation/install-from-docker.md)
 </details>
@@ -427,7 +429,9 @@ make typecheck    # mypy over the annotated interfaces (mypy pinned in requireme
 make env-docs     # regenerate the environment-variable docs from cli/env_registry.py
 ```
 
-CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build on every push and PR, and
+CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build and a container smoke test
+(`scripts/container_smoke.sh`: non-root start, bind address, the Home Assistant app image) on
+every push and PR, and
 fails when statement coverage drops below the floor (`COVERAGE_FLOOR` in the `Makefile`, 83%)
 or when `make lint` finds a ruff finding or an unformatted file, or `make typecheck` a type error.
 

@@ -39,6 +39,27 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **The container starts as the `ankerctl` user** (T-07.3-06, SEC-15 residual): the image has
+  `USER ankerctl` and creates its data directories owned by it, and the compose files drop every
+  capability. Root is only a fallback for volumes owned by another UID: started as root, the
+  entrypoint gives them to `ankerctl` (only entries it does not own yet, no more `chown -R` on
+  every start) and drops to it with `gosu`; started as `ankerctl` on such a volume, it stops
+  with instructions. **Migration:** named volumes from the compose files need nothing; a bind
+  mount owned by another user needs `chown` on the host or one start with `user: "0:0"` (see
+  `documentation/install-from-docker.md`).
+- **A warning when ankerctl is reachable without an API key** (T-07.3-02, OPS-12): listening on
+  anything but loopback (the Docker image's and the add-on's `0.0.0.0` included) with no API key
+  logs a startup warning. The defaults themselves change in 2.0.
+- `docker-import.sh` streams the login file in as `ankerctl` and needs neither root nor
+  `docker cp` in the container, nor a terminal.
+- **Home Assistant app (add-on) with least privilege** (T-07.3-03, OPS-14): no `full_access` and
+  no extra capabilities (it works under the Supervisor's reduced default set without `NET_RAW`,
+  `MKNOD`, `AUDIT_WRITE`, `SETFCAP`); discovery stays on host networking, independent of the
+  deprecated multicast plugin; `run.sh` changes ownership only where needed and leaves
+  `options.json` to root. Existing options and data are kept as they are.
+- The app's Dockerfile pins its default `BUILD_FROM` to the released version (not `:latest`)
+  and sets the `io.hass.*` labels the retired Home Assistant builder used to add (SEC-15
+  residual, part of T-07.3-05). CI builds the app image and smoke-tests both images.
 - Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
   version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
   gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the

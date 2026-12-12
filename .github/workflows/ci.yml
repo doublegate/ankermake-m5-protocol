@@ -157,7 +157,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build Docker image
-        run: docker build --tag ankerctl-ci .
+        run: docker build --tag ankerctl-ci --build-arg GIT_COMMIT=${{ github.sha }} .
+
+      - name: Build the Home Assistant app image on top of it
+        run: docker build --tag ankerctl-ha-ci --build-arg BUILD_FROM=ankerctl-ci hassio-addon
+
+      # Starts as ankerctl, honours FLASK_HOST, warns when exposed without a key, the root
+      # fallback for foreign-owned volumes, no file capabilities, the app image under the
+      # Supervisor's reduced capability set (T-07.3-02, T-07.3-03, T-07.3-06).
+      - name: Smoke test the images
+        run: sh scripts/container_smoke.sh ankerctl-ci ankerctl-ha-ci
 
       # Fails on any HIGH or CRITICAL vulnerability that has a fix available: the image applies
       # Debian security updates at build time and ships no install-time tools, so a finding here

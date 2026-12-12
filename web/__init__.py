@@ -20,6 +20,7 @@ from flask import Flask
 
 import cli.config
 import cli.redact
+import web.hosts
 from cli.env import env_bool, env_int
 from libflagship import ROOT_DIR
 from web import auth, lifecycle, logbuffers, runtime
@@ -249,6 +250,9 @@ def _prepare(config, printer_index, host, port, insecure=False, **kwargs):
         log.info("API key authentication enabled")
     else:
         log.info("No API key set. Authentication disabled.")
+    exposure = web.hosts.exposure_warning(host, port, api_key)
+    if exposure:
+        log.warning(exposure)
 
     printer_index_locked = os.getenv("PRINTER_INDEX") is not None
     app.config["printer_index_locked"] = printer_index_locked
