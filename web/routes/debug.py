@@ -25,7 +25,7 @@ def create_blueprint():
         after_id = request.args.get("after", default=None, type=int)
         return buffer.snapshot(limit=limit, after_id=after_id)
 
-    if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
+    if runtime.dev_mode_enabled():
 
         @bp.get("/api/debug/state")
         def app_api_debug_state():

@@ -166,11 +166,22 @@ FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S=3.0 # Timeout waiting for MQTT ack of a ta
 FILAMENT_SERVICE_TEMP_MAX_AGE_S=15.0      # Max age of a cached temperature reading before re-polling
 ```
 
-**Numeric values.** Every integer or float variable above is parsed by `cli/env.py`
-(`env_int` / `env_float`). An empty, malformed or non-finite value (`""`, `abc`, `nan`) is
-ignored: the default is used and a warning naming the variable is logged once. It never
-raises, so a typo in `.env` cannot stop the server from starting or fail a request. New
-numeric variables must use the same helpers.
+**Parsing.** Every variable above that is not a plain string is parsed by one reader in
+`cli/env.py`: `env_int` / `env_float` (numbers, optional minimum), `env_bool`, `env_choice`
+(one of a fixed set: `TIMELAPSE_FFMPEG_PRESET`, `UPLOAD_RATE_MBPS`) and `env_path` (blank
+means unset). An empty, malformed, non-finite, too-small or unknown value (`""`, `abc`, `nan`)
+is ignored: the default is used and a warning naming the variable is logged once. It never
+raises, so a typo in `.env` cannot stop the server from starting or fail a request. Booleans
+are read case-insensitively with surrounding whitespace ignored; `ANKERCTL_TRUST_PROXY`,
+`FLASK_SESSION_COOKIE_SECURE`, `SESSION_COOKIE_SECURE` and the `HA_MQTT_TLS` override accept
+`1/true/yes/on` and `0/false/no/off`; the config-default flags (`TIMELAPSE_ENABLED`,
+`TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` as a default,
+`FILAMENT_ALLOW_LEGACY_SWAP`, `ANKERCTL_ENV_OVERRIDES_CONFIG`) accept `true/1/yes` and read
+any other value as false; `ANKERCTL_DEV_MODE` accepts only `true`. A value a flag reads as
+false although it looks true (`on`, or `1` for `ANKERCTL_DEV_MODE`) is logged. New variables
+must use these readers and get a row in `tests/test_env_variables.py`, which pins every
+variable's default and accepted values. The Apprise variables and `PPPP_LOCAL_PORT_RANGE` are
+parsed in `libflagship/`, which may not import `cli/`.
 
 **Config file vs environment.** The timelapse, Home Assistant MQTT (`HA_MQTT_*`, not
 `HA_MQTT_TOPIC_PREFIX`) and filament-service variables above are only *defaults* for

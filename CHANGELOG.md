@@ -24,6 +24,18 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- One typed environment parser (T-06.3-02, QUAL-07): `cli/env.py` gains `env_bool`,
+  `env_choice`, `env_path` and `env_str` beside `env_int`/`env_float`, and every variable
+  parsed in `ankerctl.py`, `cli/` and `web/` goes through them (25 sites: the config-default
+  flags in `cli/model.py`, `ANKERCTL_DEV_MODE` in two places, the proxy and cookie flags and
+  the session lifetime in `web/__init__.py`, the `HA_MQTT_TLS` override, the timelapse preset
+  and captures directory, the upload rate, the log directory, and the duplicate
+  `web.runtime._env_int` wrapper). Names, defaults and accepted values are unchanged and
+  pinned per variable by `tests/test_env_variables.py`. Two visible differences: boolean
+  values are read with surrounding whitespace ignored everywhere (a padded `" true"` was false
+  for some flags), and a value a flag does not recognise is now logged once (for example
+  `ANKERCTL_DEV_MODE=1`, which stays off: that variable accepts only `true`). An invalid
+  `FLASK_PERMANENT_SESSION_LIFETIME` logs the shared reader's warning instead of its own.
 - Every module logs through its own named logger (T-06.3-03, QUAL-09): the nine modules that
   logged through the root logger (`cli/config.py`, `cli/model.py`, `cli/pppp.py`,
   `cli/util.py`, `libflagship/httpapi.py`, `libflagship/mqttapi.py`,

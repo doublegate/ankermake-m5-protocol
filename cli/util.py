@@ -2,13 +2,13 @@ import base64
 import contextlib
 import json
 import logging
-import os
 import re
 import sys
 import time
 
 import click
 
+from cli.env import env_choice
 from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
 
 log = logging.getLogger(__name__)
@@ -189,10 +189,7 @@ def resolve_upload_rate_mbps_with_source(config=None, override=None, env_var="UP
             raise ValueError(f"Unsupported upload rate: {override}")
         return rate, "override"
 
-    env_value = os.getenv(env_var)
-    env_rate = _parse_upload_rate_mbps(env_value)
-    if env_value is not None and env_rate is None:
-        log.warning(f"Ignoring unsupported {env_var}={env_value!r}")
+    env_rate = env_choice(env_var, None, UPLOAD_RATE_MBPS_CHOICES, parse=int)
     if env_rate is not None:
         return env_rate, "env"
     if config is not None and hasattr(config, "upload_rate_mbps"):

@@ -1,6 +1,7 @@
 import os
 
 import cli.model
+from cli.env import env_path
 
 
 def _printer_from_config(cfg, printer_index):
@@ -58,9 +59,9 @@ def allowed_output_roots(config_root=None):
     roots = [os.path.join(str(PlatformDirs("ankerctl").user_config_path), "captures")]
     if config_root:
         roots.append(os.path.join(str(config_root), "captures"))
-    env_dir = os.getenv("TIMELAPSE_CAPTURES_DIR")
-    if env_dir and env_dir.strip():
-        roots.append(env_dir.strip())
+    env_dir = env_path("TIMELAPSE_CAPTURES_DIR")
+    if env_dir:
+        roots.append(env_dir)
     resolved = []
     for root in roots:
         real = os.path.realpath(os.path.expanduser(root))

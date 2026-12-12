@@ -16,6 +16,7 @@ import urllib.request
 
 import paho.mqtt.client as paho_mqtt
 
+from cli.env import TRUE_WORDS, env_bool
 from cli.model import printer_model_name
 from web import runtime
 from web.lib.outbound import BlockedURL, NoRedirectHandler, check_configured_url
@@ -681,10 +682,10 @@ class HomeAssistantService:
     @staticmethod
     def _tls_settings(cfg):
         """(use_tls, ca_cert) with HA_MQTT_TLS / HA_MQTT_CA_CERT taking precedence over config."""
-        raw = os.getenv("HA_MQTT_TLS")
-        if raw is None:
+        use_tls = env_bool("HA_MQTT_TLS", None, false_values=None)
+        if use_tls is None:
             raw = cfg.get("mqtt_tls", False)
-        use_tls = raw if isinstance(raw, bool) else str(raw).strip().lower() in ("1", "true", "yes", "on")
+            use_tls = raw if isinstance(raw, bool) else str(raw).strip().lower() in TRUE_WORDS
         ca = os.getenv("HA_MQTT_CA_CERT") or cfg.get("mqtt_ca_cert") or None
         return use_tls, ca
 
