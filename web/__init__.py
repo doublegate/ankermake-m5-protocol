@@ -45,7 +45,38 @@ import time
 from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
+from secrets import token_urlsafe as token
 from types import SimpleNamespace
+
+from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session, url_for
+from flask_sock import Sock
+from simple_websocket.errors import ConnectionClosed
+
+import cli.backup
+import cli.config
+import cli.countrycodes
+import cli.mqtt
+import cli.redact
+import cli.util
+import cli.version
+import web.camera
+import web.config
+import web.hosts
+import web.octoprint
+import web.platform
+import web.timelapse_settings
+import web.util
+from cli.env import env_float, env_int
+from cli.model import (
+    UPLOAD_RATE_MBPS_CHOICES,
+    default_apprise_config,
+    default_notifications_config,
+    merge_dict_defaults,
+)
+from libflagship import ROOT_DIR
+from libflagship.notifications import AppriseClient
+from libflagship.pppp import P2PSubCmdType
+from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 
 log = logging.getLogger("web")
 
@@ -244,40 +275,6 @@ class _PrinterAlertBuffer:
             "max_entries": self.max_entries,
         }
 
-
-from secrets import token_urlsafe as token
-
-from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session, url_for
-from flask_sock import Sock
-from simple_websocket.errors import ConnectionClosed
-
-import cli.backup  # noqa: E402 -- the module's late import block (see above)
-import cli.config
-import cli.countrycodes
-import cli.mqtt
-import cli.redact  # noqa: E402 -- the module's late import block (see above)
-import cli.util
-import cli.version  # noqa: E402 -- the module's late import block (see above)
-import libflagship.httpapi
-import libflagship.logincache
-import web.camera
-import web.config
-import web.hosts  # noqa: E402 -- the module's late import block (see above)
-import web.octoprint  # noqa: E402 -- the module's late import block (see above)
-import web.platform
-import web.timelapse_settings
-import web.util
-from cli.env import env_float, env_int
-from cli.model import (
-    UPLOAD_RATE_MBPS_CHOICES,
-    default_apprise_config,
-    default_notifications_config,
-    merge_dict_defaults,
-)
-from libflagship import ROOT_DIR
-from libflagship.notifications import AppriseClient
-from libflagship.pppp import P2PSubCmdType
-from web.lib.service import RunState, ServiceManager, ServiceStoppedError, ServiceUnavailableError
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
 app.config.from_prefixed_env()
@@ -2611,14 +2608,12 @@ def _set_printer_z_offset(mqtt, target_mm, current=None):
     }
 
 
-# autopep8: off
-import web.service.filetransfer
-import web.service.mqtt
-import web.service.pppp
-import web.service.video
-from web.service.filament import FilamentStore
-
-# autopep8: on
+# The service modules import `app` and helpers from this package, so they load last.
+import web.service.filetransfer  # noqa: E402 -- circular: needs web.app defined above
+import web.service.mqtt  # noqa: E402 -- circular: needs web.app defined above
+import web.service.pppp  # noqa: E402 -- circular: needs web.app defined above
+import web.service.video  # noqa: E402 -- circular: needs web.app defined above
+from web.service.filament import FilamentStore  # noqa: E402 -- circular: needs web.app defined above
 
 
 def _ws_request_authorized():
@@ -2929,8 +2924,6 @@ def pppp_state(sock):
                     and last_probe_time > 0
                     and (mono_now - last_probe_time) <= PROBE_SUCCESS_FRESH_SEC
                 )
-                stale_probe_success = probe_result is True and not probe_success_fresh
-
                 # A stale successful probe should only stop cached-green badges; it should not
                 # cause another passive probe by itself or the UI loops while video is off.
                 should_probe = (mqtt_stale or mqtt_recovered or probe_result is False or pppp_went_dormant) and (
@@ -4530,7 +4523,7 @@ def app_api_printer_gcode():
 
     with borrow_mqtt(printer_index) as mqtt:
         if mqtt.is_printing:
-            unsafe = [l for l in lines if _gcode_unsafe_while_printing(l)]
+            unsafe = [line for line in lines if _gcode_unsafe_while_printing(line)]
             if unsafe:
                 return {"error": "Motion commands blocked while printing"}, 409
         mqtt.send_gcode(normalized_gcode)

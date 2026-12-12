@@ -1,4 +1,5 @@
 import time
+import time as _time
 from contextlib import contextmanager
 from queue import Queue
 from threading import Event, Thread, Timer
@@ -187,9 +188,6 @@ def test_service_stream_bounded_queue_drops_oldest_items():
 
     assert q.get_nowait() == "two"
     assert q.get_nowait() == "three"
-
-
-import time as _time
 
 
 def test_attempt_run_floor_prevents_busy_loop():

@@ -14,14 +14,12 @@ import threading
 import urllib.error
 import urllib.request
 
-from web.lib.outbound import BlockedURL, NoRedirectHandler, check_configured_url
-
-log = logging.getLogger("homeassistant")
-
-
 import paho.mqtt.client as paho_mqtt
 
 from cli.model import printer_model_name
+from web.lib.outbound import BlockedURL, NoRedirectHandler, check_configured_url
+
+log = logging.getLogger("homeassistant")
 
 # ---------------------------------------------------------------------------
 # Default configuration

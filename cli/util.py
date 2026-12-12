@@ -108,7 +108,7 @@ def pretty_mac(mac):
 
 
 def pretty_size(size):
-    for unit in ["", "KB", "MB", "GB", "TB"]:
+    for unit in ["", "KB", "MB", "GB", "TB"]:  # noqa: B007 -- the last unit is used after the loop
         if size < 1024.0:
             break
         size /= 1024.0

@@ -84,7 +84,7 @@ def test_homeassistant_reload_and_state_publish():
     assert svc._host == "mqtt.example"
     assert svc._port == 1884
     assert len(client.published) == 1
-    topic, payload, qos, retain = client.published[0]
+    topic, payload, _qos, retain = client.published[0]
     assert topic == "ankerctl/SN123/state"
     assert retain is True
     decoded = json.loads(payload)

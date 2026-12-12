@@ -6,18 +6,16 @@ import math
 import os
 import shutil
 import subprocess
-
-from cli.env import env_int
-
-log = logging.getLogger("timelapse")
-
 import threading
 import time
 from datetime import datetime
 
 import web.camera
 import web.timelapse_settings
-from web.lib.filenames import safe_name  # noqa: E402 -- the module's import block follows its setup, as above
+from cli.env import env_int
+from web.lib.filenames import safe_name
+
+log = logging.getLogger("timelapse")
 
 _DEFAULT_INTERVAL_SEC = 30
 _DEFAULT_MAX_VIDEOS = 10
@@ -1319,7 +1317,7 @@ class TimelapseService:
         youngest_age, youngest_dir, youngest_filename, youngest_frames = candidates[0]
 
         # Assemble/delete all but the youngest (shouldn't normally happen)
-        for age, dir_path, filename, frame_count in candidates[1:]:
+        for _age, dir_path, filename, frame_count in candidates[1:]:
             log.info(f"Timelapse: recovering orphaned capture '{filename}' ({frame_count} frames)")
             threading.Thread(
                 target=self._finalize_now,

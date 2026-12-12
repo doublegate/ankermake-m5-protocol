@@ -958,7 +958,7 @@ def test_legacy_swap_worker_cancelled_mid_stage_cools_nozzle_last(tmp_path, monk
 def test_legacy_swap_unload_success_keeps_heat_for_manual_swap(tmp_path, monkeypatch):
     """The successful unload hands over to the manual swap step still hot."""
     sent = []
-    client, restore, background_calls, waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
+    client, restore, background_calls, _waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
     try:
         _start_legacy_swap(client)
         target, token = background_calls[0]
@@ -974,7 +974,7 @@ def test_legacy_swap_unload_success_keeps_heat_for_manual_swap(tmp_path, monkeyp
 def test_legacy_swap_confirm_cannot_spawn_two_load_workers(tmp_path, monkeypatch):
     """Two concurrent confirms must start exactly one load worker."""
     sent = []
-    client, restore, background_calls, waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
+    client, restore, background_calls, _waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
     barrier = threading.Barrier(2, timeout=5)
     real_get = web_module._filament_swap_state_get
     lock = threading.Lock()

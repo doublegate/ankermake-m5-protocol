@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Imports sit at the top of each module and unused names are gone (T-06.5-07): late imports
+  were moved above the logger and constant definitions that preceded them (E402), dead
+  assignments and unused loop variables removed (F841, RUF059, B007), ambiguous `l` names renamed
+  (E741). The service modules imported at the end of `web/__init__.py` (a circular import) and
+  the benchmark's `sys.path` set-up keep their order with a reasoned `noqa`. Ruff baseline 280 →
+  179 findings.
 - ruff's safe autofixes applied (T-06.5-07): import order (I001), `datetime.UTC`, `OSError` for
   its aliases, f-strings without placeholders, unused `noqa` comments and similar. No behaviour
   change. Ruff baseline 441 → 280 findings.

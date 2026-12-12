@@ -5,8 +5,6 @@ import tempfile
 import threading
 import time
 
-log = logging.getLogger(__name__)
-
 import web
 import web.camera
 from cli.model import (
@@ -17,6 +15,8 @@ from cli.model import (
 from libflagship.notifications import AppriseClient
 from web import app
 from web.lib.service import RunState, ServiceStoppedError
+
+log = logging.getLogger(__name__)
 
 _SNAPSHOT_SIZES = {
     "hd": (1280, 720),

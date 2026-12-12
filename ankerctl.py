@@ -7,13 +7,9 @@ import platform
 import secrets
 import uuid
 import webbrowser
-
-import click
-
-log = logging.getLogger("main")
-
 from os import environ, path
 
+import click
 from rich import print  # you need python3
 from tqdm import tqdm
 
@@ -34,6 +30,8 @@ from libflagship.mqtt import MqttMsgType
 from libflagship.pppp import FileTransfer, P2PCmdType, P2PSubCmdType
 from libflagship.ppppapi import FileUploadInfo, PPPPError
 from libflagship.util import enhex
+
+log = logging.getLogger("main")
 
 
 def mqtt_topic_direction(topic):
