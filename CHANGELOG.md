@@ -15,6 +15,21 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
+  version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
+  gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the
+  lock check). The GitHub release waits for the Docker images; the add-on manifest is bumped
+  after the release. Images carry the commit in `org.opencontainers.image.revision`.
+- Release source archives hold exactly the files git tracks (the `transwarp` submodule
+  included) and the build fails on any compiled binary in them; they no longer include ignored
+  or generated files from the build checkout.
+- Native bundles: a `linux-arm64` bundle joins linux-amd64, windows-amd64 and both macOS ones,
+  and each bundle's smoke test now starts its web server and fetches `/api/health`,
+  `/api/version` and the main page (the old `--help` check never imported the web package).
+  The bundles still do not include ffmpeg: install it separately for snapshots and timelapses.
+- The release workflow runs as a dry run (nothing pushed or released) on pull requests that
+  change packaging, and by hand.
+
 - `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.

@@ -140,6 +140,16 @@ Add this repository as a Home Assistant add-on source and install from there. Se
 [`hassio-addon/`](hassio-addon/).
 </details>
 
+<details>
+<summary><b>As a standalone bundle</b> — no Python needed</summary>
+
+Each [release](https://github.com/doublegate/ankermake-m5-protocol/releases) has PyInstaller
+bundles for Linux (amd64, arm64), Windows (amd64) and macOS (Intel, Apple silicon). Unpack one
+and run `ankerctl webserver run` (`ankerctl.exe` on Windows). The bundles do not include
+`ffmpeg`; install it separately for snapshots and timelapses. There is no 32-bit ARM bundle:
+on 32-bit Raspberry Pi OS install from Git.
+</details>
+
 Once running, open **http://localhost:4470** in a browser on the same machine.
 
 ---
