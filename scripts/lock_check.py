@@ -20,11 +20,16 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import lock_hashes  # noqa: E402 -- scripts/ is not a package; after the path set-up above
+
 LOCK = ROOT / "requirements.lock"
 # Keep in step with LOCK_ARGS in the Makefile.
 ARGS = [
     "pip", "compile", "requirements.txt", "--universal", "--python-version", "3.13",
-    "--annotation-style", "line", "--custom-compile-command", "make lock", "--quiet",
+    "--annotation-style", "line", "--generate-hashes", "--custom-compile-command", "make lock",
+    "--quiet",
 ]  # fmt: skip
 
 
@@ -40,6 +45,8 @@ def main() -> int:
         result = subprocess.run([uv, *ARGS, "-o", str(candidate)], cwd=ROOT, check=False)  # noqa: S603
         if result.returncode != 0:
             return result.returncode
+        # The piwheels hashes `make lock` adds after uv (scripts/lock_hashes.py).
+        candidate.write_text(lock_hashes.add_hashes(candidate.read_text(), lock_hashes.fetch_piwheels))
         want, got = LOCK.read_text().splitlines(), candidate.read_text().splitlines()
     if want == got:
         print("requirements.lock is consistent with requirements.txt")

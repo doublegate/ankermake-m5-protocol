@@ -60,6 +60,12 @@ point at that repository. 1.11.2 is the first release of this fork
 - The app's Dockerfile pins its default `BUILD_FROM` to the released version (not `:latest`)
   and sets the `io.hass.*` labels the retired Home Assistant builder used to add (SEC-15
   residual, part of T-07.3-05). CI builds the app image and smoke-tests both images.
+- **Hash-verified installs** (T-07.3-05, SEC-15 residual): `requirements.lock` now carries the
+  sha256 of every file PyPI has for each locked version plus the piwheels wheels a 32-bit
+  Raspberry Pi installs (`scripts/lock_hashes.py`, run by `make lock` and `make lock-check`), and
+  CI, the release workflow, the armv7 job and the Docker build install it with
+  `pip install --require-hashes`. Install from a checkout the same way:
+  `pip install --require-hashes -r requirements.lock`.
 - Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
   version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
   gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the
