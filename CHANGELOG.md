@@ -39,6 +39,16 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- Setting the Z-offset (`POST /api/printer/z-offset`, `.../nudge`) asks the printer for its
+  status as soon as it starts waiting for the confirmation, not after a first half-second wait,
+  so a printer that has already applied the offset is confirmed without that delay
+  (T-07.6-03).
+- `POST /api/files/local` refuses an upload without a usable file name with
+  `400 {"error": "The upload has no file name"}` (an empty name, or one such as `..` that is
+  empty once sanitized) and a request without a `file` part with
+  `400 {"error": "The upload has no file"}`. Before, the first was sent to the printer as a
+  file with an empty name, and the second got werkzeug's HTML error page (T-07.6-05).
+
 - **The container starts as the `ankerctl` user** (T-07.3-06, SEC-15 residual): the image has
   `USER ankerctl` and creates its data directories owned by it, and the compose files drop every
   capability. Root is only a fallback for volumes owned by another UID: started as root, the

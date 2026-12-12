@@ -9,6 +9,7 @@ from flask import Blueprint, request, url_for
 
 import cli.mqtt
 import cli.util
+from libflagship.ppppapi import FileUploadInfo
 from web import previews, printer_ops, runtime
 from web.lib.service import ServiceUnavailableError
 
@@ -31,7 +32,13 @@ def app_api_files_local():
     except ValueError:
         return {"error": "Invalid value for 'print' field"}, 400
 
-    fd = request.files["file"]
+    fd = request.files.get("file")
+    if fd is None:
+        return {"error": "The upload has no file"}, 400
+    # Refused here (T-07.6-05): FileUploadInfo would otherwise send a file whose name is empty
+    # once sanitized ("", "..", a bare directory) to the printer.
+    if not FileUploadInfo.sanitize_filename(os.path.basename(fd.filename or "")):
+        return {"error": "The upload has no file name"}, 400
     # Snapshot the requested printer index at request time so the upload targets
     # the page's printer even if another tab switches the global active printer.
     printer_index = runtime._requested_printer_index()
