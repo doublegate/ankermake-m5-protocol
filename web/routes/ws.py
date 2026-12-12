@@ -189,6 +189,111 @@ def _pppp_probe_interval(fail_count: int) -> float:
     return min(60.0 * (2**extra_doublings), 300.0)
 
 
+# Only trust a cached successful probe briefly.
+PPPP_PROBE_SUCCESS_FRESH_SEC = 5.0
+# MQTT is considered stale after this long without a message.
+PPPP_MQTT_STALE_AFTER_SEC = 30.0
+# A connected badge is re-sent this often, so the client knows the socket is alive.
+PPPP_STATE_KEEPALIVE_SEC = 10.0
+
+
+def _reset_pppp_probe(probe):
+    with runtime.app.pppp_probe_lock:
+        probe["result"] = None
+        probe["fail_count"] = 0
+
+
+class _PpppStateView:
+    """The PPPP badge of one /ws/pppp-state client (QUAL-03: split out of pppp_state).
+
+    Reads the service registry passively (no reference, never starts the service) and
+    starts a background LAN probe when MQTT is stale or recovered, after a failed probe, or
+    when a connected service went away.
+    """
+
+    def __init__(self, printer_index):
+        self.printer_index = printer_index
+        self.pppp_was_connected = False  # True once we see "connected"; resets on dormant
+        self.mqtt_was_stale = False  # previous stale state, to detect recovery
+
+    def evaluate(self, now, mono_now):
+        """Return ``(status, source)`` for this moment."""
+        probe = runtime._get_pppp_probe_state(self.printer_index)
+        pppp = runtime.get_pppp_service(self.printer_index)
+        if pppp is not None and bool(getattr(pppp, "connected", False)):
+            self.pppp_was_connected = True
+            _reset_pppp_probe(probe)
+            return "connected", "service"
+
+        mqtt_stale, mqtt_recovered = self._mqtt_staleness(now, probe)
+
+        # Snapshot shared probe state under lock
+        with runtime.app.pppp_probe_lock:
+            probe_result = probe["result"]
+            last_probe_time = probe["last_time"]
+            probe_fail_count = probe["fail_count"]
+
+        # Also probe when PPPP was recently connected but service stopped
+        # (e.g. last video client disconnected) so the badge refreshes.
+        pppp_went_dormant = self.pppp_was_connected and probe_result is None
+        # A stale successful probe should only stop cached-green badges; it should not
+        # cause another passive probe by itself or the UI loops while video is off.
+        reason = self._probe_reason(mqtt_stale, mqtt_recovered, probe_result, pppp_went_dormant)
+        # Exponential back-off: fast retries → steady 60 s → doubles every 10 failures, capped at 300 s
+        if reason and (mono_now - last_probe_time) > _pppp_probe_interval(probe_fail_count):
+            _maybe_start_pppp_probe(reason, printer_index=self.printer_index)
+
+        probe_success_fresh = (
+            probe_result is True
+            and last_probe_time > 0
+            and (mono_now - last_probe_time) <= PPPP_PROBE_SUCCESS_FRESH_SEC
+        )
+        if probe_success_fresh:
+            return "connected", "probe"
+        if probe_result is False:
+            return "disconnected", "probe"
+        return self._service_status(pppp)
+
+    def _mqtt_staleness(self, now, probe):
+        """``(stale, recovered)`` of the printer's MQTT link; a recovery resets the probe."""
+        mqtt_svc = runtime.get_mqtt_service(self.printer_index)
+        mqtt_last = getattr(mqtt_svc, "last_message_time", 0.0) if mqtt_svc else 0.0
+        mqtt_stale = mqtt_last > 0 and (now - mqtt_last) > PPPP_MQTT_STALE_AFTER_SEC
+
+        mqtt_recovered = self.mqtt_was_stale and not mqtt_stale
+        if mqtt_recovered:
+            log.info("MQTT recovered — resetting PPPP probe state")
+            _reset_pppp_probe(probe)
+        self.mqtt_was_stale = mqtt_stale
+        return mqtt_stale, mqtt_recovered
+
+    @staticmethod
+    def _probe_reason(mqtt_stale, mqtt_recovered, probe_result, pppp_went_dormant):
+        """Why a probe is due, or None."""
+        if pppp_went_dormant:
+            return "PPPP service stopped"
+        if mqtt_recovered:
+            return "MQTT recovered"
+        if mqtt_stale:
+            return "MQTT stale"
+        if probe_result is False:
+            return "retry after fail"
+        return None
+
+    def _service_status(self, pppp):
+        """Status from a service that is not connected (or not running)."""
+        wanted = pppp is not None and getattr(pppp, "wanted", False)
+        if wanted and self.pppp_was_connected:
+            # Service is still wanted but lost its PPPP connection.
+            return "disconnected", "service"
+        if wanted:
+            # Wanted but not connected yet: first handshake in progress.
+            return "connecting", "service"
+        # Service not running or connecting for the first time → dormant.
+        self.pppp_was_connected = False
+        return "dormant", "none"
+
+
 @sock.route("/ws/pppp-state", bp=bp)
 def pppp_state(sock):
     """
@@ -220,16 +325,6 @@ def pppp_state(sock):
 
     log.info("Starting PPPP state websocket handler for printer_index=%s", printer_index)
 
-    last_status = None
-    last_source = None
-    last_keepalive = 0.0
-    pppp_was_connected = False  # True once we see "connected"; resets on dormant
-    mqtt_was_stale = False  # tracks previous stale state to detect recovery
-
-    # Scheduling constants
-    PROBE_SUCCESS_FRESH_SEC = 5.0  # only trust cached probe success briefly
-    MQTT_STALE_AFTER = 30.0  # MQTT considered stale after 30s silence
-
     # Register this client and kick off an immediate probe if we're the first.
     probe = runtime._get_pppp_probe_state(printer_index)
     with runtime.app.pppp_probe_lock:
@@ -239,97 +334,21 @@ def pppp_state(sock):
     if is_first:
         _maybe_start_pppp_probe("first client", printer_index=printer_index)
 
+    view = _PpppStateView(printer_index)
+    last_status = None
+    last_source = None
+    last_keepalive = 0.0
     try:
         # State only changes are sent, so a client that left during a steady
         # state would otherwise keep this loop (and its probes) running.
         while getattr(sock, "connected", True):
             now = time.time()
             mono_now = time.monotonic()  # probe intervals survive NTP steps
-
-            # Passive read — no ref-count increment, never starts the service.
-            probe = runtime._get_pppp_probe_state(printer_index)
-            pppp = runtime.get_pppp_service(printer_index)
-            current_source = "none"
-
-            if pppp is not None and bool(getattr(pppp, "connected", False)):
-                current_status = "connected"
-                current_source = "service"
-                pppp_was_connected = True
-                with runtime.app.pppp_probe_lock:
-                    probe["result"] = None
-                    probe["fail_count"] = 0
-            else:
-                # Check MQTT staleness and detect recovery transition
-                mqtt_svc = runtime.get_mqtt_service(printer_index)
-                mqtt_last = getattr(mqtt_svc, "last_message_time", 0.0) if mqtt_svc else 0.0
-                mqtt_stale = mqtt_last > 0 and (now - mqtt_last) > MQTT_STALE_AFTER
-
-                mqtt_recovered = mqtt_was_stale and not mqtt_stale
-                if mqtt_recovered:
-                    log.info("MQTT recovered — resetting PPPP probe state")
-                    with runtime.app.pppp_probe_lock:
-                        probe["result"] = None
-                        probe["fail_count"] = 0
-                mqtt_was_stale = mqtt_stale
-
-                # Snapshot shared probe state under lock
-                with runtime.app.pppp_probe_lock:
-                    probe_result = probe["result"]
-                    last_probe_time = probe["last_time"]
-                    probe_fail_count = probe["fail_count"]
-
-                # Exponential back-off: fast retries → steady 60 s → doubles every 10 failures, capped at 300 s
-                next_interval = _pppp_probe_interval(probe_fail_count)
-
-                # Also probe when PPPP was recently connected but service stopped
-                # (e.g. last video client disconnected) so the badge refreshes.
-                pppp_went_dormant = pppp_was_connected and probe_result is None
-                probe_success_fresh = (
-                    probe_result is True
-                    and last_probe_time > 0
-                    and (mono_now - last_probe_time) <= PROBE_SUCCESS_FRESH_SEC
-                )
-                # A stale successful probe should only stop cached-green badges; it should not
-                # cause another passive probe by itself or the UI loops while video is off.
-                should_probe = (mqtt_stale or mqtt_recovered or probe_result is False or pppp_went_dormant) and (
-                    mono_now - last_probe_time
-                ) > next_interval
-                if should_probe:
-                    reason = (
-                        "PPPP service stopped"
-                        if pppp_went_dormant
-                        else "MQTT recovered"
-                        if mqtt_recovered
-                        else "MQTT stale"
-                        if mqtt_stale
-                        else "retry after fail"
-                    )
-                    _maybe_start_pppp_probe(reason, printer_index=printer_index)
-
-                if probe_success_fresh:
-                    current_status = "connected"
-                    current_source = "probe"
-                elif probe_result is False:
-                    current_status = "disconnected"
-                    current_source = "probe"
-                elif pppp is not None and getattr(pppp, "wanted", False) and pppp_was_connected:
-                    # Service is still wanted but lost its PPPP connection.
-                    current_status = "disconnected"
-                    current_source = "service"
-                elif pppp is not None and getattr(pppp, "wanted", False):
-                    # Wanted but not connected yet: first handshake in progress.
-                    current_status = "connecting"
-                    current_source = "service"
-                else:
-                    # Service not running or connecting for the first time → dormant.
-                    current_status = "dormant"
-                    if pppp is None or not getattr(pppp, "wanted", False):
-                        pppp_was_connected = False
-
+            current_status, current_source = view.evaluate(now, mono_now)
             if (
                 current_status != last_status
                 or current_source != last_source
-                or (current_status == "connected" and now - last_keepalive >= 10.0)
+                or (current_status == "connected" and now - last_keepalive >= PPPP_STATE_KEEPALIVE_SEC)
             ):
                 sock.send(json.dumps({"status": current_status, "source": current_source}))
                 last_status = current_status
