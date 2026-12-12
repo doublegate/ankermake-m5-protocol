@@ -407,8 +407,9 @@ CI runs this across Python 3.13, 3.14 and 3.15 plus a Docker build on every push
 fails when statement coverage drops below the floor (`COVERAGE_FLOOR` in the `Makefile`, 83%)
 or when `make lint` finds a ruff finding or an unformatted file.
 
-Some of `libflagship/` is **generated, not hand-written** — `pppp.py`, `mqtt.py` and
-`amtypes.py` are produced by [`transwarp`](https://github.com/chrivers/transwarp) from
+Some files are **generated, not hand-written** — `libflagship/pppp.py`, `libflagship/mqtt.py`,
+`libflagship/amtypes.py` and the web UI's `static/js/core/mqtt-msg-type.js` (the MQTT command
+types) are produced by [`transwarp`](https://github.com/chrivers/transwarp) from
 `specification/*.stf`. Edit the spec or the template in `templates/`, then:
 
 ```sh
@@ -417,7 +418,7 @@ make diff            # preview what regeneration would change
 make update          # regenerate
 ```
 
-Editing those three files directly will be undone the next time anyone runs `make update`.
+Editing those four files directly will be undone the next time anyone runs `make update`.
 
 More: [`documentation/developer-docs/libflagship.md`](documentation/developer-docs/libflagship.md)
 · [`AGENTS.md`](AGENTS.md) for repository conventions.

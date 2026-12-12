@@ -5,11 +5,11 @@ PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
-	@transwarp -D specification -I templates/js/     -L templates/lib -O static      -u
+	@transwarp -D specification -I templates/js/     -L templates/lib -O static/js/core -u
 
 diff:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -d
-	@transwarp -D specification -I templates/js/     -L templates/lib -O static      -d
+	@transwarp -D specification -I templates/js/     -L templates/lib -O static/js/core -d
 
 test:
 	@$(PYTHON) -m pytest

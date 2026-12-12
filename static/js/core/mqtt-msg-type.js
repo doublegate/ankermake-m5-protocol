@@ -5,7 +5,9 @@
 // DO NOT EDIT. ALL CHANGES WILL BE LOST.
 // ------------------------------------------
 
-const MqttMsgType = {
+// MQTT command types (the "commandType" field), from specification/mqtt.stf. Compare
+// incoming messages against these names, never against bare numbers.
+export const MqttMsgType = Object.freeze({
     ZZ_MQTT_CMD_EVENT_NOTIFY           : 0x03e8,
     ZZ_MQTT_CMD_PRINT_SCHEDULE         : 0x03e9,
     ZZ_MQTT_CMD_FIRMWARE_VERSION       : 0x03ea,
@@ -48,5 +50,8 @@ const MqttMsgType = {
     ZZ_MQTT_CMD_MODEL_LAYER            : 0x041c,
     ZZ_MQTT_CMD_MODEL_DL_PROCESS       : 0x041d,
     ZZ_MQTT_CMD_PRINT_MAX_SPEED        : 0x041f,
+    ZZ_MQTT_CMD_STOP_COMPLETE          : 0x0421,
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT        : 0x043d,
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR  : 0x043e,
     ZZ_MQTT_CMD_ALEXA_MSG              : 0x0bb8,
-}
+});

@@ -68,6 +68,9 @@ class MqttMsgType(enum.IntEnum):
     ZZ_MQTT_CMD_MODEL_LAYER            = 0x041c # ?
     ZZ_MQTT_CMD_MODEL_DL_PROCESS       = 0x041d # ?
     ZZ_MQTT_CMD_PRINT_MAX_SPEED        = 0x041f # ?
+    ZZ_MQTT_CMD_STOP_COMPLETE          = 0x0421 # (observed) Reply that a stop of a print started from a stored file has completed
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT        = 0x043d # (observed) Filament runout; errorCode 0xFF01030001
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR  = 0x043e # (observed) Filament runout cleared; errorCode 0xFF01030001
     ZZ_MQTT_CMD_ALEXA_MSG              = 0x0bb8 # 
 
     @classmethod

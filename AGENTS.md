@@ -154,9 +154,13 @@ Things that have actually cost time here. Most are not visible from the code.
   message; a test fails on any other `fetch(` call.
 
 - **Four files are generated, not hand-written:** `libflagship/pppp.py`, `libflagship/mqtt.py`,
-  `libflagship/amtypes.py` and `static/libflagship.js`. Edit `specification/*.stf` or the
-  templates in `templates/`, then `make update` (`make diff` previews). Editing the generated
+  `libflagship/amtypes.py` and `static/js/core/mqtt-msg-type.js`. Edit `specification/*.stf` or
+  the templates in `templates/`, then `make update` (`make diff` previews). Editing the generated
   file directly is silently undone by the next codegen run.
+- **MQTT command types are compared by name, never by number:** `MqttMsgType` from
+  `libflagship.mqtt` in Python, the same names from `static/js/core/mqtt-msg-type.js` in the web
+  UI. A command type the catalog lacks goes into `specification/mqtt.stf` first (`make update`);
+  `tests/test_command_type_names.py` fails on a bare `commandType == 1085`.
 
 - **`transwarp/` is a git submodule.** A clone without `--recursive` leaves it empty and
   `make update` fails. `make install-tools` runs `git submodule update --init` then installs it.
