@@ -150,14 +150,26 @@ make install-tools
 python3 -m pytest tests/ -q
 ```
 
-As of this writing that collects 519 passed, 15 skipped across ~30 files (`conftest.py` +
+As of v1.16.0 development that is about 1,860 tests in ~110 files (`conftest.py` +
 `test_*.py`). The exact count will drift as the suite grows — re-run the command rather than
-trusting this number. Skips are environment-gated (e.g. platform-specific paths); a growing
+trusting this number. Skips are environment-gated (Node.js, the transwarp submodule); a growing
 skip count on a machine that should support those paths is worth investigating.
 
-`pytest` is pinned in `requirements-dev.txt` (`pip install -r requirements-dev.txt`). There is
-no CI-enforced coverage threshold — check `tests/conftest.py` for fixtures and mocking patterns
-before adding new tests, and follow the existing `test_<module>.py` naming convention.
+`pytest` is pinned in `requirements-dev.txt` (`pip install -r requirements-dev.txt`). Check
+`tests/conftest.py` for fixtures before adding new tests, and follow the existing
+`test_<module>.py` naming convention. Prefer tests that run the real code end to end and
+replace only a transport or an external guard: two PPPP sessions over loopback UDP
+(`test_pppp_loopback_session.py`), an in-memory MQTT broker answering with encrypted printer
+packets (`test_mqtt_client_roundtrip.py`), a local HTTP server as the Apprise API
+(`test_notifications_delivery.py`), real SQLite files in `tmp_path`.
+
+Coverage (statement) is measured with `coverage.py`:
+
+```bash
+pip install coverage
+coverage run --source=ankerctl,cli,libflagship,web -m pytest -q
+coverage report            # add -m for the missing lines; coverage html for htmlcov/
+```
 
 ### Manual Validation
 

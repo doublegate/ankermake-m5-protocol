@@ -20,6 +20,8 @@ point at that repository. 1.11.2 is the first release of this fork
   Apprise delivery against a local HTTP server, and print history and filament store state
   transitions. The 15 skipped security placeholders became three real tests or were removed
   with the place each behaviour is tested. Statement coverage 81% → 84%.
+- `docs/agents/development.md` describes running the suite with coverage; `.gitignore`
+  ignores coverage artifacts.
 
 ## [1.15.0] - 2026-12-11
 

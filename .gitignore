@@ -85,3 +85,9 @@ id_ed25519
 pi-state-*
 *.bundle
 *passphrase*
+
+# Coverage artifacts (coverage.py)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
