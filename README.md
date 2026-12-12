@@ -134,6 +134,13 @@ Full walkthrough: [documentation/install-from-docker.md](documentation/install-f
 </details>
 
 <details>
+<summary><b>As a systemd service</b> — Linux, e.g. a Raspberry Pi</summary>
+
+A unit with graceful shutdown, memory and CPU limits and sandboxing, a logrotate configuration
+and the install steps are in [`packaging/linux/`](packaging/linux/README.md).
+</details>
+
+<details>
 <summary><b>As a Home Assistant add-on</b></summary>
 
 Add this repository as a Home Assistant add-on source and install from there. See
@@ -151,6 +158,10 @@ on 32-bit Raspberry Pi OS install from Git.
 </details>
 
 Once running, open **http://localhost:4470** in a browser on the same machine.
+
+`webserver run` serves with gunicorn (one process, a bounded thread pool, a clean stop on
+SIGTERM) where it is installed, and with Flask's development server on Windows or with
+`--server werkzeug`; see [ADR 0001](docs/agents/adr/0001-production-web-server.md).
 
 ---
 
