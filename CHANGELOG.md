@@ -24,6 +24,18 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- Stale working documents removed and the release manifests checked (T-06.5-04; ARCH-09,
+  QUAL-14): `CODE_REVIEW_REPORT.md`, `PROGRESS.md`, `IMPLEMENTATION_PLAN.md`,
+  `documentation/PROGRESS.md`, `documentation/APPRISE_{INTEGRATION_PLAN,PROGRESS,TASKS}.md`,
+  `documentation/SECURITY_{AUDIT,IMPLEMENTATION_PLAN}.md` and the German `ankerctl-plugin/`
+  contradicted the current code; `docs/history/removed-working-docs.md` lists them and where
+  their last version is. `documentation/MQTT_COMMANDS.md` lists the notification types the code
+  handles (1005, 1021, 1023, 1057, 1085, 1086) and no longer derives print progress from ct=1052,
+  and `docs/agents/features.md` gives the per-printer bed-leveling file name.
+  `tests/test_release_manifests.py` fails when `pyproject.toml`, `hassio-addon/config.yaml` and
+  the newest `CHANGELOG.md` release disagree or the changelog's releases are out of order. No
+  German remains outside `.env.example`, which is regenerated in English from the variable
+  registry.
 - MQTT command types are named from the specification everywhere (T-06.5-01, ARCH-06). The three
   types the fork handles but the catalog lacked are in `specification/mqtt.stf` (and so in
   `libflagship.mqtt.MqttMsgType`): `ZZ_MQTT_CMD_STOP_COMPLETE` (1057),
