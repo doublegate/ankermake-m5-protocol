@@ -192,3 +192,31 @@ def test_outputs_carry_no_account_printer_or_file_details(client):
 
 def test_label_values_are_escaped():
     assert web.health._label('a"b\\c\nd') == 'a\\"b\\\\c\\nd'
+
+
+def test_captures_volume_follows_each_printers_timelapse_output(client, tmp_path, monkeypatch):
+    """A saved per-printer output directory wins over TIMELAPSE_CAPTURES_DIR (Codex on #97)."""
+    default_dir = tmp_path / "env-captures"
+    used_dir = tmp_path / "printer-output"
+    default_dir.mkdir()
+    used_dir.mkdir()
+    monkeypatch.setenv("TIMELAPSE_CAPTURES_DIR", str(default_dir))
+    app.svc.svcs["mqttqueue:0"].timelapse = SimpleNamespace(captures_dir=str(used_dir))
+    real = web.health.shutil.disk_usage
+    sizes = {str(default_dir): 900, str(used_dir): 100}
+
+    def fake_usage(path):
+        if str(path) in sizes:
+            return SimpleNamespace(free=sizes[str(path)], total=1000, used=1000 - sizes[str(path)])
+        return real(path)
+
+    monkeypatch.setattr(web.health.shutil, "disk_usage", fake_usage)
+    body = client.get("/api/health/details", headers=_auth_headers()).get_json()
+    assert body["disk"]["captures"] == {"free_bytes": 100, "total_bytes": 1000}
+
+    # Two printers on different filesystems: the one that fills first is reported.
+    app.svc.svcs["mqttqueue:1"] = _FakeMqtt(last_message_time=time.time())
+    app.svc.svcs["mqttqueue:1"].timelapse = SimpleNamespace(captures_dir=str(default_dir))
+    sizes[str(default_dir)] = 50
+    body = client.get("/api/health/details", headers=_auth_headers()).get_json()
+    assert body["disk"]["captures"] == {"free_bytes": 50, "total_bytes": 1000}

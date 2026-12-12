@@ -63,18 +63,37 @@ def _disk(path: object) -> dict[str, int] | None:
     return {"free_bytes": usage.free, "total_bytes": usage.total}
 
 
-def _volumes() -> dict[str, dict[str, int]]:
-    """Free and total bytes of the filesystems ankerctl writes to, keyed by role."""
+def _captures_dirs(svcs: dict[str, Any], config_root: object) -> list[str]:
+    """The timelapse output folders in use: each printer's (a saved per-printer output folder
+    wins over TIMELAPSE_CAPTURES_DIR), else the environment or default folder."""
+    dirs = []
+    for name, svc in svcs.items():
+        if name == runtime.LEGACY_MQTT_SERVICE_NAME or name.startswith(runtime.MQTT_SERVICE_PREFIX):
+            path = getattr(getattr(svc, "timelapse", None), "captures_dir", None)
+            if isinstance(path, str) and path not in dirs:
+                dirs.append(path)
+    if not dirs:
+        default = env_path("TIMELAPSE_CAPTURES_DIR") or (
+            os.path.join(os.fspath(config_root), "captures") if config_root else None  # type: ignore[call-overload]  # str or PathLike
+        )
+        if default:
+            dirs.append(default)
+    return dirs
+
+
+def _volumes(svcs: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Free and total bytes of the filesystems ankerctl writes to, keyed by role. With several
+    timelapse folders, ``captures`` is the one with the least free space (it fills first)."""
     manager = runtime.app.config.get("config")
     config_root = getattr(manager, "config_root", None)
-    captures = env_path("TIMELAPSE_CAPTURES_DIR") or (
-        os.path.join(os.fspath(config_root), "captures") if config_root else None
-    )
     volumes = {}
-    for role, path in (("config", config_root), ("captures", captures)):
-        usage = _disk(path) if path and os.path.isdir(path) else None
-        if usage:
-            volumes[role] = usage
+    config_usage = _disk(config_root) if config_root and os.path.isdir(config_root) else None
+    if config_usage:
+        volumes["config"] = config_usage
+    measured = [_disk(path) for path in _captures_dirs(svcs, config_root) if os.path.isdir(path)]
+    captures = [usage for usage in measured if usage]
+    if captures:
+        volumes["captures"] = min(captures, key=lambda usage: usage["free_bytes"])
     return volumes
 
 
@@ -138,7 +157,7 @@ def collect() -> tuple[dict[str, Any], int]:
         "services": services,
         "printers": printers,
         "ffmpeg": runtime._ffmpeg_available(),
-        "disk": _volumes(),
+        "disk": _volumes(svcs),
         "process": {"rss_bytes": _rss_bytes(), "threads": threading.active_count()},
     }
     return report, 200 if status == "ok" else 503

@@ -231,6 +231,11 @@ class TimelapseService:
         log.debug(config_message)
 
     @property
+    def captures_dir(self) -> str:
+        """The folder this printer's frames, videos and snapshots go to (monitoring reads it)."""
+        return self._captures_dir
+
+    @property
     def enabled(self) -> bool:
         return self._enabled
 

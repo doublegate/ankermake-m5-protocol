@@ -298,7 +298,9 @@ path or file name, and carry no print, account or network details.
 ```
 
 A value that is not known (no MQTT message yet, no print, no temperature reading) is `null`
-(or left out of `temperatures`) rather than 0.
+(or left out of `temperatures`) rather than 0. `captures` is the filesystem of each printer's
+actual timelapse folder (a saved per-printer output folder wins over `TIMELAPSE_CAPTURES_DIR`);
+with several on different filesystems, the one with the least free space.
 
 `GET /metrics` serves the same figures in the Prometheus text format 0.0.4
 (`text/plain; version=0.0.4`): `ankerctl_up`, `ankerctl_ready`, `ankerctl_info{version}`,
