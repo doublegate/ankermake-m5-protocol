@@ -97,13 +97,15 @@ def test_import_holds_the_restore_lock_until_the_databases_are_reopened(web, mon
 
     seen = []
     monkeypatch.setattr(
-        web_module, "_reinit_databases", lambda: seen.append(web_module._backup_crypto_lock.locked()) or []
+        web_module.lifecycle,
+        "_reinit_databases",
+        lambda: seen.append(web_module.routes.config._backup_crypto_lock.locked()) or [],
     )
     blob = _export(web).data
     resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     assert resp.status_code == 200, resp.get_json()
     assert seen == [True]
-    assert not web_module._backup_crypto_lock.locked()
+    assert not web_module.routes.config._backup_crypto_lock.locked()
 
 
 def test_import_requires_authentication(web):
@@ -158,12 +160,12 @@ def test_concurrent_import_gets_429(web):
     import web as web_module
 
     blob = _export(web).data
-    assert web_module._backup_crypto_lock.acquire(blocking=False)
+    assert web_module.routes.config._backup_crypto_lock.acquire(blocking=False)
     try:
         resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
         busy_export = _export(web)
     finally:
-        web_module._backup_crypto_lock.release()
+        web_module.routes.config._backup_crypto_lock.release()
     assert resp.status_code == 429
     assert busy_export.status_code == 429
     assert _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1").status_code == 200

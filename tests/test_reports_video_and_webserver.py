@@ -5,8 +5,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from cli.model import Account, Config, Printer
-from web import app, register_services, webserver
+from web import app, webserver
 from web.lib.service import RunState
+from web.lifecycle import register_services
 from web.printer_ops import _read_bed_leveling_grid, _read_printer_report, _read_printer_settings_summary
 
 API_KEY = "secret-key-123456"
@@ -392,7 +393,7 @@ def test_webserver_bootstraps_secret_key_and_skips_services_for_unsupported_devi
     register_calls = []
     resolve_calls = []
 
-    monkeypatch.setattr("web.register_services", lambda flask_app: register_calls.append(flask_app))
+    monkeypatch.setattr("web.lifecycle.register_services", lambda flask_app: register_calls.append(flask_app))
     monkeypatch.setattr("web.cli.config.resolve_api_key", lambda config: resolve_calls.append(config) or API_KEY)
     monkeypatch.setattr("web.app.run", lambda host, port: run_calls.append((host, port)))
     monkeypatch.setattr("web.app.context_processor", lambda func: func)

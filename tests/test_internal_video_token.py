@@ -42,7 +42,7 @@ def test_a_token_opens_video_once():
 
 def test_an_expired_token_is_refused(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(web.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(web.runtime.time, "monotonic", lambda: now[0])
     token = _token()
     now[0] += web.auth._INTERNAL_VIDEO_TOKEN_TTL_S + 1
     assert _check(token) is False
@@ -63,7 +63,7 @@ def test_unknown_or_missing_tokens_are_refused():
 
 def test_unused_tokens_do_not_pile_up(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(web.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(web.runtime.time, "monotonic", lambda: now[0])
     for _ in range(50):
         _token()
     now[0] += web.auth._INTERNAL_VIDEO_TOKEN_TTL_S + 1

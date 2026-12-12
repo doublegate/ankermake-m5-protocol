@@ -150,7 +150,7 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 
 1. Create `web/service/<name>.py` inheriting from `Service` (from `web/lib/service.py`)
 2. Implement `worker_init()`, `worker_start()`, `worker_run(timeout)`, `worker_stop()`
-3. Register via `app.svc.register("<name>", MyService())` in `register_services()` in `web/__init__.py`
+3. Register via `app.svc.register("<name>", MyService())` in `register_services()` in `web/lifecycle.py`
 4. Access from Flask routes using `with app.svc.borrow("<name>") as svc:`
 
 ### Adding a Debug API Endpoint

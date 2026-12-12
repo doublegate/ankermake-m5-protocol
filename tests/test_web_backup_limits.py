@@ -27,11 +27,11 @@ def test_import_takes_the_lock_before_parsing_the_upload(web, monkeypatch):
         "files",
         property(lambda self: pytest.fail("request.files parsed while busy")),
     )
-    assert web_module._backup_crypto_lock.acquire(blocking=False)
+    assert web_module.routes.config._backup_crypto_lock.acquire(blocking=False)
     try:
         resp = _post_import(web, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     finally:
-        web_module._backup_crypto_lock.release()
+        web_module.routes.config._backup_crypto_lock.release()
     assert resp.status_code == 429
 
 
@@ -52,11 +52,11 @@ def test_manual_body_above_64k_is_413(web):
 
 
 def test_manual_is_serialised_with_the_backup_lock(web):
-    assert web_module._backup_crypto_lock.acquire(blocking=False)
+    assert web_module.routes.config._backup_crypto_lock.acquire(blocking=False)
     try:
         resp = web.client.post(MANUAL, data={**FORM, "confirm_overwrite": "1"}, headers=_auth())
     finally:
-        web_module._backup_crypto_lock.release()
+        web_module.routes.config._backup_crypto_lock.release()
     assert resp.status_code == 429
 
 

@@ -24,7 +24,7 @@ def app_api_files_local():
     Returns:
         A dictionary containing file details
     """
-    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("app_root"))[0]
+    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
 
     try:
         no_act = not cli.util.parse_http_bool(request.form.get("print", "false"))

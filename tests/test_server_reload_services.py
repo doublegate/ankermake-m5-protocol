@@ -71,7 +71,7 @@ def reload_env(monkeypatch):
         registered.append(flask_app)
         flask_app.svc.calls.append("register_services")
 
-    monkeypatch.setattr(web_module, "register_services", fake_register_services)
+    monkeypatch.setattr(web_module.lifecycle, "register_services", fake_register_services)
 
     def setup(printers, printer_index, svcs):
         cfg = Config(

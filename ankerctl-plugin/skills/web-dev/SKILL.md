@@ -8,7 +8,8 @@ version: 1.0.0
 
 ## Flask Backend
 
-- Entry: `web/__init__.py`
+- Entry: `web/__init__.py` (app setup, blueprint registration, `webserver()`)
+- Routes: one blueprint per area in `web/routes/`; request checks in `web/auth.py`
 - Config: `web/config.py`
 - Default Port: 4470
 

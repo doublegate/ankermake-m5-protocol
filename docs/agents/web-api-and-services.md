@@ -5,8 +5,7 @@ Web API auth rules, per-printer service instances, per-service notes and the ser
 ## Web API Reference
 
 Endpoints are served by the Flask blueprints in `web/routes/` (one module per area, registered
-in `web/__init__.py`; WebSockets in `web/routes/ws.py`) and by the setup routes still in
-`web/__init__.py` — re-grep for `@(app|bp)\.(get|post|put|delete)` / `@sock\.route` rather than
+in `web/__init__.py`; WebSockets in `web/routes/ws.py`) — re-grep for `@(app|bp)\.(get|post|put|delete)` / `@sock\.route` rather than
 trusting a hardcoded count, or read `tests/data/route_inventory.json`, which lists every rule. Authentication is enforced by
 the `_check_api_key()` before-request middleware (`web/auth.py`) when `ANKERCTL_API_KEY` (or a config-file key)
 is set.
@@ -60,12 +59,12 @@ came from endpoints silently falling back to the global active index instead of 
 The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:
 
 ```bash
-grep -rnE '@(app|bp)\.(get|post|put|delete)|@sock\.route' web/__init__.py web/routes/   # routes; protected GET paths: _PROTECTED_GET_PATHS in web/auth.py
+grep -rnE '@bp\.(get|post|put|delete)|@sock\.route' web/routes/   # routes; protected GET paths: _PROTECTED_GET_PATHS in web/auth.py
 ```
 
 ## Web Services Reference
 
-All services are registered in `register_services()` in `web/__init__.py` and managed by
+All services are registered in `register_services()` in `web/lifecycle.py` and managed by
 `ServiceManager` (in `web/lib/service.py`). Always access services via `app.svc.borrow("name")`.
 Per-service methods and attributes are in the source files named in each subsection below.
 

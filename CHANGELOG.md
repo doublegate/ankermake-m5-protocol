@@ -15,6 +15,15 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The last routes leave `web/__init__.py` (T-06.1-01, ARCH-03, QUAL-02): the page, health,
+  version, printer list, LAN search and switch, config upload, slicer import, login, manual
+  setup, encrypted export and import, upload rate and server reload move into blueprint
+  `config` (`web/routes/config.py`, with the reload-URL and version template context
+  processors); `register_services` and `_reinit_databases` move into `web/lifecycle.py`.
+  `web/__init__.py` now only creates and configures the app, registers the blueprints and
+  starts the server (7,187 lines before the split, about 320 now), and no module in `web/`
+  imports another in a cycle any more. Pure move; endpoint names gain the `config.` prefix and
+  every `url_for()` caller and the setup page template follow.
 - The WebSocket routes move into blueprint `ws` (`web/routes/ws.py`, T-06.1-01): `/ws/mqtt`,
   `/ws/video`, `/ws/pppp-state` with the shared PPPP probe scheduler, `/ws/upload` and
   `/ws/ctrl`, registered through flask_sock on the blueprint. Pure move; the ping interval

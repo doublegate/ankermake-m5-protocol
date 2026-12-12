@@ -110,7 +110,7 @@ def test_a_removed_ffmpeg_is_noticed(monkeypatch):
 def test_a_missing_ffmpeg_is_looked_up_again_later(monkeypatch):
     clock = [1000.0]
     found = [None]
-    monkeypatch.setattr(web.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(web.runtime.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(web.runtime.shutil, "which", lambda name: found[0])
     monkeypatch.setattr(web.runtime.os.path, "isfile", lambda p: p == "/usr/bin/ffmpeg")
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
@@ -126,7 +126,7 @@ def test_country_codes_are_serialised_once():
 
     import cli.countrycodes
 
-    assert json.loads(web._COUNTRY_CODES_JSON) == cli.countrycodes.country_codes
+    assert json.loads(web.routes.config._COUNTRY_CODES_JSON) == cli.countrycodes.country_codes
 
 
 def test_the_cli_modules_load_without_flask():
