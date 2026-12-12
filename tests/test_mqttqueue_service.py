@@ -359,7 +359,7 @@ def test_handle_notification_records_cross_printer_runout_alert(monkeypatch):
     alerts = []
     del queue._record_printer_alert
     monkeypatch.setattr(
-        "web.service.mqtt.app.record_printer_alert",
+        "web.runtime.app.record_printer_alert",
         lambda **kwargs: alerts.append(kwargs),
         raising=False,
     )
@@ -394,7 +394,7 @@ def test_handle_notification_records_cross_printer_print_complete_alert(monkeypa
     alerts = []
     del queue._record_printer_alert
     monkeypatch.setattr(
-        "web.service.mqtt.app.record_printer_alert",
+        "web.runtime.app.record_printer_alert",
         lambda **kwargs: alerts.append(kwargs),
         raising=False,
     )

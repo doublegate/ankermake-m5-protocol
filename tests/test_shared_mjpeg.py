@@ -186,7 +186,7 @@ def test_two_stream_viewers_share_one_ffmpeg_through_the_route(monkeypatch):
         opened.append(FakeFfmpeg())
         return opened[-1]
 
-    monkeypatch.setattr(web, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(camera, "open_external_mjpeg_stream", opener)
     old_values, old_svc = _install_app_state(config=cfg, video_supported=False, videoqueue=None)
     client = app.test_client()

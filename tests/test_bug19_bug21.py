@@ -166,7 +166,7 @@ def test_a_request_without_an_mqtt_service_is_a_503():
     web.app.config.update(login=True, api_key=None)
     web.app.svc = NoMqtt()
     try:
-        with web.app.test_request_context(), pytest.raises(web.ServiceUnavailableError), web.borrow_mqtt(0):
+        with web.app.test_request_context(), pytest.raises(web.ServiceUnavailableError), web.runtime.borrow_mqtt(0):
             pass
     finally:
         web.app.svc = old[0]
@@ -187,7 +187,7 @@ def test_background_callers_still_get_none_without_a_service():
     old = web.app.svc
     web.app.svc = Empty()
     try:
-        with web.borrow_mqtt(0) as mqtt:
+        with web.runtime.borrow_mqtt(0) as mqtt:
             assert mqtt is None
     finally:
         web.app.svc = old

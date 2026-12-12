@@ -14,6 +14,7 @@ from datetime import datetime
 import web.camera
 import web.timelapse_settings
 from cli.env import env_int
+from web import runtime
 from web.lib.filenames import safe_name
 
 log = logging.getLogger("timelapse")
@@ -56,9 +57,7 @@ def _assembly_settings(env=None):
 def _resolve_ffmpeg_path():
     """Find ffmpeg using the same fallback path as the web snapshot route."""
     try:
-        from web import _ffmpeg_path as web_ffmpeg_path  # Lazy import avoids circular deps
-
-        ffmpeg_path = web_ffmpeg_path()
+        ffmpeg_path = runtime._ffmpeg_path()
         if ffmpeg_path:
             return ffmpeg_path
     except Exception as err:
@@ -329,10 +328,9 @@ class TimelapseService:
 
     def _enable_video_for_timelapse(self):
         """Start video streaming for timelapse capture if not already active."""
-        import web
         from web.lib.service import RunState, ServiceStoppedError
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         if not vq:
             log.warning("Timelapse: videoqueue service not available, snapshots will be skipped")
             return
@@ -367,17 +365,14 @@ class TimelapseService:
     def _enable_light_for_session(self):
         if self._light_mode != "session":
             return
-        import web
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         self._light_was_on = getattr(vq, "saved_light_state", None) if vq else None
         if self._light_was_on is not True:
             log.info("Timelapse: turning on light for capture session")
-            web.set_printer_light_state(True, self._printer_index)
+            runtime.set_printer_light_state(True, self._printer_index)
 
     def _prepare_capture_services(self):
-        import web
-
         if self._capture_camera.get("effective_source") == web.camera.CAMERA_SOURCE_PRINTER:
             self._enable_video_for_timelapse()
         else:
@@ -394,14 +389,13 @@ class TimelapseService:
 
     def _disable_video_for_timelapse(self):
         """Disable video streaming if timelapse enabled it."""
-        import web
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
 
         if self._light_mode == "session" and self._light_was_on is not True:
             restore = self._light_was_on if self._light_was_on is not None else False
             log.info(f"Timelapse: restoring light state to {restore}")
-            web.set_printer_light_state(restore, self._printer_index)
+            runtime.set_printer_light_state(restore, self._printer_index)
         self._light_was_on = None
 
         if not self._video_enabled_by_timelapse:
@@ -414,9 +408,8 @@ class TimelapseService:
 
     def _await_video_frame(self, timeout=2.5, max_age=1.5):
         """Wait until a recent video frame has been received from the camera."""
-        import web
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         if not vq or not hasattr(vq, "last_frame_at"):
             self._set_recovery_state(False)
             return True
@@ -454,9 +447,8 @@ class TimelapseService:
         return (now - last_frame) <= max_age
 
     def _request_video_recovery(self, reason, force_pppp_recycle=False):
-        import web
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         if not vq:
             return False
 
@@ -902,13 +894,13 @@ class TimelapseService:
             return
 
         # Per-snapshot light control: turn on, wait for camera to adjust, then shoot
-        vq = web.get_video_service(self._printer_index) if self._light_mode == "snapshot" else None
+        vq = runtime.get_video_service(self._printer_index) if self._light_mode == "snapshot" else None
         snap_original_light = None
         if vq:
             snap_original_light = getattr(vq, "saved_light_state", None)
             if snap_original_light is not True:
                 log.debug("Timelapse: light on for snapshot, waiting 1.5s")
-                web.set_printer_light_state(True, self._printer_index)
+                runtime.set_printer_light_state(True, self._printer_index)
                 time.sleep(1.5)
 
         frame_path = os.path.join(current_dir, f"frame_{frame_index:05d}.jpg")
@@ -963,7 +955,7 @@ class TimelapseService:
                 time.sleep(1.0)
                 restore = snap_original_light if snap_original_light is not None else False
                 log.debug(f"Timelapse: restoring light to {restore} after snapshot")
-                web.set_printer_light_state(restore, self._printer_index)
+                runtime.set_printer_light_state(restore, self._printer_index)
 
     def _in_progress_base(self):
         """Return (and create) the persistent in-progress frames directory."""

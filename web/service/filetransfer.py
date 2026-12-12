@@ -8,8 +8,8 @@ from cli.util import extract_filament_info, extract_layer_count, patch_gcode_tim
 from libflagship.notifications.events import EVENT_GCODE_UPLOADED
 from libflagship.pppp import FileTransfer
 from libflagship.ppppapi import FileUploadInfo, PPPPError
+from web import runtime
 
-from .. import app, borrow_mqtt
 from ..lib.service import Service
 from ..notifications import AppriseNotifier, format_bytes
 from .pppp import reserve_session
@@ -47,7 +47,7 @@ class FileTransferService(Service):
     PROGRESS_INTERVAL = 0.25
 
     def worker_init(self):
-        self._notifier = AppriseNotifier(app.config["config"])
+        self._notifier = AppriseNotifier(runtime.app.config["config"])
         self._notifiers = {}
 
     def _notifier_for(self, printer_index):
@@ -57,7 +57,7 @@ class FileTransferService(Service):
         notifiers = self.__dict__.setdefault("_notifiers", {})
         notifier = notifiers.get(printer_index)
         if notifier is None:
-            notifier = AppriseNotifier(app.config["config"], printer_index=printer_index)
+            notifier = AppriseNotifier(runtime.app.config["config"], printer_index=printer_index)
             notifiers[printer_index] = notifier
         return notifier
 
@@ -105,7 +105,7 @@ class FileTransferService(Service):
         start_print_flag = bool(start_print)
         if layer_count is not None or filament_info:
             try:
-                with borrow_mqtt(printer_index) as mqtt:
+                with runtime.borrow_mqtt(printer_index) as mqtt:
                     if layer_count is not None:
                         mqtt.set_gcode_layer_count(layer_count)
                     if filament_info:
@@ -122,7 +122,7 @@ class FileTransferService(Service):
                 log.warning(f"Could not store GCode metadata in mqttqueue: {e}")
         user_id = "-"
         try:
-            with app.config["config"].open() as cfg:
+            with runtime.app.config["config"].open() as cfg:
                 if cfg and cfg.account and cfg.account.user_id:
                     user_id = cfg.account.user_id
         except Exception:
@@ -133,7 +133,7 @@ class FileTransferService(Service):
         upload_name = fui.name
         if start_print_flag and archive_info is None:
             try:
-                with borrow_mqtt(printer_index) as mqtt:
+                with runtime.borrow_mqtt(printer_index) as mqtt:
                     history = getattr(mqtt, "history", None)
                     if history and hasattr(history, "archive_upload"):
                         archive_info = history.archive_upload(upload_name, data)
@@ -142,7 +142,7 @@ class FileTransferService(Service):
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
-        pppp_dump = app.config.get("pppp_dump")
+        pppp_dump = runtime.app.config.get("pppp_dump")
         last_emit = 0.0
 
         def progress_cb(sent, total):
@@ -161,11 +161,13 @@ class FileTransferService(Service):
                 }
             )
 
-        effective_printer_index = printer_index if printer_index is not None else app.config.get("printer_index", 0)
+        effective_printer_index = (
+            printer_index if printer_index is not None else runtime.app.config.get("printer_index", 0)
+        )
         with reserve_session(effective_printer_index):
             try:
                 api = cli.pppp.pppp_open(
-                    app.config["config"],
+                    runtime.app.config["config"],
                     effective_printer_index,
                     timeout=self.CONNECT_TIMEOUT,
                     dumpfile=pppp_dump,
@@ -188,7 +190,7 @@ class FileTransferService(Service):
                     log.info("File upload complete. Requesting print start of job.")
                     api.aabb_request(b"", frametype=FileTransfer.END, timeout=15.0)
                     try:
-                        with borrow_mqtt(printer_index) as mqtt:
+                        with runtime.borrow_mqtt(printer_index) as mqtt:
                             try:
                                 mqtt.mark_pending_print_start(upload_name, archive_info=archive_info)
                             except TypeError:

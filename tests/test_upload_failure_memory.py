@@ -41,8 +41,8 @@ def client(tmp_path, monkeypatch):
         yield None
 
     app.svc = SimpleNamespace(svcs={}, borrow=borrow)
-    monkeypatch.setattr(filetransfer, "borrow_mqtt", no_mqtt)
-    monkeypatch.setattr(web, "borrow_mqtt", no_mqtt)
+    monkeypatch.setattr(filetransfer.runtime, "borrow_mqtt", no_mqtt)
+    monkeypatch.setattr(web.runtime, "borrow_mqtt", no_mqtt)
     monkeypatch.setattr(filetransfer, "reserve_session", lambda index: contextlib.nullcontext())
     monkeypatch.setitem(app.config, "pppp_dump", None)
     try:

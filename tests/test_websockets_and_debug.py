@@ -132,7 +132,7 @@ def _restore_app_state(module, old_values, old_svc):
 
 def test_mqtt_and_upload_websockets_forward_stream_messages():
     sock = FakeSock()
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     services = FakeServices(
         streams={
             mqtt_name: [{"hello": "mqtt"}],
@@ -272,7 +272,7 @@ def test_ctrl_light_uses_active_pppp_without_videoqueue():
     finally:
         _restore_app_state(web_module, old_values, old_svc)
 
-    assert light_calls == [(web_module.P2PSubCmdType.LIGHT_STATE_SWITCH, {"data": {"open": True}})]
+    assert light_calls == [(web_module.runtime.P2PSubCmdType.LIGHT_STATE_SWITCH, {"data": {"open": True}})]
 
 
 def test_ctrl_survives_unexpected_error_and_keeps_processing():
@@ -314,25 +314,25 @@ def test_nonzero_printer_services_do_not_fallback_to_legacy_instances():
     services = FakeServices(
         streams={
             "mqttqueue": [{"hello": "legacy-mqtt"}],
-            web_module.mqtt_service_name(1): [{"hello": "mqtt-1"}],
+            web_module.runtime.mqtt_service_name(1): [{"hello": "mqtt-1"}],
             "videoqueue": [SimpleNamespace(data=b"legacy-frame")],
-            web_module.video_service_name(1): [SimpleNamespace(data=b"printer-two-frame")],
+            web_module.runtime.video_service_name(1): [SimpleNamespace(data=b"printer-two-frame")],
         },
         borrowed={
             "videoqueue": SimpleNamespace(saved_video_profile_id="legacy"),
-            web_module.video_service_name(1): printer_two_video,
+            web_module.runtime.video_service_name(1): printer_two_video,
         },
         svcs={
             "mqttqueue": SimpleNamespace(name="legacy-mqtt"),
-            web_module.mqtt_service_name(1): SimpleNamespace(name="mqtt-1"),
+            web_module.runtime.mqtt_service_name(1): SimpleNamespace(name="mqtt-1"),
             "pppp": SimpleNamespace(name="legacy-pppp", connected=True, wanted=True),
-            web_module.pppp_service_name(1): SimpleNamespace(name="pppp-1", connected=True, wanted=True),
+            web_module.runtime.pppp_service_name(1): SimpleNamespace(name="pppp-1", connected=True, wanted=True),
             "videoqueue": SimpleNamespace(name="legacy-video"),
-            web_module.video_service_name(1): printer_two_video,
+            web_module.runtime.video_service_name(1): printer_two_video,
         },
         refs={
             "videoqueue": 0,
-            web_module.video_service_name(1): 0,
+            web_module.runtime.video_service_name(1): 0,
         },
     )
     old_values, old_svc = _install_app_state(web_module, svc=services)
@@ -344,11 +344,11 @@ def test_nonzero_printer_services_do_not_fallback_to_legacy_instances():
         with web_module.app.test_request_context("/ws/video?printer_index=1"):
             video_sock = FakeSock(close_after_sends=1)
             _ws_handler(web_module, "video")(video_sock)
-        mqtt_name = web_module.get_mqtt_service(1).name
-        pppp_name = web_module.get_pppp_service(1).name
-        resolved_video = web_module.get_video_service(1)
-        resolved_video_name = web_module.resolve_video_service_name(1)
-        resolved_pppp_name = web_module.resolve_pppp_service_name(1)
+        mqtt_name = web_module.runtime.get_mqtt_service(1).name
+        pppp_name = web_module.runtime.get_pppp_service(1).name
+        resolved_video = web_module.runtime.get_video_service(1)
+        resolved_video_name = web_module.runtime.resolve_video_service_name(1)
+        resolved_pppp_name = web_module.runtime.resolve_pppp_service_name(1)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
 
@@ -358,8 +358,8 @@ def test_nonzero_printer_services_do_not_fallback_to_legacy_instances():
     assert mqtt_name == "mqtt-1"
     assert pppp_name == "pppp-1"
     assert resolved_video is printer_two_video
-    assert resolved_video_name == web_module.video_service_name(1)
-    assert resolved_pppp_name == web_module.pppp_service_name(1)
+    assert resolved_video_name == web_module.runtime.video_service_name(1)
+    assert resolved_pppp_name == web_module.runtime.pppp_service_name(1)
 
 
 def test_ws_video_uses_requested_printer_camera_support_not_active_printer():
@@ -376,10 +376,10 @@ def test_ws_video_uses_requested_printer_camera_support_not_active_printer():
         viewer_disconnected=lambda: None,
     )
     services = FakeServices(
-        streams={web_module.video_service_name(1): [SimpleNamespace(data=b"printer-two-frame")]},
-        borrowed={web_module.video_service_name(1): printer_two_video},
-        svcs={web_module.video_service_name(1): printer_two_video},
-        refs={web_module.video_service_name(1): 0},
+        streams={web_module.runtime.video_service_name(1): [SimpleNamespace(data=b"printer-two-frame")]},
+        borrowed={web_module.runtime.video_service_name(1): printer_two_video},
+        svcs={web_module.runtime.video_service_name(1): printer_two_video},
+        refs={web_module.runtime.video_service_name(1): 0},
     )
     old_values, old_svc = _install_app_state(
         web_module,
@@ -408,8 +408,8 @@ def test_ws_mqtt_uses_requested_printer_unsupported_status_not_active_printer():
     cfg.printers[1].model = "V8111"  # requested printer is fully supported
 
     services = FakeServices(
-        streams={web_module.mqtt_service_name(1): [{"hello": "mqtt-1"}]},
-        svcs={web_module.mqtt_service_name(1): SimpleNamespace(name="mqtt-1")},
+        streams={web_module.runtime.mqtt_service_name(1): [{"hello": "mqtt-1"}]},
+        svcs={web_module.runtime.mqtt_service_name(1): SimpleNamespace(name="mqtt-1")},
     )
     old_values, old_svc = _install_app_state(
         web_module,
@@ -454,7 +454,7 @@ def test_pppp_probe_helper_and_state_websocket_emit_status(monkeypatch):
         if thread is not None:
             thread.join(timeout=1.0)
         sock = FakeSock(close_after_sends=1)
-        mqtt_name = web_module.mqtt_service_name(0)
+        mqtt_name = web_module.runtime.mqtt_service_name(0)
         services = FakeServices(
             svcs={
                 "pppp": SimpleNamespace(connected=False, wanted=False),
@@ -504,7 +504,7 @@ def test_pppp_state_websocket_marks_stale_probe_success_dormant_without_reprobe(
 
     try:
         sock = FakeSock(close_after_sends=1)
-        mqtt_name = web_module.mqtt_service_name(0)
+        mqtt_name = web_module.runtime.mqtt_service_name(0)
         services = FakeServices(
             svcs={
                 "pppp": SimpleNamespace(connected=False, wanted=False),
@@ -537,8 +537,8 @@ def test_pppp_probe_helper_skips_when_services_are_already_recovering(monkeypatc
     calls = []
     web_module.app.svc = FakeServices(
         svcs={
-            web_module.pppp_service_name(0): SimpleNamespace(wanted=True),
-            web_module.video_service_name(0): SimpleNamespace(_awaiting_pppp_recycle=True),
+            web_module.runtime.pppp_service_name(0): SimpleNamespace(wanted=True),
+            web_module.runtime.video_service_name(0): SimpleNamespace(_awaiting_pppp_recycle=True),
         }
     )
 

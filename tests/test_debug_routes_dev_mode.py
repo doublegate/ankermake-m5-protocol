@@ -2,7 +2,8 @@
 
 web registers these routes at import time, so the module is reloaded in dev mode once for this
 file and once more afterwards, instead of twice per test (QUAL-11: the suite used to reload web
-twelve times). The original app object is put back, as test modules bound it at import.
+twelve times). The original app object is put back (on `web` and on `web.runtime`, which
+shares it with the route modules and services), as test modules bound it at import.
 """
 
 import importlib
@@ -27,6 +28,7 @@ def dev_web():
         env.undo()
         importlib.reload(web_module)
         web_module.app = original_app
+        web_module.runtime.app = original_app
 
 
 def test_dev_debug_routes_register_and_dispatch(dev_web, monkeypatch):
@@ -48,7 +50,7 @@ def test_dev_debug_routes_register_and_dispatch(dev_web, monkeypatch):
         wanted=True,
         restart=lambda: restart_calls.append(True),
     )
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     services = SimpleNamespace(
         borrow=lambda name, timeout=None: _borrow_debug(mqtt if name == mqtt_name else None),
         svcs={mqtt_name: mqtt, "pppp": pppp},
@@ -103,7 +105,7 @@ def test_dev_debug_routes_register_and_dispatch(dev_web, monkeypatch):
 def test_dev_debug_bed_leveling_blocked_while_printing(dev_web):
     app = web_module.app
     client = app.test_client()
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     app.svc = SimpleNamespace(
         svcs={mqtt_name: SimpleNamespace(is_printing=True)},
         refs={mqtt_name: 1},
@@ -123,7 +125,7 @@ def test_debug_printer_report_blocked_while_printing(dev_web, monkeypatch):
     app = web_module.app
     client = app.test_client()
     report_calls = []
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     app.svc = SimpleNamespace(
         svcs={mqtt_name: SimpleNamespace(is_printing=True)},
         refs={mqtt_name: 1},
@@ -149,7 +151,7 @@ def test_debug_simulate_lifecycle_blocked_while_printing(dev_web):
     app = web_module.app
     client = app.test_client()
     simulated = []
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     mqtt = SimpleNamespace(
         is_printing=True,
         simulate_event=lambda event_type, payload: simulated.append((event_type, payload)),
@@ -187,8 +189,8 @@ def test_debug_state_uses_requested_printer_index(dev_web):
     mqtt_zero = SimpleNamespace(get_state=lambda: {"printer": 0})
     mqtt_one = SimpleNamespace(get_state=lambda: {"printer": 1})
     borrowed = {
-        web_module.mqtt_service_name(0): mqtt_zero,
-        web_module.mqtt_service_name(1): mqtt_one,
+        web_module.runtime.mqtt_service_name(0): mqtt_zero,
+        web_module.runtime.mqtt_service_name(1): mqtt_one,
     }
     app.svc = SimpleNamespace(
         borrow=lambda name, timeout=None: _borrow_debug(borrowed.get(name)),

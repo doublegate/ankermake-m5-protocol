@@ -67,15 +67,15 @@ def test_light_command_during_stop_does_not_deadlock():
 
     import web
 
-    old = web.set_printer_light_state
-    web.set_printer_light_state = lambda on, idx=None: True
+    old = web.runtime.set_printer_light_state
+    web.runtime.set_printer_light_state = lambda on, idx=None: True
     try:
         svc._client = Client()
         svc._connected = True
         svc._unregister_ha_mjpeg_camera = lambda: None
         svc.stop()
     finally:
-        web.set_printer_light_state = old
+        web.runtime.set_printer_light_state = old
     assert done.is_set(), "light command blocked on _lock held by stop()"
 
 

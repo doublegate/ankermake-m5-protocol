@@ -887,7 +887,7 @@ def test_root_shows_ffmpeg_warning_only_for_camera_capable_devices(monkeypatch):
     app.config["api_key"] = None
 
     try:
-        monkeypatch.setattr("web._ffmpeg_available", lambda: False)
+        monkeypatch.setattr("web.runtime._ffmpeg_available", lambda: False)
         camera = client.get("/")
         app.config["video_supported"] = False
         no_camera = client.get("/")
@@ -933,7 +933,7 @@ def test_root_handles_config_with_no_printers(monkeypatch):
     app.config["api_key"] = None
 
     try:
-        monkeypatch.setattr("web._ffmpeg_available", lambda: False)
+        monkeypatch.setattr("web.runtime._ffmpeg_available", lambda: False)
         response = client.get("/")
     finally:
         for key, value in old_values.items():

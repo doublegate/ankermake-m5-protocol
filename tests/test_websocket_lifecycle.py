@@ -75,7 +75,7 @@ class _RecordingServices(FakeServices):
 
 def test_mqtt_and_video_websockets_stop_streaming_for_a_closed_socket():
     videoqueue = SimpleNamespace(viewer_connected=lambda: None, viewer_disconnected=lambda: None)
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     services = _RecordingServices(
         borrowed={"videoqueue": videoqueue},
         svcs={"videoqueue": videoqueue},
@@ -114,7 +114,7 @@ def _run_pppp_state(monkeypatch, sock, pppp, max_sleeps=50):
             "thread": None,
             "client_count": 0,
         }
-    mqtt_name = web_module.mqtt_service_name(0)
+    mqtt_name = web_module.runtime.mqtt_service_name(0)
     services = FakeServices(svcs={"pppp": pppp, mqtt_name: SimpleNamespace(last_message_time=0.0)})
     old_values, old_svc = _install_app_state(web_module, svc=services)
     monkeypatch.setattr("web._maybe_start_pppp_probe", lambda reason="scheduled", printer_index=None: None)

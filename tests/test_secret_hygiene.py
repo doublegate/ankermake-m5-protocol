@@ -100,7 +100,7 @@ def test_camera_settings_never_return_the_key(secured):
 
 
 def test_internal_token_is_not_the_api_key_and_only_opens_video(secured, monkeypatch):
-    monkeypatch.setattr(web, "_printer_video_supported", lambda printer_index=None: False)
+    monkeypatch.setattr(web.runtime, "_printer_video_supported", lambda printer_index=None: False)
     header = web._internal_video_header()
     name, _, token = header.partition(": ")
     token = token.strip()
@@ -125,7 +125,7 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
             fh.write(b"\xff\xd8jpeg")
 
     monkeypatch.setattr(web.camera, "_run_ffmpeg_snapshot", fake_run)
-    monkeypatch.setattr(web, "_ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: "ffmpeg")
     path = web._capture_selected_camera_snapshot_temp(
         {"source": "printer", "effective_source": "printer", "printer_index": 0},
         require_active_stream=False,

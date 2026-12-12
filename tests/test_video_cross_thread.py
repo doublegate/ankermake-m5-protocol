@@ -145,12 +145,12 @@ def test_snapshot_starts_video_before_turning_the_light_on(monkeypatch):
             fh.write(b"jpeg")
 
     monkeypatch.setattr(
-        web_module,
+        web_module.runtime,
         "_resolve_camera_settings",
         lambda printer_index=None: {"effective_source": web_camera.CAMERA_SOURCE_PRINTER},
     )
-    monkeypatch.setattr(web_module, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(web_module, "get_video_service", lambda printer_index=None: vq)
+    monkeypatch.setattr(web_module.runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web_module.runtime, "get_video_service", lambda printer_index=None: vq)
     monkeypatch.setattr(web_module, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
     monkeypatch.setattr(web_camera, "capture_camera_snapshot_to_file", fake_capture)
     monkeypatch.setattr("web.notifications.time.sleep", lambda seconds: calls.append(("sleep", seconds)))
@@ -209,7 +209,7 @@ def test_upload_notification_is_sent_after_the_session_is_released(monkeypatch):
     )
     monkeypatch.setattr(ft, "reserve_session", fake_reserve)
     monkeypatch.setattr(ft, "AppriseNotifier", FakeNotifier)
-    monkeypatch.setattr(ft, "borrow_mqtt", lambda idx=None: _Borrow())
+    monkeypatch.setattr(ft.runtime, "borrow_mqtt", lambda idx=None: _Borrow())
     monkeypatch.setattr(ft.cli.pppp, "pppp_open", lambda *a, **k: api)
     monkeypatch.setattr(ft.cli.pppp, "pppp_send_file", lambda *a, **k: None)
     monkeypatch.setitem(app.config, "config", _NullCfg())

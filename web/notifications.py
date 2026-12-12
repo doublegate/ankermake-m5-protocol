@@ -14,7 +14,7 @@ from cli.model import (
     merge_dict_defaults,
 )
 from libflagship.notifications import AppriseClient
-from web import app
+from web import runtime
 from web.lib.service import RunState, ServiceStoppedError
 
 log = logging.getLogger(__name__)
@@ -294,14 +294,14 @@ class AppriseNotifier:
         if not enabled_by_notifier:
             return
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         if not vq:
             with self._snapshot_timer_lock:
                 self._snapshot_enabled_by_notifier = False
             return
 
-        refs = getattr(app.svc, "refs", {}).get(
-            web.resolve_video_service_name(self._printer_index),
+        refs = getattr(runtime.app.svc, "refs", {}).get(
+            runtime.resolve_video_service_name(self._printer_index),
             0,
         )
         if refs:
@@ -319,17 +319,17 @@ class AppriseNotifier:
             self._snapshot_enabled_by_notifier = False
 
     def _capture_live_snapshot(self):
-        camera_settings = web._resolve_camera_settings(printer_index=self._printer_index)
+        camera_settings = runtime._resolve_camera_settings(printer_index=self._printer_index)
         if not camera_settings.get("effective_source"):
             return None
 
-        ffmpeg_path = web._ffmpeg_path()
+        ffmpeg_path = runtime._ffmpeg_path()
         if not ffmpeg_path:
             log.warning("Apprise snapshot skipped: ffmpeg not available")
             return None
 
         using_printer_camera = camera_settings.get("effective_source") == web.camera.CAMERA_SOURCE_PRINTER
-        vq = web.get_video_service(self._printer_index) if using_printer_camera else None
+        vq = runtime.get_video_service(self._printer_index) if using_printer_camera else None
         if using_printer_camera and not vq:
             return None
 

@@ -15,6 +15,13 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `web/runtime.py` (T-06.1-01, ARCH-03) holds the shared runtime state that services and routes
+  need: the Flask app (bound by `web/__init__.py`), per-printer service names and accessors
+  (`borrow_mqtt`, `get_video_service`, `set_printer_light_state`, ...), printer selection and the
+  ffmpeg lookup. It imports nothing from `web/__init__.py`, so the MQTT, PPPP, video, file
+  transfer, timelapse and Home Assistant services no longer import the `web` package for the
+  app or these helpers (their import cycles and lazy `import web` work-arounds are gone).
+  Pure move: behaviour, log messages and timings are unchanged.
 - A route inventory test (T-06.1-01) pins every URL rule (path, endpoint, methods, websocket
   flag) and the order of the app-wide request hooks in `tests/data/route_inventory.json`, plus
   the routes dev mode adds, so splitting `web/__init__.py` into blueprints cannot drop or

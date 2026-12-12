@@ -32,7 +32,7 @@ def client(monkeypatch):
 
 
 def test_status_of_a_running_print(client, monkeypatch):
-    monkeypatch.setattr(web, "get_mqtt_service", lambda *_: FakeMqtt(time.time()))
+    monkeypatch.setattr(web.runtime, "get_mqtt_service", lambda *_: FakeMqtt(time.time()))
     printer = client.get("/api/printer").get_json()
     assert printer["state"]["text"] == "Printing"
     assert printer["state"]["flags"]["ready"] is False
@@ -45,7 +45,7 @@ def test_status_of_a_running_print(client, monkeypatch):
 
 @pytest.mark.parametrize("mqtt", [None, FakeMqtt(0.0)])
 def test_silent_printer_is_offline(client, monkeypatch, mqtt):
-    monkeypatch.setattr(web, "get_mqtt_service", lambda *_: mqtt)
+    monkeypatch.setattr(web.runtime, "get_mqtt_service", lambda *_: mqtt)
     assert client.get("/api/printer").status_code == 409
     job = client.get("/api/job").get_json()
     assert job["state"] == "Offline"

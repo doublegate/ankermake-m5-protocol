@@ -9,8 +9,8 @@ import cli.pppp
 from libflagship.pktdump import PacketWriter
 from libflagship.pppp import Aabb, Duid, P2PCmdType, PktClose, Type, Xzyh
 from libflagship.ppppapi import AnkerPPPPAsyncApi, PPPPState
+from web import runtime
 
-from .. import app
 from ..lib.service import Service, ServiceRestartSignal, ServiceStoppedError
 
 log = logging.getLogger("pppp")
@@ -63,15 +63,14 @@ def reserve_session(printer_index=None):
     it, and restarts it afterward. See the module-level comment above
     _session_locks for why this is necessary.
     """
-    import web
 
-    service_name = web.resolve_pppp_service_name(printer_index)
+    service_name = runtime.resolve_pppp_service_name(printer_index)
     lock = _get_session_lock(service_name)
     svc = None
     was_wanted = False
     try:
         with lock:
-            svc = getattr(app.svc, "svcs", {}).get(service_name)
+            svc = getattr(runtime.app.svc, "svcs", {}).get(service_name)
             was_wanted = bool(svc is not None and svc.wanted)
             if was_wanted:
                 # Intentionally ignores app.svc.refs (unlike register_services):
@@ -254,16 +253,15 @@ class PPPPService(Service):
         return api.send_xzyh(json.dumps(cmd).encode(), cmd=P2PCmdType.P2P_JSON_CMD, block=False)
 
     def worker_start(self):
-        import web
 
-        printer_index = getattr(self, "printer_index", app.config.get("printer_index", 0))
-        service_name = web.resolve_pppp_service_name(printer_index)
+        printer_index = getattr(self, "printer_index", runtime.app.config.get("printer_index", 0))
+        service_name = runtime.resolve_pppp_service_name(printer_index)
         lock = _get_session_lock(service_name)
         if not lock.acquire(blocking=False):
             raise ConnectionError("PPPP session reserved for a file transfer; retrying shortly")
         lock.release()
 
-        config = app.config["config"]
+        config = runtime.app.config["config"]
 
         deadline = time.monotonic() + _CONNECT_DEADLINE_SEC
 
@@ -276,7 +274,7 @@ class PPPPService(Service):
             config,
             printer,
             printer_index,
-            dumpfile=app.config.get("pppp_dump"),
+            dumpfile=runtime.app.config.get("pppp_dump"),
         )
         if not ip_addr:
             self._log_repeated(
@@ -294,8 +292,8 @@ class PPPPService(Service):
 
         api = AnkerPPPPAsyncApi.open_lan(Duid.from_string(printer.p2p_duid), host=ip_addr)
         try:
-            if app.config["pppp_dump"]:
-                dumpfile = app.config["pppp_dump"]
+            if runtime.app.config["pppp_dump"]:
+                dumpfile = runtime.app.config["pppp_dump"]
                 log.info(f"Logging all pppp traffic to {dumpfile!r}")
                 pktwr = PacketWriter.open(dumpfile)
                 api.set_dumper(pktwr)
@@ -535,9 +533,7 @@ class PPPPService(Service):
     def _set_ha_pppp_connected(self, value):
         """Report the PPPP link state to the Home Assistant bridge (best effort)."""
         try:
-            import web
-
-            mqtt = web.get_mqtt_service(getattr(self, "printer_index", None))
+            mqtt = runtime.get_mqtt_service(getattr(self, "printer_index", None))
             ha = getattr(mqtt, "_ha", None) if mqtt is not None else None
             if ha is not None:
                 ha.update_state(pppp_connected=bool(value))

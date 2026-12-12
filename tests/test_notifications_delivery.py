@@ -487,9 +487,9 @@ def external_camera(monkeypatch):
             fh.write(state["frame"])
 
     monkeypatch.setattr(
-        web_module, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": "external"}
+        web_module.runtime, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": "external"}
     )
-    monkeypatch.setattr(web_module, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web_module.runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(web_module, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
     monkeypatch.setattr(web_camera, "capture_camera_snapshot_to_file", capture)
     return state
@@ -526,16 +526,18 @@ def test_a_failed_capture_falls_back_to_the_preview_and_leaves_no_file(external_
 def test_no_image_is_attached_when_disabled_or_without_a_source(monkeypatch):
     assert AppriseNotifier(None, settings={"progress": {}}).build_attachments("https://e/p.png") == (None, [])
 
-    monkeypatch.setattr(web_module, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": None})
+    monkeypatch.setattr(
+        web_module.runtime, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": None}
+    )
     assert _image_notifier(snapshot_fallback=False).build_attachments("https://e/p.png") == (None, [])
     assert _image_notifier().build_attachments(None) == (None, [])
 
 
 def test_without_ffmpeg_there_is_no_snapshot(monkeypatch, caplog):
     monkeypatch.setattr(
-        web_module, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": "external"}
+        web_module.runtime, "_resolve_camera_settings", lambda printer_index=None: {"effective_source": "external"}
     )
-    monkeypatch.setattr(web_module, "_ffmpeg_path", lambda: None)
+    monkeypatch.setattr(web_module.runtime, "_ffmpeg_path", lambda: None)
 
     assert _image_notifier()._capture_live_snapshot() is None
     assert "ffmpeg not available" in caplog.text
@@ -566,7 +568,7 @@ def test_waiting_for_a_video_frame():
 def video_service(monkeypatch):
     video = FakeVideo()
     refs = {}
-    monkeypatch.setattr(web_module, "get_video_service", lambda printer_index=None: video)
+    monkeypatch.setattr(web_module.runtime, "get_video_service", lambda printer_index=None: video)
     monkeypatch.setattr(app, "svc", SimpleNamespace(refs=refs))
     return video, refs
 
@@ -584,7 +586,7 @@ def test_video_the_notifier_turned_on_is_turned_off_when_idle(video_service):
 
 def test_video_someone_is_watching_stays_on_and_is_checked_again(video_service):
     video, refs = video_service
-    refs[web_module.resolve_video_service_name(0)] = 1
+    refs[web_module.runtime.resolve_video_service_name(0)] = 1
     notifier = AppriseNotifier(None, settings={"progress": {}})
     notifier._snapshot_enabled_by_notifier = True
 
@@ -634,7 +636,7 @@ def test_a_zero_keepalive_schedules_nothing():
 
 
 def test_without_a_video_service_the_flag_is_cleared(monkeypatch):
-    monkeypatch.setattr(web_module, "get_video_service", lambda printer_index=None: None)
+    monkeypatch.setattr(web_module.runtime, "get_video_service", lambda printer_index=None: None)
     notifier = AppriseNotifier(None, settings={"progress": {}})
     notifier._snapshot_enabled_by_notifier = True
 
