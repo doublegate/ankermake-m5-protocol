@@ -69,7 +69,7 @@ def test_run_survives_malformed_datagrams_and_stops_cleanly():
 
 
 def test_run_sets_stopped_when_the_socket_fails():
-    api, sock = _api([OSError("socket closed")])
+    api, _sock = _api([OSError("socket closed")])
     api.start()
     api.join(2.0)
     assert not api.is_alive()

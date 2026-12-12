@@ -3,13 +3,12 @@ import logging
 
 import click
 
-log = logging.getLogger("cli.mqtt")
-
-
 import cli.model
 import cli.util
 from libflagship.mqtt import MqttMsgType
 from libflagship.mqttapi import AnkerMQTTBaseClient
+
+log = logging.getLogger("cli.mqtt")
 
 servertable = {
     "eu": "make-mqtt-eu.ankermake.com",

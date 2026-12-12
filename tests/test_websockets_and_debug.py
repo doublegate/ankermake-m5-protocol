@@ -7,6 +7,7 @@ from simple_websocket.errors import ConnectionClosed
 
 import web as web_module
 from cli.model import Account, Config, Printer
+from web import _pppp_probe_interval
 
 API_KEY = "secret-key-123456"
 
@@ -684,8 +685,6 @@ def _borrow_debug(value):
 # ---------------------------------------------------------------------------
 # _pppp_probe_interval tests
 # ---------------------------------------------------------------------------
-
-from web import _pppp_probe_interval
 
 
 def test_pppp_probe_interval_fast_retries():

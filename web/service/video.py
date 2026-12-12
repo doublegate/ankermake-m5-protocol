@@ -2,6 +2,12 @@ import logging
 import threading
 import time
 
+from libflagship.pppp import P2PCmdType, P2PSubCmdType, Xzyh
+
+from .. import app
+from ..lib.service import RunState, Service, ServiceRestartSignal, ServiceStoppedError
+from .pppp import PPPPService
+
 _STALL_TIMEOUT = 5.0  # seconds without a frame after video is flowing before soft restart
 _INITIAL_FRAME_TIMEOUT = 8.0  # give a fresh START_LIVE longer to deliver its first frame
 _STALL_MAX_RETRIES = 2  # escalate to hard restart after this many consecutive soft-reset failures
@@ -9,12 +15,6 @@ _LIVE_REFRESH_COOLDOWN = 4.0
 _EXTERNAL_RECOVERY_COOLDOWN = 3.0
 
 log = logging.getLogger(__name__)
-
-from libflagship.pppp import P2PCmdType, P2PSubCmdType, Xzyh
-
-from .. import app
-from ..lib.service import RunState, Service, ServiceRestartSignal, ServiceStoppedError
-from .pppp import PPPPService
 
 VIDEO_PROFILES = [
     {

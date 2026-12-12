@@ -636,7 +636,7 @@ class ServiceManager:
             wanted[name] = svc.wanted
             svc.stop()
 
-        for name, svc in self.svcs.items():
+        for svc in self.svcs.values():
             svc.await_stopped()
 
         if before_start is not None:

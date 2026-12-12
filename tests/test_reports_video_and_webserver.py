@@ -512,7 +512,7 @@ def test_read_bed_leveling_grid_disconnects_mqtt_client_on_success(tmp_path, mon
     )
 
     try:
-        data, err = _read_bed_leveling_grid()
+        _data, err = _read_bed_leveling_grid()
     finally:
         _restore_app_state(old_values, old_svc)
 

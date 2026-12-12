@@ -158,9 +158,9 @@ def pppp_decode_initstring_raw(input):
         for p in range(q + 1):
             xor ^= output[p]
 
-        l = input[q * 2 + 1] - 0x41
-        h = input[q * 2 + 0] - 0x41
-        output[q] = xor ^ (l + (h << 4))
+        lo = input[q * 2 + 1] - 0x41
+        hi = input[q * 2 + 0] - 0x41
+        output[q] = xor ^ (lo + (hi << 4))
 
     return bytes(output)
 

@@ -144,7 +144,7 @@ class TestSQLInjectionProtection:
         malicious_filename = "test.gcode'; DROP TABLE history; --"
 
         # Record start with malicious filename
-        task_id = history.record_start(malicious_filename)
+        history.record_start(malicious_filename)
 
         # Verify entry exists and DB is intact
         entries = history.get_history(limit=10)

@@ -15,9 +15,9 @@ import time
 import tracemalloc
 
 sys.path[:0] = [sys.argv[1], sys.argv[1] + "/tests"]
-import _gcode_oracle_v1_11_1 as old
+import _gcode_oracle_v1_11_1 as old  # noqa: E402 -- importable only after the sys.path change
 
-import cli.util as new
+import cli.util as new  # noqa: E402 -- the checkout given on the command line, via sys.path
 
 
 def old_split_chunks(data, chunksize):

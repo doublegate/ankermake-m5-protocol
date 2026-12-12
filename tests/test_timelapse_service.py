@@ -324,7 +324,7 @@ def test_timelapse_scan_assembles_orphans_in_background(monkeypatch, tmp_path):
     monkeypatch.setattr(TimelapseService, "_finalize_capture_dir", slow_finalize)
 
     start = time.monotonic()
-    svc = TimelapseService(cfg, captures_dir=tmp_path)
+    TimelapseService(cfg, captures_dir=tmp_path)
     elapsed = time.monotonic() - start
 
     assert elapsed < 0.5

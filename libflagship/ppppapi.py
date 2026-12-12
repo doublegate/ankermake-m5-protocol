@@ -520,7 +520,7 @@ class AnkerPPPPBaseApi(Thread):
                     # One stray or corrupt datagram must not end the session.
                     log.warning("PPPP: ignoring malformed packet: %s", exc)
 
-                for idx, ch in enumerate(self.chans):
+                for ch in self.chans:
                     for pkt in ch.poll():
                         self.send(pkt)
 
@@ -557,7 +557,7 @@ class AnkerPPPPBaseApi(Thread):
             raise ConnectionResetError
 
         elif msg.type == Type.REPORT_SESSION_READY:
-            pkt = PktSessionReady(
+            pkt = PktSessionReady(  # noqa: F841 -- kept as the reference reply; sending it stays disabled
                 duid=self.duid,
                 handle=-3,
                 max_handles=5,
@@ -708,7 +708,7 @@ class AnkerPPPPApi(AnkerPPPPBaseApi):
         return aabb, data
 
     def recv_aabb_reply(self, chan=1, check=True, timeout=None):
-        aabb, data = self.recv_aabb(chan=chan, timeout=timeout)
+        _aabb, data = self.recv_aabb(chan=chan, timeout=timeout)
         if len(data) != 1:
             raise ValueError(f"Unexpected reply from aabb request: {data}")
 
@@ -732,7 +732,7 @@ class AnkerPPPPAsyncApi(AnkerPPPPBaseApi):
         except TimeoutError:
             pass
 
-        for idx, ch in enumerate(self.chans):
+        for ch in self.chans:
             for pkt in ch.poll():
                 self.send(pkt)
 

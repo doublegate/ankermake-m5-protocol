@@ -10,6 +10,8 @@ import pytest
 
 from cli.model import Account, Config, Printer
 from web import app
+from web.camera import CameraCaptureError
+from web.service.history import PrintHistory
 
 
 @pytest.fixture(autouse=True)
@@ -39,9 +41,6 @@ def _close_test_responses(monkeypatch):
     for response in opened:
         response.close()
 
-
-from web.camera import CameraCaptureError
-from web.service.history import PrintHistory
 
 API_KEY = "secret-key-123456"
 

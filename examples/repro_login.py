@@ -40,8 +40,7 @@ def main():
     # Debug callback to inspect the payload we are sending
     def debug_cb(info):
         if "request" in info:
-            req = info["request"]
-            # log.info(f"Sending Request to {req['url']}")
+            pass  # log.info(f"Sending Request to {info['request']['url']}")
             # log.info(f"Payload: {json.dumps(req['payload'], indent=2)}")
         if "response" in info:
             resp = info["response"]
