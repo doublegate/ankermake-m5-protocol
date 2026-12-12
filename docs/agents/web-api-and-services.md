@@ -252,3 +252,9 @@ vq = app.svc.svcs.get("videoqueue")
 
 **Warning:** Accessing a service attribute outside the `with borrow()` block is a
 use-after-release bug — the service may have been stopped.
+
+**Shutdown (OPS-03):** `ServiceManager.atexit(timeout=SHUTDOWN_TIMEOUT_SECONDS)` stops every
+service (video first, PPPP last) within 10 s in total and logs any service still stopping then.
+It runs once: `web.shutdown()` calls it on SIGTERM/SIGINT (from gunicorn's worker, or after the
+development server's `app.run()` returns; `web/server.py`), and the `atexit` registration later
+returns at once. `Service.shutdown(timeout=None)` takes the same kind of bound.
