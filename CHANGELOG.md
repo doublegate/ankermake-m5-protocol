@@ -15,6 +15,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- ruff is a blocking gate (T-06.5-07): with no findings left, `make lint` (`ruff check .` and
+  `ruff format --check .`) replaces the ratchet in CI (job **Lint (ruff)**), and
+  `scripts/ruff_ratchet.py`, its test and `ruff-baseline.json` are removed.
 - The last ruff findings are resolved (T-06.5-07): exceptions re-raised inside `except` blocks
   chain their cause (`raise ... from exc`, B904; messages are unchanged, tracebacks now say "direct
   cause"), long strings are split, `is` replaces `==` for type checks, the example scripts set

@@ -130,11 +130,13 @@ make install-tools
 - **Logging:** Use `cli.logfmt` for formatted output; use `log.info/warning/error/critical`
 - **CLI:** Use Click decorators; follow existing patterns in `ankerctl.py`
 - **Lint and format:** ruff, configured in `pyproject.toml` (line length 120, an explicit rule
-  set). New code must be clean and formatted; existing findings are recorded in
-  `ruff-baseline.json`. `python scripts/ruff_ratchet.py` (CI) fails when a file gains findings
-  or a formatted file stops being formatted, and also when something improved: then run
-  `python scripts/ruff_ratchet.py --update` and commit the smaller baseline. Use the ruff version
-  pinned in `requirements-dev.txt`; the baseline depends on it.
+  set). `make lint` runs `ruff check .` and `ruff format --check .`; CI runs it as a blocking
+  gate, so the tree has no findings and nothing to reformat. Run `ruff format .` before
+  committing. When a pattern is deliberate, put `# noqa: CODE -- reason` on the line (the reason
+  is required by convention: say why the code is right, not that the rule is noisy); rules that
+  are wrong for a whole directory go in `[tool.ruff.lint.per-file-ignores]` with a comment. Use
+  the ruff version pinned in `requirements-dev.txt`; bump it in its own change, since a new
+  version can report new findings.
 - **Blame:** `.git-blame-ignore-revs` lists commits that only reformat code (the fork-wide
   `ruff format`). Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone so
   `git blame` skips them; GitHub's blame view reads the file on its own. Add a commit there only

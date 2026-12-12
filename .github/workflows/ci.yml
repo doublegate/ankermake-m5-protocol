@@ -90,7 +90,7 @@ jobs:
         run: make PYTHON=python coverage
 
   lint:
-    name: Lint (ruff ratchet)
+    name: Lint (ruff)
     runs-on: ubuntu-latest
 
     steps:
@@ -102,10 +102,10 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: No new ruff findings, no newly unformatted files
+      - name: No ruff findings, nothing to reformat
         run: |
           python -m pip install "$(grep '^ruff==' requirements-dev.txt | cut -d' ' -f1)"
-          python scripts/ruff_ratchet.py
+          make PYTHON=python lint
 
   lock:
     name: Lock file is current

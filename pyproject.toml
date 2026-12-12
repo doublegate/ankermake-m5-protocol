@@ -23,9 +23,8 @@ target-version = "py313"
 extend-exclude = ["libflagship/amtypes.py", "libflagship/mqtt.py", "libflagship/pppp.py", "transwarp"]
 
 [tool.ruff.lint]
-# An explicit rule set, so every ruff version checks the same things. Existing findings are
-# recorded in ruff-baseline.json (scripts/ruff_ratchet.py): new code must be clean, old code
-# may only improve.
+# An explicit rule set, so every ruff version checks the same things. `make lint` (CI) must
+# report nothing; a deliberate exception takes `# noqa: CODE -- reason` on its line.
 select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "LOG", "BLE"]
 # Deliberate patterns in this code base, not defects:
 ignore = [
