@@ -4,7 +4,8 @@ Runs the repository's own offline/mosquitto/config/mosquitto.conf and acl (paths
 rewritten), with certificates from offline/setup-certs.sh and accounts from
 scripts/mqtt_broker_tool.py, using the system ``mosquitto`` when installed, else the
 ``eclipse-mosquitto:2`` image through podman or docker (``ANKERCTL_TEST_BROKER=container``
-forces the image); skipped when neither is available.
+forces the image,
+``podman`` or ``docker`` picks the runtime); skipped when neither is available.
 
 Proves (T-08.2-02, T-08.2-03, T-08.3-01, OPS-19): ankerctl connects with the configured CA and
 hostname verification, refuses a broker certificate from another CA and one without the host
@@ -80,8 +81,8 @@ def _wait_for_port(port, proc=None, timeout=20.0):
     return False
 
 
-def _container_runtime():
-    for name in ("podman", "docker"):
+def _container_runtime(prefer=None):
+    for name in (prefer,) if prefer in ("podman", "docker") else ("docker", "podman"):
         path = shutil.which(name)
         if path and subprocess.run([path, "info"], capture_output=True, timeout=30).returncode == 0:
             return path
@@ -112,7 +113,8 @@ def broker(tmp_path_factory):
     conf = conf.replace("listener 8789\n", f"listener {port}\n")
 
     # ANKERCTL_TEST_BROKER=container skips the system binary (to exercise the image path).
-    binary = None if os.environ.get("ANKERCTL_TEST_BROKER") == "container" else shutil.which("mosquitto")
+    choice = os.environ.get("ANKERCTL_TEST_BROKER", "")
+    binary = None if choice in ("container", "podman", "docker") else shutil.which("mosquitto")
     proc = container = runtime = None
     if binary:
         conf = (
@@ -125,7 +127,7 @@ def broker(tmp_path_factory):
         proc = subprocess.Popen([binary, "-c", str(config / "mosquitto.conf")], stdout=log, stderr=subprocess.STDOUT)
         started = _wait_for_port(port, proc)
     else:
-        runtime = _container_runtime()
+        runtime = _container_runtime(choice)
         if runtime is None:
             pytest.skip("neither mosquitto nor podman/docker is available")
         (config / "mosquitto.conf").write_text(conf, encoding="utf-8")
@@ -136,7 +138,7 @@ def broker(tmp_path_factory):
             path.chmod(0o777)
         run = subprocess.run(
             [
-                runtime, "run", "-d", "--rm", "--network", "host",
+                runtime, "run", "-d", "--network", "host",
                 "-v", f"{config}:/mosquitto/config:ro", "-v", f"{certs}:/mosquitto/certs:ro",
                 "-v", f"{data}:/mosquitto/data", IMAGE,
             ],
@@ -150,7 +152,12 @@ def broker(tmp_path_factory):
         started = _wait_for_port(port)
     try:
         if not started:
-            pytest.fail(f"mosquitto did not start: {(base / 'mosquitto.log').read_text() if proc else container}")
+            if proc:
+                output = (base / "mosquitto.log").read_text()
+            else:
+                logs = subprocess.run([runtime, "logs", container], capture_output=True, text=True, timeout=60)
+                output = logs.stdout + logs.stderr
+            pytest.fail(f"mosquitto did not start:\n{output}")
         yield SimpleNamespace(
             port=port,
             certs=certs,
