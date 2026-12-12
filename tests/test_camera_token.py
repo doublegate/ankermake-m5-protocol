@@ -20,17 +20,17 @@ CAMERA_TOKEN = "camera-token-for-tests-0123456789"
 def secured(tmp_path, monkeypatch):
     state = _install_security_state(tmp_path)
     monkeypatch.setitem(app.config, "camera_token", CAMERA_TOKEN)
-    web._KEY_FAILURES.clear()
+    web.auth._KEY_FAILURES.clear()
     try:
         yield app.test_client()
     finally:
-        web._KEY_FAILURES.clear()
+        web.auth._KEY_FAILURES.clear()
         _restore_security_state(*state)
 
 
 @pytest.mark.parametrize("path", ["/api/camera/stream", "/api/camera/frame", "/api/snapshot", "/video"])
 def test_camera_token_opens_camera_reads(secured, path, monkeypatch):
-    monkeypatch.setattr(web, "_printer_video_supported", lambda printer_index=None: False)
+    monkeypatch.setattr(web.runtime, "_printer_video_supported", lambda printer_index=None: False)
     assert secured.get(f"{path}?camera_token={CAMERA_TOKEN}").status_code != 401
 
 
@@ -53,7 +53,7 @@ def test_camera_token_opens_nothing_else(secured, method, path):
 def test_wrong_camera_token_is_refused_and_counted(secured):
     env = {"REMOTE_ADDR": "203.0.113.30"}
     assert secured.get("/api/snapshot?camera_token=wrong", environ_base=env).status_code == 401
-    for _ in range(web._KEY_FAILURE_LIMIT):
+    for _ in range(web.auth._KEY_FAILURE_LIMIT):
         secured.get("/api/snapshot?camera_token=wrong", environ_base=env)
     assert secured.get(f"/api/snapshot?camera_token={CAMERA_TOKEN}", environ_base=env).status_code == 429
 

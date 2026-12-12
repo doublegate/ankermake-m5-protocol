@@ -38,6 +38,15 @@ build-local.sh
 /dist/
 *.egg-info/
 
+# Windows (MSVC) build outputs, e.g. from compiling examples/ankernet_probe.cpp: the
+# object file, executable, import library and export file are rebuilt from the source.
+*.obj
+*.exe
+*.exp
+*.lib
+*.pdb
+*.ilk
+
 # Virtualenvs (.venv/ is already covered above)
 venv/
 env/
@@ -85,3 +94,9 @@ id_ed25519
 pi-state-*
 *.bundle
 *passphrase*
+
+# Coverage artifacts (coverage.py)
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml

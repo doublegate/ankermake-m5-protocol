@@ -1,28 +1,33 @@
-import logging as log
-import requests
 import functools
-import json
 import hashlib
-import time
+import json
+import logging
 import socket
+import time
+from collections.abc import Callable
+from typing import Any, ClassVar, cast
+
+import requests
+
 from libflagship.megajank import ecdh_encrypt_login_password
+
+log = logging.getLogger(__name__)
 
 
 class APIError(Exception):
-
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: object, **kwargs: Any) -> None:
         if "json" in kwargs:
             self.json = kwargs["json"]
             del kwargs["json"]
-            args = list(args)
-            args.append(self.json)
+            args = list(args)  # type: ignore[assignment]  # re-packed with the JSON body appended
+            args.append(self.json)  # type: ignore[attr-defined]
         else:
             self.json = None
 
         super().__init__(*args)
 
 
-def require_auth_token(func):
+def require_auth_token[F: Callable[..., Any]](func: F) -> F:
 
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
@@ -30,26 +35,31 @@ def require_auth_token(func):
             raise APIError("Missing auth token")
         return func(self, *args, **kwargs)
 
-    return wrapper
+    return cast(F, wrapper)
 
 
 _SENSITIVE_JSON_KEYS = {
-    "auth_token", "token", "password", "secret_key", "dsk_key", "mqtt_key", "p2p_key",
+    "auth_token",
+    "token",
+    "password",
+    "secret_key",
+    "dsk_key",
+    "mqtt_key",
+    "p2p_key",
 }
 
 
 def _redact_sensitive(value):
     if isinstance(value, dict):
         return {
-            k: ("[REDACTED]" if k.lower() in _SENSITIVE_JSON_KEYS else _redact_sensitive(v))
-            for k, v in value.items()
+            k: ("[REDACTED]" if k.lower() in _SENSITIVE_JSON_KEYS else _redact_sensitive(v)) for k, v in value.items()
         }
     if isinstance(value, list):
         return [_redact_sensitive(item) for item in value]
     return value
 
 
-def unwrap_api(func):
+def unwrap_api(func: Callable[..., requests.Response]) -> Callable[..., Any]:
 
     @functools.wraps(func)
     def wrapper(self, *args, **kwargs):
@@ -63,7 +73,7 @@ def unwrap_api(func):
                 raise APIError(f"API returned a non-JSON response: {exc}") from exc
             if not isinstance(jsn, dict) or "code" not in jsn:
                 raise APIError("API returned an unexpected response shape")
-            if log.getLogger().isEnabledFor(log.DEBUG):
+            if log.isEnabledFor(logging.DEBUG):
                 log.debug(f"JSON result: {json.dumps(_redact_sensitive(jsn), indent=4)}")
             if jsn["code"] == 0:
                 data = jsn.get("data")
@@ -77,14 +87,20 @@ def unwrap_api(func):
 
 
 class AnkerHTTPApi:
-
-    scope = None
-    hosts = {
+    scope: str | None = None
+    hosts: ClassVar[dict[str, str]] = {
         "eu": "make-app-eu.ankermake.com",
         "us": "make-app.ankermake.com",
     }
 
-    def __init__(self, auth_token=None, user_id=None, verify=True, region=None, base_url=None):
+    def __init__(
+        self,
+        auth_token: str | None = None,
+        user_id: str | None = None,
+        verify: bool | str = True,
+        region: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
         self._auth = auth_token
         self._user_id = user_id
         self._verify = verify
@@ -98,7 +114,7 @@ class AnkerHTTPApi:
             self._base = f"https://{host}"
 
     @classmethod
-    def guess_region(cls):
+    def guess_region(cls) -> str:
         return _find_closest_host(cls.hosts)
 
     @unwrap_api
@@ -108,7 +124,9 @@ class AnkerHTTPApi:
             full_headers["Gtoken"] = hashlib.md5(self._user_id.encode("utf-8"), usedforsecurity=False).hexdigest()
         if headers:
             full_headers.update(headers)
-        return requests.get(f"{self._base}{self.scope}{url}", headers=full_headers, verify=self._verify, timeout=(10, 30))
+        return requests.get(
+            f"{self._base}{self.scope}{url}", headers=full_headers, verify=self._verify, timeout=(10, 30)
+        )
 
     @unwrap_api
     def _post(self, url, headers=None, data=None):
@@ -117,48 +135,49 @@ class AnkerHTTPApi:
             full_headers["Gtoken"] = hashlib.md5(self._user_id.encode("utf-8"), usedforsecurity=False).hexdigest()
         if headers:
             full_headers.update(headers)
-        return requests.post(f"{self._base}{self.scope}{url}", headers=full_headers, verify=self._verify, json=data, timeout=(10, 30))
+        return requests.post(
+            f"{self._base}{self.scope}{url}", headers=full_headers, verify=self._verify, json=data, timeout=(10, 30)
+        )
 
 
 class AnkerHTTPAppApiV1(AnkerHTTPApi):
-
     scope = "/v1/app"
 
-    def get_app_version(self, app_name="Ankermake_Windows", app_version=1, model="-"):
-        return self._post("/ota/get_app_version", data={
-            "app_name": app_name,
-            "app_version": app_version,
-            "model": model
-        })
+    def get_app_version(self, app_name: str = "Ankermake_Windows", app_version: int = 1, model: str = "-") -> Any:
+        return self._post(
+            "/ota/get_app_version", data={"app_name": app_name, "app_version": app_version, "model": model}
+        )
 
     @require_auth_token
-    def query_fdm_list(self):
+    def query_fdm_list(self) -> Any:
         return self._post("/query_fdm_list", headers={"X-Auth-Token": self._auth})
 
     @require_auth_token
-    def equipment_get_dsk_keys(self, station_sns, invalid_dsks=None):
+    def equipment_get_dsk_keys(self, station_sns: list[str], invalid_dsks: dict[str, Any] | None = None) -> Any:
         if invalid_dsks is None:
             invalid_dsks = {}
-        return self._post("/equipment/get_dsk_keys", headers={"X-Auth-Token": self._auth}, data={
-            "invalid_dsks": invalid_dsks,
-            "station_sns": station_sns,
-        })
+        return self._post(
+            "/equipment/get_dsk_keys",
+            headers={"X-Auth-Token": self._auth},
+            data={
+                "invalid_dsks": invalid_dsks,
+                "station_sns": station_sns,
+            },
+        )
 
 
 class AnkerHTTPPassportApiV1(AnkerHTTPApi):
-
     scope = "/v1/passport"
 
     @require_auth_token
-    def profile(self):
+    def profile(self) -> Any:
         return self._get("/profile", headers={"X-Auth-Token": self._auth})
 
 
 class AnkerHTTPPassportApiV2(AnkerHTTPApi):
-
     scope = "/v2/passport"
 
-    def login(self, email, password, captcha_id=None, captcha_answer=None):
+    def login(self, email: str, password: str, captcha_id: str | None = None, captcha_answer: str | None = None) -> Any:
         public_key, encryped_pwd = ecdh_encrypt_login_password(password.encode())
         headers = {
             "App_name": "anker_make",
@@ -183,50 +202,72 @@ class AnkerHTTPPassportApiV2(AnkerHTTPApi):
 
 
 class AnkerHTTPHubApiV1(AnkerHTTPApi):
-
     scope = "/v1/hub"
 
-    def query_device_info(self, station_sn, check_code):
-        return self._post("/query_device_info", data={
-            "station_sn": station_sn,
-            "check_code": check_code,
-        })
+    def query_device_info(self, station_sn: str, check_code: str) -> Any:
+        return self._post(
+            "/query_device_info",
+            data={
+                "station_sn": station_sn,
+                "check_code": check_code,
+            },
+        )
 
-    def ota_get_rom_version(self, printer_sn, check_code, device_type="V8111_Model", current_version_name="V1.0.5"):
-        return self._post("/ota/get_rom_version", data={
-            "sn": printer_sn,
-            "check_code": check_code,
-            "device_type": device_type,
-            "current_version_name": current_version_name,
-        })
+    def ota_get_rom_version(
+        self, printer_sn: str, check_code: str, device_type: str = "V8111_Model", current_version_name: str = "V1.0.5"
+    ) -> Any:
+        return self._post(
+            "/ota/get_rom_version",
+            data={
+                "sn": printer_sn,
+                "check_code": check_code,
+                "device_type": device_type,
+                "current_version_name": current_version_name,
+            },
+        )
 
 
 class AnkerHTTPHubApiV2(AnkerHTTPApi):
-
     scope = "/v2/hub"
 
-    def query_device_info(self, station_sn, sec_code, sec_ts):
-        return self._post("/query_device_info", data={
-            "station_sn": station_sn,
-            "sec_code": sec_code,
-            "sec_ts": sec_ts,
-        })
+    def query_device_info(self, station_sn: str, sec_code: str, sec_ts: str) -> Any:
+        return self._post(
+            "/query_device_info",
+            data={
+                "station_sn": station_sn,
+                "sec_code": sec_code,
+                "sec_ts": sec_ts,
+            },
+        )
 
-    def ota_get_rom_version(self, printer_sn, sec_code, sec_ts, device_type="V8111", current_version_name="V1"):
-        return self._post("/ota/get_rom_version", data={
-            "sn": printer_sn,
-            "sec_code": sec_code,
-            "sec_ts": sec_ts,
-            "device_type": device_type,
-            "current_version_name": current_version_name,
-        })
+    def ota_get_rom_version(
+        self,
+        printer_sn: str,
+        sec_code: str,
+        sec_ts: str,
+        device_type: str = "V8111",
+        current_version_name: str = "V1",
+    ) -> Any:
+        return self._post(
+            "/ota/get_rom_version",
+            data={
+                "sn": printer_sn,
+                "sec_code": sec_code,
+                "sec_ts": sec_ts,
+                "device_type": device_type,
+                "current_version_name": current_version_name,
+            },
+        )
 
-    def get_p2p_connectinfo(self, printer_sn, sec_code, sec_ts):
-        return self._post("/get_p2p_connectinfo", data={
-            "station_sn": printer_sn,
-            "sec_code": sec_code,
-            "sec_ts": sec_ts,
-        })
+    def get_p2p_connectinfo(self, printer_sn: str, sec_code: str, sec_ts: str) -> Any:
+        return self._post(
+            "/get_p2p_connectinfo",
+            data={
+                "station_sn": printer_sn,
+                "sec_code": sec_code,
+                "sec_ts": sec_ts,
+            },
+        )
 
 
 def _find_closest_host(hosts):

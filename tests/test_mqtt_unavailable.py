@@ -112,7 +112,7 @@ def test_await_ready_without_timeout_keeps_waiting(never_ready):
 
     t = threading.Thread(target=wait, daemon=True)
     t.start()
-    t.join(1.0)
+    t.join(0.3)  # longer than any deadline the request paths use (0.3 s in these tests)
     assert t.is_alive() and not outcome
 
 
@@ -207,7 +207,9 @@ def test_status_request_answers_503_instead_of_hanging(unavailable):
     assert time.monotonic() - started < 2.0
     assert resp.status_code == 503
     assert "MQTT" in resp.get_json()["error"]
-    assert all(timeout == web.MQTT_REQUEST_WAIT_SEC for name, timeout in unavailable.calls if name.startswith("mqtt"))
+    assert all(
+        timeout == web.runtime.MQTT_REQUEST_WAIT_SEC for name, timeout in unavailable.calls if name.startswith("mqtt")
+    )
 
 
 def test_home_command_answers_503_instead_of_hanging(unavailable):
@@ -270,7 +272,7 @@ def test_background_borrow_keeps_waiting_semantics(monkeypatch):
             yield None
 
     monkeypatch.setattr(app, "svc", Recording())
-    with web.borrow_mqtt(0):
+    with web.runtime.borrow_mqtt(0):
         pass
     assert seen and all(t is None for t in seen)
 

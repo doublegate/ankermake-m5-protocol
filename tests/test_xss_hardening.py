@@ -2,7 +2,7 @@
 
 - Filament profiles: numeric fields must be numbers, ``color`` a hex colour, and no ``<``/``>``
   survives sanitizing (the bounded tag regex left tags over 1000 characters intact).
-- ``escapeHtml()`` in ``static/ankersrv.js`` escapes quotes too (attribute breakout), no inline
+- ``escapeHtml()`` in ``static/js/core/util.js`` escapes quotes too (attribute breakout), no inline
   event handler is built, and the filament diameter is escaped.
 - The thumbnail proxy serves only real images (by magic bytes, never the remote's
   Content-Type), capped in size, with ``nosniff`` and a sandboxing CSP.
@@ -11,18 +11,16 @@
 
 import io
 import re
-import shutil
-import subprocess
-from pathlib import Path
 
 import pytest
+from _frontend_js import module_url, run_module, source
 from test_security_validation import _install_security_state, _restore_security_state
 
 import web
 from web import app
 from web.service.filament import FilamentStore, _sanitize_text
 
-JS = (Path(__file__).resolve().parents[1] / "static" / "ankersrv.js").read_text(encoding="utf-8")
+JS = source()  # every ES module of the page (static/js)
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
@@ -71,24 +69,19 @@ def test_sanitize_leaves_no_angle_brackets():
 
 
 def test_no_inline_event_handlers_are_built():
-    assert not re.search(r"""\son[a-z]+=["']""", JS), "inline on*= handler in ankersrv.js"
+    assert not re.search(r"""\son[a-z]+=["']""", JS), "inline on*= handler in static/js"
 
 
 def test_filament_diameter_is_escaped():
     assert "${p.filament_diameter}" not in JS
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_escape_html_escapes_all_five_characters():
-    body = re.search(r"const HTML_ESCAPES = .*?function escapeHtml\(str\) \{.*?\n    \}", JS, re.S).group(0)
-    script = body + "\nprocess.stdout.write(escapeHtml(`<a href=\"x\" title='y'>&</a>`));"
-    # node from PATH runs the page's own escapeHtml, cut from the repository's ankersrv.js.
-    out = subprocess.run(  # noqa: S603
-        ["node", "-e", script],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    # node runs the page's own escapeHtml, imported from the repository's static/js/core/util.js.
+    out = run_module(
+        f"import {{ escapeHtml }} from {module_url('core/util.js')!r};\n"
+        "process.stdout.write(escapeHtml(`<a href=\"x\" title='y'>&</a>`));"
+    )
     assert out == "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;"
 
 
@@ -143,7 +136,7 @@ class _Remote(io.BytesIO):
 def test_thumbnail_proxy_serves_only_sniffed_images(monkeypatch, data, ctype, ok):
     _serve(monkeypatch, data, ctype)
     with app.test_request_context():
-        result = web._proxy_preview_image_response("https://example.com/p")
+        result = web.previews._proxy_preview_image_response("https://example.com/p")
     if not ok:
         assert isinstance(result, tuple) and result[1] >= 400
         return
@@ -153,8 +146,8 @@ def test_thumbnail_proxy_serves_only_sniffed_images(monkeypatch, data, ctype, ok
 
 
 def test_thumbnail_proxy_caps_size(monkeypatch):
-    big = PNG + b"\x00" * (web._PREVIEW_MAX_BYTES + 10)
+    big = PNG + b"\x00" * (web.previews._PREVIEW_MAX_BYTES + 10)
     _serve(monkeypatch, big, "image/png")
     with app.test_request_context():
-        result = web._proxy_preview_image_response("https://example.com/p")
+        result = web.previews._proxy_preview_image_response("https://example.com/p")
     assert isinstance(result, tuple) and result[1] >= 400

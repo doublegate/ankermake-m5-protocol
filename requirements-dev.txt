@@ -1,5 +1,7 @@
 -r requirements.txt
 pytest==9.2.0
-ruff==0.17.6  # scripts/ruff_ratchet.py: its baseline is tied to this version
+coverage==7.18.0  # make coverage; CI fails below COVERAGE_FLOOR (Makefile)
+ruff==0.17.6  # make lint (blocking in CI); a new version can add findings, so bump it on purpose
+mypy==2.4.1  # make typecheck (blocking in CI); bump on purpose, like ruff
 pyinstaller<7
 -r requirements-codegen.txt

@@ -1,5 +1,6 @@
-from pathlib import Path
+import contextlib
 import threading
+from pathlib import Path
 
 from web.camera import (
     CameraCaptureError,
@@ -48,10 +49,8 @@ def test_external_rtsp_capture_falls_back_when_tcp_transport_fails(monkeypatch):
         ]
         assert output_path.read_bytes() == b"jpeg"
     finally:
-        try:
+        with contextlib.suppress(OSError):
             output_path.unlink()
-        except OSError:
-            pass
 
 
 def test_open_external_mjpeg_stream_uses_persistent_rtsp_preview_command(monkeypatch):
@@ -231,7 +230,9 @@ def test_capture_snapshot_removes_output_file_when_ffmpeg_times_out(monkeypatch,
     }
 
     try:
-        capture_camera_snapshot_to_file(settings, "/usr/bin/ffmpeg", str(output), host="127.0.0.1", port=4470, timeout=1)
+        capture_camera_snapshot_to_file(
+            settings, "/usr/bin/ffmpeg", str(output), host="127.0.0.1", port=4470, timeout=1
+        )
     except subprocess.TimeoutExpired:
         pass
     else:

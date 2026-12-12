@@ -1,24 +1,45 @@
+import contextlib
+import hashlib
+import heapq
+import logging
 import os
 import socket
-import struct
 import string
-import hashlib
-import logging as log
-import heapq
+import struct
 import time
-
 from collections import deque
-from enum import Enum
-from threading import Thread, Event, Lock, Condition
-from socket import AF_INET
 from dataclasses import dataclass
+from enum import Enum
+from socket import AF_INET
+from threading import Condition, Event, Lock, Thread
+from typing import TYPE_CHECKING, Any, Self, cast
 
 from libflagship.cyclic import CyclicU16
-from libflagship.pppp import Type, \
-    PktDrw, PktDrwAck, PktClose, PktSessionReady, PktAliveAck, PktDevLgnAckCrc, \
-    PktHelloAck, PktP2pRdyAck, PktP2pRdy, PktLanSearch, \
-    Host, Message, Xzyh, Aabb, FileTransferReply
+from libflagship.pppp import (
+    Aabb,
+    FileTransferReply,
+    Host,
+    Message,
+    PktAliveAck,
+    PktClose,
+    PktDevLgnAckCrc,
+    PktDrw,
+    PktDrwAck,
+    PktHelloAck,
+    PktLanSearch,
+    PktP2pRdy,
+    PktP2pRdyAck,
+    Type,
+    Xzyh,
+)
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from os import PathLike
+
+    from libflagship.pktdump import PacketWriter
+
+log = logging.getLogger(__name__)
 
 PPPP_LAN_PORT = 32108
 PPPP_WAN_PORT = 32100
@@ -30,7 +51,7 @@ _REMOTE_CLOSE_LOG_COOLDOWN = 10.0
 PPPP_LOCAL_PORT_RANGE_ENV = "PPPP_LOCAL_PORT_RANGE"
 
 
-def parse_pppp_local_port_range(value):
+def parse_pppp_local_port_range(value: str | None) -> tuple[int, int] | None:
     """Parse a ``"LOW-HIGH"`` local port range; blank or None means unset.
 
     Raises ValueError unless both bounds are plain decimal ports with
@@ -44,18 +65,13 @@ def parse_pppp_local_port_range(value):
         return None
     parts = text.split("-")
     if len(parts) != 2 or not all(part.isascii() and part.isdigit() and len(part) <= 5 for part in parts):
-        raise ValueError(
-            f"{PPPP_LOCAL_PORT_RANGE_ENV} must be LOW-HIGH, e.g. 32109-32140 (got {value!r})"
-        )
+        raise ValueError(f"{PPPP_LOCAL_PORT_RANGE_ENV} must be LOW-HIGH, e.g. 32109-32140 (got {value!r})")
     low, high = int(parts[0]), int(parts[1])
     if not 1024 <= low <= high <= 65535:
-        raise ValueError(
-            f"{PPPP_LOCAL_PORT_RANGE_ENV} needs 1024 <= LOW <= HIGH <= 65535 (got {value!r})"
-        )
+        raise ValueError(f"{PPPP_LOCAL_PORT_RANGE_ENV} needs 1024 <= LOW <= HIGH <= 65535 (got {value!r})")
     if low <= PPPP_LAN_PORT <= high:
         raise ValueError(
-            f"{PPPP_LOCAL_PORT_RANGE_ENV} must not include the printer LAN port "
-            f"{PPPP_LAN_PORT} (got {value!r})"
+            f"{PPPP_LOCAL_PORT_RANGE_ENV} must not include the printer LAN port {PPPP_LAN_PORT} (got {value!r})"
         )
     return low, high
 
@@ -66,7 +82,7 @@ def _bind_in_range(sock, port_range):
     low, high = port_range
     for port in range(low, high + 1):
         try:
-            sock.bind(('', port))
+            sock.bind(("", port))
             return
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
@@ -85,16 +101,12 @@ def _configure_udp_socket(sock, *, broadcast=False, local_port=None):
         opt = getattr(socket, opt_name, None)
         if opt is None:
             continue
-        try:
+        with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, opt, value)
-        except OSError:
-            pass
 
     if broadcast:
-        try:
+        with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        except OSError:
-            pass
 
     if local_port == 0:
         # Every LAN session/probe asks for its own OS-assigned port. With
@@ -112,13 +124,13 @@ def _configure_udp_socket(sock, *, broadcast=False, local_port=None):
 
     if local_port is not None:
         try:
-            sock.bind(('', local_port))
+            sock.bind(("", local_port))
         except OSError as e:
             import errno
+
             if e.errno == errno.EADDRINUSE:
                 raise RuntimeError(
-                    f"PPPP local port {local_port} already in use — "
-                    "is another ankerctl instance running?"
+                    f"PPPP local port {local_port} already in use — is another ankerctl instance running?"
                 ) from e
             raise
 
@@ -126,8 +138,7 @@ def _configure_udp_socket(sock, *, broadcast=False, local_port=None):
 
 
 class PPPPError(Exception):
-
-    def __init__(self, err, message):
+    def __init__(self, err: Any, message: str) -> None:
         self.err = err
         super().__init__(message)
 
@@ -143,7 +154,7 @@ class FileUploadInfo:
     type: int = 0
 
     @staticmethod
-    def sanitize_filename(str):
+    def sanitize_filename(str: str) -> str:
         whitelist = string.ascii_letters + string.digits + "._-"
 
         def sanitize(c):
@@ -156,13 +167,17 @@ class FileUploadInfo:
         return cleaned.lstrip(".").replace("..", ".")
 
     @classmethod
-    def from_file(cls, filename, user_name, user_id, machine_id, type=0):
+    def from_file(
+        cls, filename: "str | PathLike[str]", user_name: str, user_id: str, machine_id: str, type: int = 0
+    ) -> Self:
         with open(filename, "rb") as f:
             data = f.read()
         return cls.from_data(data, filename, user_name, user_id, machine_id, type=type)
 
     @classmethod
-    def from_data(cls, data, filename, user_name, user_id, machine_id, type=0):
+    def from_data(
+        cls, data: bytes, filename: "str | PathLike[str]", user_name: str, user_id: str, machine_id: str, type: int = 0
+    ) -> Self:
         return cls(
             name=cls.sanitize_filename(os.path.basename(filename)),
             size=len(data),
@@ -170,29 +185,28 @@ class FileUploadInfo:
             user_name=user_name,
             user_id=user_id,
             machine_id=machine_id,
-            type=type
+            type=type,
         )
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.type},{self.name},{self.size},{self.md5},{self.user_name},{self.user_id},{self.machine_id}"
 
-    def __bytes__(self):
+    def __bytes__(self) -> bytes:
         return str(self).encode() + b"\x00"
 
 
 class Wire:
-
-    def __init__(self):
+    def __init__(self) -> None:
         self.buf = bytearray()
         self._cond = Condition()
 
-    def peek(self, size, timeout=None):
+    def peek(self, size: int, timeout: float | None = None) -> bytes | None:
         with self._cond:
             if not self._cond.wait_for(lambda: len(self.buf) >= size, timeout=timeout):
                 return None
             return bytes(self.buf[:size])
 
-    def read(self, size, timeout=None):
+    def read(self, size: int, timeout: float | None = None) -> bytes | None:
         with self._cond:
             if not self._cond.wait_for(lambda: len(self.buf) >= size, timeout=timeout):
                 return None
@@ -200,16 +214,16 @@ class Wire:
             del self.buf[:size]
             return res
 
-    def write(self, data):
+    def write(self, data: bytes | bytearray | memoryview) -> None:
         with self._cond:
             self.buf.extend(data)
             self._cond.notify_all()
 
-    def clear(self):
+    def clear(self) -> None:
         with self._cond:
             self.buf.clear()
 
-    def resync(self, marker):
+    def resync(self, marker: bytes) -> bool:
         """Drop bytes before the next `marker` after offset 0.
 
         Returns True when a marker was found. Otherwise keeps only the last
@@ -229,23 +243,23 @@ class Wire:
 def _debug_enabled():
     # Packet logging runs once per UDP packet (about 1,500/s during 720p video); building the
     # message string only when DEBUG is on keeps that cost out of production.
-    return log.getLogger().isEnabledFor(log.DEBUG)
+    return log.isEnabledFor(logging.DEBUG)
 
 
 class Channel:
-
-    def __init__(self, index, max_in_flight=64, max_age_warn=128):
+    def __init__(self, index: int, max_in_flight: int = 64, max_age_warn: int = 128) -> None:
         self.index = index
-        self.rxqueue = {}
-        self.txqueue = []  # heap of (deadline, index, data): in flight, awaiting ACK
-        self.backlog = deque()  # (deadline, index, data) not yet in flight, in send order
+        self.rxqueue: dict[int, bytes] = {}
+        self.txqueue: list[tuple[float, int, bytes]] = []  # heap of (deadline, index, data): in flight, awaiting ACK
+        # (deadline, index, data) not yet in flight, in send order
+        self.backlog: deque[tuple[float, int, bytes]] = deque()
         self.rx_ctr = CyclicU16(0)
         self.tx_ctr = CyclicU16(0)
         self.tx_ack = CyclicU16(0)
         self.rx = Wire()
         self.tx = Wire()
         self.timeout = 0.5  # retransmit interval, monotonic seconds
-        self.acks = set()
+        self.acks: set[int] = set()
         self.event = Event()
         self.max_in_flight = max_in_flight
         self.max_age_warn = max_age_warn
@@ -255,7 +269,7 @@ class Channel:
         self._rx_gap_report_skips = 0
         self._rx_gap_report_packets = 0
 
-    def rx_ack(self, acks):
+    def rx_ack(self, acks: "Iterable[int]") -> None:
         # _tx_lock: reset_tx() clears this state from other threads
         with self._tx_lock:
             # remove all ACKed packets from transmission queue
@@ -280,11 +294,11 @@ class Channel:
             # a blocking write() waits for exactly this
             self.event.set()
 
-    def rx_drw(self, index, data):
+    def rx_drw(self, index: int, data: bytes) -> None:
         # drop any packets we have already recieved
         if self.rx_ctr > index:
             if self.max_age_warn and (self.rx_ctr - index > self.max_age_warn):
-                log.warn(f"Dropping old packet: index {index} while expecting {self.rx_ctr}.")
+                log.warning(f"Dropping old packet: index {index} while expecting {self.rx_ctr}.")
             return
 
         # record packet in queue
@@ -297,7 +311,7 @@ class Channel:
             self.rx_ctr += 1
             self.rx.write(data)
 
-    def skip_rx_gap(self, max_queued=16):
+    def skip_rx_gap(self, max_queued: int = 16) -> bool:
         """Drop a stale receive gap and resume at the oldest queued packet.
 
         Video is a realtime stream carried over UDP. If one DRW packet never
@@ -340,7 +354,7 @@ class Channel:
             self.rx.write(data)
         return True
 
-    def poll(self):
+    def poll(self) -> list[PktDrw]:
         # Writers are woken by rx_ack() and reset_tx(), the only places tx_ack moves.
         # Nothing queued (7 of 8 channels, nearly always): skip the lock and the clock. The
         # service polls every channel once per received packet, so this is the hot case.
@@ -362,23 +376,25 @@ class Channel:
             # Each due packet goes out once per poll and is due again one interval from now;
             # rescheduling from its old deadline resent it in a burst after a stall.
             for _deadline, index, pkt in due:
-                res.append(PktDrw(chan=self.index, index=index, data=pkt))
+                res.append(PktDrw(chan=self.index, index=index, data=pkt))  # type: ignore[arg-type]  # generated wire types (u8be, Duid, ...) take ints and strs
                 heapq.heappush(txq, (now + self.timeout, index, pkt))
 
         # the returned chunks will be (re)transmitted
         return res
 
-    def wait(self):
+    def wait(self) -> None:
         self.event.wait()
         self.event.clear()
 
-    def peek(self, nbytes, timeout=None):
+    def peek(self, nbytes: int, timeout: float | None = None) -> bytes | None:
         return self.rx.peek(nbytes, timeout)
 
-    def read(self, nbytes, timeout=None):
+    def read(self, nbytes: int, timeout: float | None = None) -> bytes | None:
         return self.rx.read(nbytes, timeout)
 
-    def write(self, payload, block=True, timeout=None):
+    def write(
+        self, payload: bytes | bytearray | memoryview, block: bool = True, timeout: float | None = None
+    ) -> tuple[CyclicU16, CyclicU16]:
         # memoryview avoids re-copying the shrinking tail on each chunk
         # (bytes slicing is O(n^2) for large payloads); chunks are converted
         # back to bytes since packet packing requires a bytes/Bytes payload.
@@ -397,7 +413,7 @@ class Channel:
 
             tx_ctr_done = self.tx_ctr
 
-        deadline = None
+        deadline = None  # type: ignore[assignment]  # reused: the ACK deadline, None without a timeout
         if block and timeout is not None:
             deadline = time.monotonic() + timeout
 
@@ -418,7 +434,7 @@ class Channel:
 
         return (tx_ctr_start, tx_ctr_done)
 
-    def reset_tx(self):
+    def reset_tx(self) -> None:
         with self.lock:
             with self._tx_lock:
                 self.txqueue.clear()
@@ -429,39 +445,38 @@ class Channel:
 
 
 class PPPPState(Enum):
-    Idle         = 1
-    Connecting   = 2
-    Connected    = 3
+    Idle = 1
+    Connecting = 2
+    Connected = 3
     Disconnected = 4
 
 
 class AnkerPPPPBaseApi(Thread):
-
-    def __init__(self, sock, duid, addr=None):
+    def __init__(self, sock: socket.socket, duid: str | None, addr: tuple[str, int] | None = None) -> None:
         super().__init__()
         self.sock = sock
         self.duid = duid
         self.addr = addr
         # Only directed LAN sessions pin the peer IP. Discovery must accept
         # multiple printers, and WAN sessions retain their relay behavior.
-        self._lan_peer_host = None
+        self._lan_peer_host: str | None = None
 
         self.state = PPPPState.Idle
         self.chans = [Channel(n) for n in range(8)]
 
         self.running = True
         self.stopped = Event()
-        self.dumper = None
+        self.dumper: PacketWriter | None = None
         self._remote_close_log_at = 0.0
         self._remote_close_count = 0
 
     @classmethod
-    def open(cls, duid, host, port):
+    def open(cls, duid: str, host: str, port: int) -> Self:
         sock = _configure_udp_socket(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
         return cls(sock, duid, addr=(host, port))
 
     @classmethod
-    def open_lan(cls, duid, host):
+    def open_lan(cls, duid: str, host: str) -> Self:
         peer_host = socket.gethostbyname(host)
         sock = _configure_udp_socket(
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
@@ -474,11 +489,11 @@ class AnkerPPPPBaseApi(Thread):
         return api
 
     @classmethod
-    def open_wan(cls, duid, host):
+    def open_wan(cls, duid: str, host: str) -> Self:
         return cls.open(duid, host, PPPP_WAN_PORT)
 
     @classmethod
-    def open_broadcast(cls):
+    def open_broadcast(cls) -> Self:
         sock = _configure_udp_socket(
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM),
             broadcast=True,
@@ -487,19 +502,19 @@ class AnkerPPPPBaseApi(Thread):
         addr = ("255.255.255.255", PPPP_LAN_PORT)
         return cls(sock, duid=None, addr=addr)
 
-    def connect_lan_search(self):
+    def connect_lan_search(self) -> None:
         self.state = PPPPState.Connecting
         self.send(PktLanSearch())
 
-    def set_dumper(self, dumper):
+    def set_dumper(self, dumper: "PacketWriter") -> None:
         self.dumper = dumper
 
-    def stop(self, timeout=None):
+    def stop(self, timeout: float | None = None) -> bool:
         """Ask the thread to exit; return True once it has (False on timeout)."""
         self.running = False
         return self.stopped.wait(timeout)
 
-    def run(self):
+    def run(self) -> None:
         log.debug("Started pppp thread")
         try:
             while self.running:
@@ -517,7 +532,7 @@ class AnkerPPPPBaseApi(Thread):
                     # One stray or corrupt datagram must not end the session.
                     log.warning("PPPP: ignoring malformed packet: %s", exc)
 
-                for idx, ch in enumerate(self.chans):
+                for ch in self.chans:
                     for pkt in ch.poll():
                         self.send(pkt)
 
@@ -531,18 +546,15 @@ class AnkerPPPPBaseApi(Thread):
             self.stopped.set()
 
     @property
-    def host(self):
-        return Host(afam=AF_INET, addr=self.addr[0], port=self.addr[1])
+    def host(self) -> Host:
+        return Host(afam=AF_INET, addr=self.addr[0], port=self.addr[1])  # type: ignore[arg-type,index]  # wire types; every open*() sets addr
 
-    def process(self, msg):
+    def process(self, msg: Any) -> None:  # a Message subclass, dispatched on msg.type
 
         if msg.type == Type.CLOSE:
             now = time.monotonic()
             self._remote_close_count += 1
-            if (
-                self._remote_close_count == 1
-                or (now - self._remote_close_log_at) >= _REMOTE_CLOSE_LOG_COOLDOWN
-            ):
+            if self._remote_close_count == 1 or (now - self._remote_close_log_at) >= _REMOTE_CLOSE_LOG_COOLDOWN:
                 self._remote_close_log_at = now
                 suffix = ""
                 if self._remote_close_count > 1:
@@ -557,19 +569,10 @@ class AnkerPPPPBaseApi(Thread):
             raise ConnectionResetError
 
         elif msg.type == Type.REPORT_SESSION_READY:
-            pkt = PktSessionReady(
-                duid=self.duid,
-                handle=-3,
-                max_handles=5,
-                active_handles=1,
-                startup_ticks=0,
-                b1=1, b2=0, b3=1, b4=0,
-                addr_local=Host(afam=AF_INET, addr="0.0.0.0", port=0),
-                addr_wan=Host(afam=AF_INET, addr="0.0.0.0", port=0),
-                addr_relay=Host(afam=AF_INET, addr="0.0.0.0", port=0)
-            )
-
-            # self.send(pkt)
+            # Deliberately not answered. A PktSessionReady reply (duid=self.duid, handle=-3,
+            # max_handles=5, active_handles=1, startup_ticks=0, b1..b4 = 1, 0, 1, 0, all three
+            # addresses 0.0.0.0:0) used to be built here but was never sent (QUAL-13).
+            pass
 
         elif msg.type == Type.ALIVE:
             self.send(PktAliveAck())
@@ -578,7 +581,7 @@ class AnkerPPPPBaseApi(Thread):
             log.warning("PPPP: ignoring packet for invalid channel %s", msg.chan)
 
         elif msg.type == Type.DRW:
-            self.send(PktDrwAck(chan=msg.chan, count=1, acks=[msg.index]))
+            self.send(PktDrwAck(chan=msg.chan, count=1, acks=[msg.index]))  # type: ignore[arg-type]  # generated wire types (u8be, Duid, ...) take ints and strs
             self.chans[msg.chan].rx_drw(msg.index, msg.data)
 
         elif msg.type == Type.DRW_ACK:
@@ -594,15 +597,14 @@ class AnkerPPPPBaseApi(Thread):
             pass
 
         elif msg.type == Type.P2P_RDY:
-            self.send(PktP2pRdyAck(duid=self.duid, host=self.host))
+            self.send(PktP2pRdyAck(duid=self.duid, host=self.host))  # type: ignore[arg-type]  # generated wire types (u8be, Duid, ...) take ints and strs
             self.state = PPPPState.Connected
 
-        elif msg.type == Type.PUNCH_PKT:
-            if self.state == PPPPState.Connecting:
-                self.send(PktClose())
-                self.send(PktP2pRdy(self.duid))
+        elif msg.type == Type.PUNCH_PKT and self.state == PPPPState.Connecting:
+            self.send(PktClose())
+            self.send(PktP2pRdy(self.duid))  # type: ignore[arg-type]  # generated wire types (u8be, Duid, ...) take ints and strs
 
-    def recv(self, timeout=None):
+    def recv(self, timeout: float | None = None) -> Message:
         if self.state in {PPPPState.Idle, PPPPState.Disconnected}:
             raise ConnectionError(f"Tried to recv packet in state {self.state}")
 
@@ -632,19 +634,32 @@ class AnkerPPPPBaseApi(Thread):
             log.debug("RX <--  %.128s", msg)
         return msg
 
-    def send(self, pkt, addr=None):
+    def send(self, pkt: Message, addr: tuple[str, int] | None = None) -> None:
         if self.state in {PPPPState.Idle, PPPPState.Disconnected}:
             raise ConnectionError(f"Tried to send packet in state {self.state}")
 
-        resp = pkt.pack()
+        resp = pkt.pack()  # type: ignore[call-arg]  # each generated packet class packs itself without arguments
         if self.dumper:
-            self.dumper.tx(resp, self.addr)
+            self.dumper.tx(resp, self.addr)  # type: ignore[arg-type]  # every open*() sets addr
         if _debug_enabled():
             log.debug("TX  --> %.128s", pkt)
-        self.sock.sendto(resp, addr or self.addr)
+        self.sock.sendto(resp, addr or self.addr)  # type: ignore[arg-type]  # every open*() sets addr
 
-    def send_xzyh(self, data, cmd, chan=0, unk0=0, unk1=0, sign_code=0, unk3=0, dev_type=0, block=True, timeout=None):
-        xzyh = Xzyh(
+    def send_xzyh(
+        self,
+        data: bytes,
+        cmd: int,
+        chan: int = 0,
+        unk0: int = 0,
+        unk1: int = 0,
+        sign_code: int = 0,
+        unk3: int = 0,
+        dev_type: int = 0,
+        block: bool = True,
+        timeout: float | None = None,
+    ) -> tuple[CyclicU16, CyclicU16]:
+        # The generated Xzyh annotates its fields with the wire types (u8be, ...); it takes ints.
+        xzyh = cast(Any, Xzyh)(
             cmd=cmd,
             len=len(data),
             data=data,
@@ -653,32 +668,35 @@ class AnkerPPPPBaseApi(Thread):
             unk1=unk1,
             sign_code=sign_code,
             unk3=unk3,
-            dev_type=dev_type
+            dev_type=dev_type,
         )
 
         return self.chans[chan].write(xzyh.pack(), block=block, timeout=timeout)
 
-    def send_aabb(self, data, sn=0, pos=0, frametype=0, chan=1, block=True, timeout=None):
-        aabb = Aabb(
-            frametype=frametype,
-            sn=sn,
-            pos=pos,
-            len=len(data)
-        )
+    def send_aabb(
+        self,
+        data: bytes,
+        sn: int = 0,
+        pos: int = 0,
+        frametype: int = 0,
+        chan: int = 1,
+        block: bool = True,
+        timeout: float | None = None,
+    ) -> tuple[CyclicU16, CyclicU16]:
+        aabb = Aabb(frametype=frametype, sn=sn, pos=pos, len=len(data))  # type: ignore[arg-type]  # generated wire types (u8be, Duid, ...) take ints and strs
 
         return self.chans[chan].write(aabb.pack_with_crc(data), block=block, timeout=timeout)
 
-    def reset_chan_tx(self, chan=1):
+    def reset_chan_tx(self, chan: int = 1) -> None:
         self.chans[chan].reset_tx()
 
 
 class AnkerPPPPApi(AnkerPPPPBaseApi):
-
-    def __init__(self, sock, duid, addr=None):
+    def __init__(self, sock: socket.socket, duid: str | None, addr: tuple[str, int] | None = None) -> None:
         super().__init__(sock, duid, addr)
         self.daemon = True
 
-    def recv_xzyh(self, chan=1, timeout=None):
+    def recv_xzyh(self, chan: int = 1, timeout: float | None = None) -> Xzyh | None:
         fd = self.chans[chan]
 
         with fd.lock:
@@ -695,7 +713,7 @@ class AnkerPPPPApi(AnkerPPPPBaseApi):
             xzyh.data = data[16:]
             return xzyh
 
-    def recv_aabb(self, chan=1, timeout=None):
+    def recv_aabb(self, chan: int = 1, timeout: float | None = None) -> tuple[Aabb, bytes]:
         fd = self.chans[chan]
 
         with fd.lock:
@@ -710,10 +728,10 @@ class AnkerPPPPApi(AnkerPPPPBaseApi):
             aabb, data = Aabb.parse_with_crc(p)[:2]
         return aabb, data
 
-    def recv_aabb_reply(self, chan=1, check=True, timeout=None):
-        aabb, data = self.recv_aabb(chan=chan, timeout=timeout)
+    def recv_aabb_reply(self, chan: int = 1, check: bool = True, timeout: float | None = None) -> FileTransferReply:
+        _aabb, data = self.recv_aabb(chan=chan, timeout=timeout)
         if len(data) != 1:
-            raise ValueError(f"Unexpected reply from aabb request: {data}")
+            raise ValueError(f"Unexpected reply from aabb request: {data}")  # type: ignore[str-bytes-safe]
 
         res = FileTransferReply(data[0])
         if check and res != FileTransferReply.OK:
@@ -721,14 +739,21 @@ class AnkerPPPPApi(AnkerPPPPBaseApi):
 
         return res
 
-    def aabb_request(self, data, frametype, pos=0, chan=1, check=True, timeout=None):
+    def aabb_request(
+        self,
+        data: bytes,
+        frametype: int,
+        pos: int = 0,
+        chan: int = 1,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> FileTransferReply:
         self.send_aabb(data=data, frametype=frametype, chan=chan, pos=pos, timeout=timeout)
         return self.recv_aabb_reply(chan, check, timeout=timeout)
 
 
 class AnkerPPPPAsyncApi(AnkerPPPPBaseApi):
-
-    def poll(self, timeout=None):
+    def poll(self, timeout: float | None = None) -> Message | None:
         msg = None
         try:
             msg = self.recv(timeout=timeout)
@@ -736,7 +761,7 @@ class AnkerPPPPAsyncApi(AnkerPPPPBaseApi):
         except TimeoutError:
             pass
 
-        for idx, ch in enumerate(self.chans):
+        for ch in self.chans:
             for pkt in ch.poll():
                 self.send(pkt)
 

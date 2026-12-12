@@ -6,6 +6,7 @@ conditions -- "database is locked", a read-only file, a full disk, an I/O error 
 data on disk is intact and must not be touched.
 """
 
+import contextlib
 import logging
 import os
 import sqlite3
@@ -30,7 +31,7 @@ def is_corruption(exc: BaseException) -> bool:
     return any(text in message for text in _CORRUPTION_MESSAGES)
 
 
-def quarantine_database(db_path, label: str) -> str:
+def quarantine_database(db_path: str | os.PathLike[str], label: str) -> str:
     """Move a corrupt database and its ``-wal``/``-shm`` files aside; return the new path.
 
     The files are renamed to ``<name>.corrupt-<YYYYmmdd-HHMMSS>`` (plus the same suffixes),
@@ -45,9 +46,7 @@ def quarantine_database(db_path, label: str) -> str:
         n += 1
         backup = f"{db_path}.corrupt-{stamp}-{n}"
     for suffix in ("", "-wal", "-shm"):
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.replace(db_path + suffix, backup + suffix)
-        except FileNotFoundError:
-            pass
     log.warning("%s: database at %s is corrupt; moved it to %s and started a new one.", label, db_path, backup)
     return backup

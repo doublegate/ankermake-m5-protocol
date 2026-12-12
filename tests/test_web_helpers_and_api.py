@@ -6,33 +6,33 @@ from types import SimpleNamespace
 
 import pytest
 
+import web as web_module
+from cli.env import env_int
 from cli.model import Account, Config, Printer
 from libflagship import resolve_root_dir
-from web import _AccessLogNoiseFilter, _ConsoleLogBuffer, _PrinterAlertBuffer
-from web import (
-    _build_command_group,
+from web import _configure_request_limits, app
+from web.auth import _safe_same_site_redirect_target
+from web.config import ConfigImportError
+from web.filament_swap import (
     _build_filament_move_gcode,
-    _clean_printer_report_output,
-    _configure_request_limits,
-    _deep_update,
-    _env_int,
-    _extract_report_commands,
     _filament_service_length,
     _filament_service_temp,
-    _format_signed_mm,
     _hotend_nozzle_max_c,
-    _probe_printer_storage_files,
+)
+from web.logbuffers import _AccessLogNoiseFilter, _ConsoleLogBuffer, _PrinterAlertBuffer
+from web.printer_ops import (
+    _build_command_group,
+    _clean_printer_report_output,
+    _extract_report_commands,
+    _format_signed_mm,
     _parse_z_offset_mm,
-    _resolve_apprise,
-    _safe_same_site_redirect_target,
+    _probe_printer_storage_files,
     _serialize_z_offset_state,
     _set_printer_z_offset,
     _z_offset_mm_to_steps,
     _z_offset_steps_to_mm,
-    app,
 )
-import web as web_module
-from web.config import ConfigImportError
+from web.routes.settings import _deep_update, _resolve_apprise
 from web.util import flash_redirect
 
 
@@ -165,11 +165,11 @@ def test_clean_report_output_and_extract_commands():
 
 
 def test_env_int_rejects_invalid_and_too_small_values(caplog):
-    assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={}) == 20
+    assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={}) == 20
 
     with caplog.at_level("WARNING", logger="web"):
-        assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={"UPLOAD_MAX_FORM_PARTS": "abc"}) == 20
-        assert _env_int("UPLOAD_MAX_FORM_PARTS", 20, env={"UPLOAD_MAX_FORM_PARTS": "0"}) == 20
+        assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={"UPLOAD_MAX_FORM_PARTS": "abc"}) == 20
+        assert env_int("UPLOAD_MAX_FORM_PARTS", 20, min_value=1, env={"UPLOAD_MAX_FORM_PARTS": "0"}) == 20
 
     assert "Ignoring invalid integer value for UPLOAD_MAX_FORM_PARTS" in caplog.text
     assert "Ignoring UPLOAD_MAX_FORM_PARTS='0' because it is smaller than 1" in caplog.text
@@ -198,16 +198,22 @@ def test_resolve_root_dir_supports_bundled_and_source_layouts(tmp_path):
         file_path="/tmp/ankerctl/libflagship/__init__.py",
     ) == Path("/tmp/ankerctl")
 
-    assert resolve_root_dir(
-        frozen=True,
-        meipass=str(tmp_path / "bundle"),
-    ) == (tmp_path / "bundle").resolve()
+    assert (
+        resolve_root_dir(
+            frozen=True,
+            meipass=str(tmp_path / "bundle"),
+        )
+        == (tmp_path / "bundle").resolve()
+    )
 
-    assert resolve_root_dir(
-        frozen=True,
-        meipass=None,
-        executable=str(tmp_path / "dist" / "ankerctl"),
-    ) == (tmp_path / "dist").resolve()
+    assert (
+        resolve_root_dir(
+            frozen=True,
+            meipass=None,
+            executable=str(tmp_path / "dist" / "ankerctl"),
+        )
+        == (tmp_path / "dist").resolve()
+    )
 
 
 def test_flash_redirect_requires_path_and_redirects():
@@ -326,7 +332,7 @@ def test_config_login_route_returns_inline_error(monkeypatch):
 
 def test_server_reload_uses_pending_flash_message(monkeypatch):
     # Service registration is covered by test_server_reload_services.py.
-    monkeypatch.setattr(web_module, "register_services", lambda flask_app: None)
+    monkeypatch.setattr(web_module.lifecycle, "register_services", lambda flask_app: None)
     client = app.test_client()
     old_config = app.config.get("config")
     old_svc = app.svc
@@ -420,29 +426,49 @@ def test_access_log_noise_filter_suppresses_console_polling_and_static_assets():
     filt = _AccessLogNoiseFilter()
 
     console_record = logging.LogRecord(
-        name="werkzeug", level=logging.INFO, pathname=__file__, lineno=0,
+        name="werkzeug",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=0,
         msg='127.0.0.1 - - [08/Apr/2026 17:57:47] "GET /api/console/logs?limit=200&after=108 HTTP/1.1" 200 -',
-        args=(), exc_info=None,
+        args=(),
+        exc_info=None,
     )
     static_record = logging.LogRecord(
-        name="werkzeug", level=logging.INFO, pathname=__file__, lineno=0,
+        name="werkzeug",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=0,
         msg='127.0.0.1 - - [08/Apr/2026 17:57:47] "GET /static/ankersrv.js HTTP/1.1" 304 -',
-        args=(), exc_info=None,
+        args=(),
+        exc_info=None,
     )
     runtime_record = logging.LogRecord(
-        name="werkzeug", level=logging.INFO, pathname=__file__, lineno=0,
+        name="werkzeug",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=0,
         msg='127.0.0.1 - - [09/Apr/2026 10:15:00] "GET /api/printer/runtime-state HTTP/1.1" 200 -',
-        args=(), exc_info=None,
+        args=(),
+        exc_info=None,
     )
     swap_record = logging.LogRecord(
-        name="werkzeug", level=logging.INFO, pathname=__file__, lineno=0,
+        name="werkzeug",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=0,
         msg='127.0.0.1 - - [13/Apr/2026 20:50:30] "GET /api/filaments/service/swap?printer_index=0 HTTP/1.1" 200 -',
-        args=(), exc_info=None,
+        args=(),
+        exc_info=None,
     )
     api_record = logging.LogRecord(
-        name="werkzeug", level=logging.INFO, pathname=__file__, lineno=0,
+        name="werkzeug",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=0,
         msg='127.0.0.1 - - [08/Apr/2026 17:57:47] "GET /api/health HTTP/1.1" 200 -',
-        args=(), exc_info=None,
+        args=(),
+        exc_info=None,
     )
 
     assert filt.filter(console_record) is False
@@ -470,7 +496,7 @@ def test_api_console_logs_returns_recent_entries(monkeypatch):
     client = app.test_client()
     old_login = app.config.get("login")
     old_api_key = app.config.get("api_key")
-    monkeypatch.setattr(web_module, "_get_console_log_buffer", lambda: FakeConsoleBuffer())
+    monkeypatch.setattr(web_module.logbuffers, "_get_console_log_buffer", lambda: FakeConsoleBuffer())
     app.config["login"] = True
     app.config["api_key"] = None
 
@@ -736,7 +762,9 @@ def test_api_timelapse_current_start_and_dismiss():
                 "capturing": "start" in calls and "stop" not in calls,
                 "active_capture": "start" in calls and "stop" not in calls,
                 "paused": "pause" in calls and "resume" not in calls and "stop" not in calls,
-                "pause_reason": "manual" if "pause" in calls and "resume" not in calls and "stop" not in calls else None,
+                "pause_reason": "manual"
+                if "pause" in calls and "resume" not in calls and "stop" not in calls
+                else None,
                 "manual_paused": "pause" in calls and "resume" not in calls and "stop" not in calls,
                 "prompt_start": "dismiss" not in calls and "start" not in calls,
                 "prompt_filename": "cube.gcode",
@@ -787,15 +815,17 @@ def test_api_printer_alerts_returns_recent_entries(monkeypatch):
         def snapshot(self, *, limit=20, after_id=None):
             calls.append((limit, after_id))
             return {
-                "entries": [{
-                    "id": 9,
-                    "printer_index": 0,
-                    "printer_name": "Thing 1",
-                    "type": "filament_runout",
-                    "title": "Filament runout",
-                    "message": "Filament runout or break detected.",
-                    "level": "warning",
-                }],
+                "entries": [
+                    {
+                        "id": 9,
+                        "printer_index": 0,
+                        "printer_name": "Thing 1",
+                        "type": "filament_runout",
+                        "title": "Filament runout",
+                        "message": "Filament runout or break detected.",
+                        "level": "warning",
+                    }
+                ],
                 "first_id": 9,
                 "last_id": 9,
                 "next_after": 9,
@@ -810,7 +840,7 @@ def test_api_printer_alerts_returns_recent_entries(monkeypatch):
     }
     app.config["login"] = True
     app.config["api_key"] = None
-    monkeypatch.setattr(web_module, "_get_printer_alert_buffer", lambda: FakeAlertBuffer())
+    monkeypatch.setattr(web_module.logbuffers, "_get_printer_alert_buffer", lambda: FakeAlertBuffer())
 
     try:
         response = client.get("/api/printer/alerts?limit=15&after=3")
@@ -855,7 +885,7 @@ def test_root_shows_ffmpeg_warning_only_for_camera_capable_devices(monkeypatch):
     app.config["api_key"] = None
 
     try:
-        monkeypatch.setattr("web._ffmpeg_available", lambda: False)
+        monkeypatch.setattr("web.runtime._ffmpeg_available", lambda: False)
         camera = client.get("/")
         app.config["video_supported"] = False
         no_camera = client.get("/")
@@ -901,7 +931,7 @@ def test_root_handles_config_with_no_printers(monkeypatch):
     app.config["api_key"] = None
 
     try:
-        monkeypatch.setattr("web._ffmpeg_available", lambda: False)
+        monkeypatch.setattr("web.runtime._ffmpeg_available", lambda: False)
         response = client.get("/")
     finally:
         for key, value in old_values.items():
@@ -945,7 +975,14 @@ def test_probe_printer_storage_files_uses_one_shot_mqtt_probe(monkeypatch):
             "source_value": 1,
             "reply_count": 1,
             "replies": [{"commandType": 1009, "reply": 0}],
-            "files": [{"name": "cube.gcode", "path": "/usr/data/local/model/cube.gcode", "timestamp": 123, "source": "onboard"}],
+            "files": [
+                {
+                    "name": "cube.gcode",
+                    "path": "/usr/data/local/model/cube.gcode",
+                    "timestamp": 123,
+                    "source": "onboard",
+                }
+            ],
         },
     )
 
@@ -1005,6 +1042,7 @@ def test_apikey_url_param_redirects_and_sets_session():
 def test_mqtt_reconnect_endpoint_calls_reset_backoff():
     """POST /api/mqtt/reconnect must call reset_reconnect_backoff() and return 200."""
     from types import SimpleNamespace
+
     client = app.test_client()
     calls = []
     fake_mqtt = SimpleNamespace(
@@ -1048,6 +1086,6 @@ def test_mqtt_reconnect_endpoint_calls_reset_backoff():
 )
 def test_split_request_host_handles_ipv6_literals(host, expected):
     """FORK-13: "[::1]:4470".split(":", 1) gave host "[" and port ":1]:4470"."""
-    from web import _split_request_host
+    from web.auth import _split_request_host
 
     assert _split_request_host(host) == expected

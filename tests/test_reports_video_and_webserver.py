@@ -4,17 +4,13 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from cli.model import Account, Config, Printer
-from web import (
-    _read_bed_leveling_grid,
-    _read_printer_report,
-    _read_printer_settings_summary,
-    app,
-    register_services,
-    webserver,
-)
-from web.lib.service import RunState
+import pytest
 
+from cli.model import Account, Config, Printer
+from web import app, webserver
+from web.lib.service import RunState
+from web.lifecycle import register_services
+from web.printer_ops import _read_bed_leveling_grid, _read_printer_report, _read_printer_settings_summary
 
 API_KEY = "secret-key-123456"
 
@@ -158,7 +154,7 @@ def test_read_bed_leveling_grid_parses_response_and_persists_snapshot(tmp_path, 
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: object())
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",
@@ -187,7 +183,9 @@ def test_read_bed_leveling_grid_handles_connect_failure(tmp_path, monkeypatch):
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
 
-    monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(
+        "cli.mqtt.mqtt_open", lambda config, printer_index, insecure: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
 
     try:
         data, err = _read_bed_leveling_grid()
@@ -208,7 +206,7 @@ def test_read_printer_report_disconnects_client_and_summary_builds_groups(monkey
     client = SimpleNamespace(_mqtt=SimpleNamespace(disconnect=lambda: disconnects.append(True)))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: opens.append(True) or client)
     monkeypatch.setattr(
-        "web._collect_printer_gcode_output",
+        "web.printer_ops._collect_printer_gcode_output",
         lambda client, gcode, window, drain: {
             "raw_output": "raw",
             "cleaned_output": "M851 X0 Y0 Z-0.12\nM301 P22.2 I1.08 D114.0",
@@ -233,7 +231,7 @@ def test_read_printer_report_disconnects_client_and_summary_builds_groups(monkey
     )
     old_values, old_svc = _install_app_state(svc=FakeBorrowServices(mqtt), config=manager)
     monkeypatch.setattr(
-        "web._read_printer_report",
+        "web.printer_ops._read_printer_report",
         lambda name, printer_index=None, client=None: {
             "name": name,
             "label": name,
@@ -267,7 +265,7 @@ def test_bed_leveling_last_route_reads_latest_saved_grid(tmp_path, monkeypatch):
     (bed_dir / "20260101_100000.bed").write_text(json.dumps({"grid": [[0.1]], "rows": 1, "cols": 1}))
     (bed_dir / "20260101_110000.bed").write_text(json.dumps({"grid": [[0.2]], "rows": 1, "cols": 1}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     old_values, old_svc = _install_app_state(login=True, api_key=None)
 
     try:
@@ -287,7 +285,7 @@ def test_bed_leveling_last_route_scopes_by_printer_index(tmp_path, monkeypatch):
     (bed_dir / "20260101_100000_p0.bed").write_text(json.dumps({"grid": [[0.1]], "printer_index": 0}))
     (bed_dir / "20260101_110000_p1.bed").write_text(json.dumps({"grid": [[0.2]], "printer_index": 1}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(login=True, api_key=None, config=manager, printer_index=0)
 
@@ -307,7 +305,7 @@ def test_bed_leveling_last_route_falls_back_to_legacy_unsuffixed_files(tmp_path,
     bed_dir.mkdir()
     (bed_dir / "20260101_100000.bed").write_text(json.dumps({"grid": [[0.3]]}))
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(login=True, api_key=None, config=manager, printer_index=0)
 
@@ -325,7 +323,7 @@ def test_read_bed_leveling_grid_skips_unparseable_rows(tmp_path, monkeypatch):
     manager = FakeConfigManager(_base_config(), config_root=tmp_path)
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: object())
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",
@@ -397,7 +395,7 @@ def test_webserver_bootstraps_secret_key_and_skips_services_for_unsupported_devi
     register_calls = []
     resolve_calls = []
 
-    monkeypatch.setattr("web.register_services", lambda flask_app: register_calls.append(flask_app))
+    monkeypatch.setattr("web.lifecycle.register_services", lambda flask_app: register_calls.append(flask_app))
     monkeypatch.setattr("web.cli.config.resolve_api_key", lambda config: resolve_calls.append(config) or API_KEY)
     monkeypatch.setattr("web.app.run", lambda host, port: run_calls.append((host, port)))
     monkeypatch.setattr("web.app.context_processor", lambda func: func)
@@ -468,9 +466,15 @@ def test_register_services_replaces_legacy_video_and_pppp_entries_for_multi_prin
     old_values, old_svc = _install_app_state(config=manager, svc=fake_manager)
 
     monkeypatch.setattr("web.service.filetransfer.FileTransferService", lambda: FakeManagedService("filetransfer"))
-    monkeypatch.setattr("web.service.pppp.PPPPService", lambda printer_index=0: FakeManagedService(f"pppp-{printer_index}"))
-    monkeypatch.setattr("web.service.video.VideoQueue", lambda printer_index=0: FakeManagedService(f"video-{printer_index}"))
-    monkeypatch.setattr("web.service.mqtt.MqttQueue", lambda printer_index=0: FakeManagedService(f"mqtt-{printer_index}"))
+    monkeypatch.setattr(
+        "web.service.pppp.PPPPService", lambda printer_index=0: FakeManagedService(f"pppp-{printer_index}")
+    )
+    monkeypatch.setattr(
+        "web.service.video.VideoQueue", lambda printer_index=0: FakeManagedService(f"video-{printer_index}")
+    )
+    monkeypatch.setattr(
+        "web.service.mqtt.MqttQueue", lambda printer_index=0: FakeManagedService(f"mqtt-{printer_index}")
+    )
 
     try:
         register_services(app)
@@ -497,7 +501,7 @@ def test_read_bed_leveling_grid_disconnects_mqtt_client_on_success(tmp_path, mon
     old_values, old_svc = _install_app_state(config=manager, printer_index=0, insecure=False)
     disconnects = []
 
-    monkeypatch.setattr("web._log_dir", str(tmp_path))
+    monkeypatch.setattr("web.runtime._log_dir", str(tmp_path))
     monkeypatch.setattr("cli.mqtt.mqtt_open", lambda config, printer_index, insecure: _fake_mqtt_client(disconnects))
     monkeypatch.setattr(
         "cli.mqtt.mqtt_gcode_dump",
@@ -505,7 +509,7 @@ def test_read_bed_leveling_grid_disconnects_mqtt_client_on_success(tmp_path, mon
     )
 
     try:
-        data, err = _read_bed_leveling_grid()
+        _data, err = _read_bed_leveling_grid()
     finally:
         _restore_app_state(old_values, old_svc)
 
@@ -544,3 +548,15 @@ def test_packet_writer_close_closes_its_file(tmp_path):
 
     assert writer.fd.closed
     assert "TX 127.0.0.1:32108 01" in (tmp_path / "dump.txt").read_text()
+
+
+def test_packet_writer_is_a_context_manager(tmp_path):
+    """QUAL-13: `with PacketWriter.open(...)` closes the dump file, even when the body raises."""
+    from libflagship.pktdump import PacketWriter
+
+    with pytest.raises(RuntimeError), PacketWriter.open(str(tmp_path / "dump.txt")) as writer:
+        writer.rx(b"\x02", ("127.0.0.1", 32108))
+        raise RuntimeError("boom")
+
+    assert writer.fd.closed
+    assert "RX 127.0.0.1:32108 02" in (tmp_path / "dump.txt").read_text()

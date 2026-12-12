@@ -1,15 +1,19 @@
 import contextlib
 import copy
 import json
-import logging as log
+import logging
 import os
 import re
 import tempfile
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from platformdirs import PlatformDirs
 
+from cli.backup import ConfirmationRequired as ConfigExistsError
 from libflagship import logincache
 from libflagship.httpapi import (
     AnkerHTTPApi,
@@ -35,17 +39,20 @@ from .model import (
     printer_model_name,
 )
 
+log = logging.getLogger(__name__)
+
 
 class BaseConfigManager:
-    def __init__(self, dirs: PlatformDirs, classes=None):
+    def __init__(self, dirs: PlatformDirs, classes: Iterable[type[Serialize]] | None = None) -> None:
         self._dirs = dirs
+        self._classes: Mapping[str, type[Serialize]] | list[type[Serialize]]
         if classes:
             self._classes = {t.__name__: t for t in classes}
         else:
             self._classes = []
         # name -> (file identity, parsed value). Requests open the config several times each;
         # parsing it once per change of the file, and copying it out, is ~4x cheaper (T-05.2-01).
-        self._cache = {}
+        self._cache: dict[str, tuple[tuple[int, int, int], Any]] = {}
         dirs.user_config_path.mkdir(exist_ok=True, parents=True)
         os.chmod(dirs.user_config_path, 0o700)
 
@@ -57,10 +64,10 @@ class BaseConfigManager:
             self.save(value, pr)
 
     @property
-    def config_root(self):
+    def config_root(self) -> Path:
         return self._dirs.user_config_path
 
-    def config_path(self, name):
+    def config_path(self, name: str) -> Path:
         return self.config_root / Path(f"{name}.json")
 
     def _load_json(self, val):
@@ -82,7 +89,7 @@ class BaseConfigManager:
         data["__type__"] = type(val).__name__
         return data
 
-    def load(self, name, default=None, *, default_factory=None):
+    def load(self, name: str, default: Any = None, *, default_factory: Callable[[], Any] | None = None) -> Any:
         """The parsed file, or the default when it is missing or corrupt.
 
         Parsed values are cached per file identity (inode, size, mtime), so a write by this
@@ -115,7 +122,7 @@ class BaseConfigManager:
                 log.critical(f"Failed to move aside corrupt config file {path}: {rename_err}")
             return default_factory() if default_factory is not None else default
 
-    def save(self, name, value):
+    def save(self, name: str, value: Any) -> None:
         """Write atomically with mode 0600 from the first byte (SEC-16).
 
         NamedTemporaryFile creates a unique file (0600) per call, so concurrent saves from
@@ -142,24 +149,24 @@ class BaseConfigManager:
 
 
 class AnkerConfigManager(BaseConfigManager):
-    def modify(self):
+    def modify(self) -> AbstractContextManager[Config]:
         return self._borrow("default", write=True)
 
-    def open(self):
-        return self._borrow("default", write=False, default_factory=lambda: Config(account=None, printers=[]))
+    def open(self) -> AbstractContextManager[Config]:
+        return self._borrow("default", write=False, default_factory=lambda: Config(account=None, printers=[]))  # type: ignore[arg-type]  # no account yet
 
-    def get_api_key(self):
+    def get_api_key(self) -> str | None:
         """Load the API key from config. Returns None if not set."""
         data = self.load("api_key", None)
         if isinstance(data, dict):
             return data.get("key")
         return None
 
-    def set_api_key(self, key):
+    def set_api_key(self, key: str) -> None:
         """Save the API key to config."""
         self.save("api_key", {"key": key})
 
-    def remove_api_key(self):
+    def remove_api_key(self) -> None:
         """Remove the API key from config."""
         path = self.config_path("api_key")
         if path.exists():
@@ -172,7 +179,7 @@ API_KEY_PATTERN = re.compile(r"^[a-zA-Z0-9_-]+$")
 HEX_AUTH_TOKEN_RE = re.compile(r"^[0-9a-f]{47,48}$")
 
 
-def validate_api_key(key):
+def validate_api_key(key: str) -> tuple[bool, str | None]:
     """Validate API key format. Returns (ok, error_message)."""
     if len(key) < API_KEY_MIN_LENGTH:
         return False, f"API key must be at least {API_KEY_MIN_LENGTH} characters (got {len(key)})"
@@ -181,7 +188,7 @@ def validate_api_key(key):
     return True, None
 
 
-def resolve_api_key(config):
+def resolve_api_key(config: AnkerConfigManager) -> str | None:
     """Resolve API key: ENV var takes precedence over config file."""
     env_key = os.getenv("ANKERCTL_API_KEY")
     if env_key:
@@ -197,11 +204,11 @@ class CloudRequiredError(Exception):
     """A cloud-only operation was asked of a configuration without a cloud account."""
 
 
-def configmgr(profile="default"):
+def configmgr(profile: str = "default") -> AnkerConfigManager:
     return AnkerConfigManager(PlatformDirs("ankerctl"), classes=(Config, Account, Printer))
 
 
-def load_config_from_api(auth_token, region, insecure):
+def load_config_from_api(auth_token: str, region: str, insecure: bool) -> Config:
     log.info("Initializing API..")
     ppapi = AnkerHTTPPassportApiV1(auth_token=auth_token, region=region, verify=not insecure)
 
@@ -257,7 +264,14 @@ def load_config_from_api(auth_token, region, insecure):
     return config
 
 
-def fetch_config_by_login(email, password, region, insecure, captcha_id=None, captcha_answer=None):
+def fetch_config_by_login(
+    email: str,
+    password: str,
+    region: str | None,
+    insecure: bool,
+    captcha_id: str | None = None,
+    captcha_answer: str | None = None,
+) -> Any:
     log.info("Initializing API..")
     if not region:
         region = AnkerHTTPApi.guess_region()
@@ -269,7 +283,7 @@ def fetch_config_by_login(email, password, region, insecure, captcha_id=None, ca
     return login
 
 
-def import_config_from_server(config, login_data, insecure):
+def import_config_from_server(config: AnkerConfigManager, login_data: Mapping[str, Any], insecure: bool) -> None:
     # extract auth token
     auth_token = login_data["auth_token"]
 
@@ -282,7 +296,7 @@ def import_config_from_server(config, login_data, insecure):
         candidate_tokens.extend(f"{prefix}{auth_token}" for prefix in "0123456789abcdef")
 
     cfg = None
-    last_error = None
+    last_error: Exception | None = None
     recovered_token = None
     for candidate_token in candidate_tokens:
         try:
@@ -305,7 +319,7 @@ def import_config_from_server(config, login_data, insecure):
             )
         elif last_error is not None:
             log.critical(f"Config import failed: {last_error}")
-        raise last_error
+        raise last_error  # type: ignore[misc]  # set: every candidate failed
 
     if recovered_token and recovered_token != auth_token:
         log.info("Recovered full auth token from eufyMake Studio session cache.")
@@ -321,7 +335,7 @@ def import_config_from_server(config, login_data, insecure):
     update_empty_printer_ips(config, printer_ips)
 
 
-def get_printer_ips(config):
+def get_printer_ips(config: AnkerConfigManager) -> dict[str, str]:
     try:
         with config.open() as cfg:
             printer_ips = dict([[p.sn, p.ip_addr] for p in cfg.printers if p.ip_addr])
@@ -331,7 +345,7 @@ def get_printer_ips(config):
     return printer_ips
 
 
-def update_empty_printer_ips(config, printer_ips):
+def update_empty_printer_ips(config: AnkerConfigManager, printer_ips: Mapping[str, str]) -> None:
     with config.modify() as cfg:
         for printer in cfg.printers:
             if not printer.ip_addr and printer.sn in printer_ips:
@@ -376,7 +390,7 @@ def _merge_typed(stored, defaults):
     return merged
 
 
-def merge_config_preferences(existing, new_config):
+def merge_config_preferences(existing: Any, new_config: Config | None) -> Config | None:
     if new_config is None:
         return new_config
 
@@ -411,7 +425,7 @@ def merge_config_preferences(existing, new_config):
     return new_config
 
 
-def attempt_config_upgrade(config, profile, insecure):
+def attempt_config_upgrade(config: AnkerConfigManager, profile: str, insecure: bool) -> None:
     path = config.config_path("default")
     with path.open() as f:
         data = json.load(f)
@@ -421,7 +435,7 @@ def attempt_config_upgrade(config, profile, insecure):
             "Refreshing this configuration requires the AnkerMake cloud, and it has no cloud "
             "account (manual setup). Restore a backup or run 'config manual' again instead."
         )
-    cfg = load_config_from_api(data["account"]["auth_token"], data["account"]["region"], insecure)
+    cfg: Config | None = load_config_from_api(data["account"]["auth_token"], data["account"]["region"], insecure)
 
     # save config to json file named `ankerctl/default.json`
     existing = config.load("default", None)
@@ -446,13 +460,10 @@ MANUAL_NAME_MAX = 64
 MANUAL_MODELS = {"M5": "V8111", "M5C": "V8110", "V8111": "V8111", "V8110": "V8110"}
 
 
-from cli.backup import ConfirmationRequired as ConfigExistsError  # noqa: E402
-
-
 class ManualConfigError(ValueError):
     """An invalid manual-config field. ``field`` names it; the message never holds the value."""
 
-    def __init__(self, field, message):
+    def __init__(self, field: str, message: str) -> None:
         super().__init__(f"{field}: {message}")
         self.field = field
 
@@ -472,8 +483,18 @@ def _manual_ip(value):
 
 
 def build_manual_config(
-    *, sn, mqtt_key, p2p_duid, p2p_key, ip_addr="", user_id="", email="", region="us", name="", model="V8111"
-):
+    *,
+    sn: str | None,
+    mqtt_key: str | None,
+    p2p_duid: str | None,
+    p2p_key: str | None,
+    ip_addr: str | None = "",
+    user_id: str | None = "",
+    email: str | None = "",
+    region: str | None = "us",
+    name: str | None = "",
+    model: str | None = "V8111",
+) -> Config:
     """Build a Config from values the user already holds, with no AnkerMake API call.
 
     ``auth_token`` stays empty: that marks the config as having no cloud account. ``user_id``
@@ -534,7 +555,7 @@ def build_manual_config(
     )
 
 
-def save_manual_config(config, cfg, overwrite=False):
+def save_manual_config(config: AnkerConfigManager, cfg: Config, overwrite: bool = False) -> Path | None:
     """Save a manual config; keep preferences and the replaced state (see cli.backup).
 
     Raises ConfigExistsError when a configuration exists and ``overwrite`` is false. Returns the

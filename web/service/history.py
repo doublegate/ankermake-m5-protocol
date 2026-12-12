@@ -2,19 +2,21 @@
 
 import contextlib
 import errno
+import logging
 import os
+import re
+import shutil
 import sqlite3
 import stat
 import threading
-import logging
-import re
-import shutil
 import uuid
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import cli.util
 from cli.env import env_int
-from web.lib.sqlite_recovery import is_corruption, quarantine_database
+from web.lib.sqlite_store import SqliteStore
 
 log = logging.getLogger("history")
 
@@ -54,9 +56,19 @@ CREATE TABLE IF NOT EXISTS print_history (
 
 # Explicit column list used in SELECT statements (M-3).
 _HISTORY_COLUMNS = (
-    "id", "filename", "printer_index", "status", "started_at",
-    "finished_at", "duration_sec", "progress", "failure_reason",
-    "task_id", "archive_relpath", "archive_size", "preview_url",
+    "id",
+    "filename",
+    "printer_index",
+    "status",
+    "started_at",
+    "finished_at",
+    "duration_sec",
+    "progress",
+    "failure_reason",
+    "task_id",
+    "archive_relpath",
+    "archive_size",
+    "preview_url",
 )
 _HISTORY_SELECT = ", ".join(_HISTORY_COLUMNS)
 
@@ -70,7 +82,7 @@ def _elapsed_seconds(started_at, now):
     """
     started = datetime.fromisoformat(str(started_at).replace("Z", "+00:00"))
     if started.tzinfo is not None:
-        started = started.astimezone(timezone.utc).replace(tzinfo=None)
+        started = started.astimezone(UTC).replace(tzinfo=None)
     return max(0, int((now - started).total_seconds()))
 
 
@@ -84,26 +96,32 @@ def _is_open(conn):
         return False
 
 
-class PrintHistory:
+class PrintHistory(SqliteStore):
     """Thread-safe SQLite print history store."""
 
-    def __init__(self, db_path=None, retention_days=None, max_entries=None, printer_index=None):
+    _LABEL = "History"
+    _DEGRADED_MESSAGE = (
+        "Print history %s cannot be opened (%s): history is not being saved until ankerctl "
+        "restarts with a working database"
+    )
+
+    def __init__(
+        self,
+        db_path: str | os.PathLike[str] | None = None,
+        retention_days: int | None = None,
+        max_entries: int | None = None,
+        printer_index: int | None = None,
+    ) -> None:
         self._db_path = db_path or os.path.expanduser("~/.config/ankerctl/history.db")
         self._archive_dir = self._default_archive_dir()
         self._retention_days = env_int("PRINT_HISTORY_RETENTION_DAYS", retention_days or _DEFAULT_RETENTION_DAYS)
         self._max_entries = env_int("PRINT_HISTORY_MAX_ENTRIES", max_entries or _DEFAULT_MAX_ENTRIES)
         self._printer_index = self._normalize_printer_index(printer_index)
-        # K-1: RLock supports nested calls; persistent connection avoids per-call open/close.
-        self._lock = threading.RLock()
         self._prune_running = threading.Lock()
-        self._conn = None
-        self.degraded = None
-        try:
-            self._init_db()
-        except (sqlite3.Error, OSError) as exc:
-            # Only here, at construction: a running store keeps its working connection when a
-            # later reopen fails (init_schema() restores it).
-            self._run_in_memory(exc)
+        # K-1: one persistent connection behind an RLock (web.lib.sqlite_store). Degraded mode
+        # only at construction: a running store keeps its working connection when a later
+        # reopen fails (init_schema() restores it).
+        self._init_store(log)
 
     @staticmethod
     def _normalize_printer_index(printer_index):
@@ -114,144 +132,19 @@ class PrintHistory:
         except (TypeError, ValueError):
             return None
 
+    def _db_file(self):
+        return self._db_path
+
+    def _prepare(self, conn):
+        conn.executescript(_SCHEMA)
+        self._migrate_schema(conn)
+        conn.commit()
+
     def _default_archive_dir(self):
         db_path = os.fspath(self._db_path)
         if db_path == ":memory:":
             return None
         return os.path.join(os.path.dirname(os.path.abspath(db_path)), "gcode_archive")
-
-    def _recreate_db_after_corruption(self, exc):
-        """Replace the database only for genuine corruption, keeping the old files.
-
-        Transient errors (locked, read-only, disk full, I/O) are re-raised untouched: the data
-        on disk is intact, and deleting it is the one unrecoverable response.
-        """
-        db_path = os.fspath(self._db_path)
-        if db_path == ":memory:" or not is_corruption(exc):
-            self._close_failed_connection()
-            raise exc
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            except Exception:
-                pass
-            self._conn = None
-        quarantine_database(db_path, "History")
-        self._close_failed_connection()
-
-    def _open_connection(self):
-        """Open (or reopen) the persistent SQLite connection."""
-        db_path = os.fspath(self._db_path)
-        conn = sqlite3.connect(
-            db_path,
-            check_same_thread=False,
-            timeout=10,  # wait up to 10s for write lock (covers async prune contention)
-        )
-        try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.commit()
-        except BaseException as exc:
-            # A half-opened connection must not leak on a transient error ("database is
-            # locked"). On corruption, close it only after the files are quarantined: closing
-            # it first lets SQLite delete the -wal file the quarantine must keep (see
-            # _recreate_db_after_corruption).
-            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
-                self._failed_conn = conn
-            else:
-                conn.close()
-            raise
-        return conn
-
-    def _close_failed_connection(self):
-        conn = getattr(self, "_failed_conn", None)
-        self._failed_conn = None
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    def reinit_schema(self, migrate=True):
-        """Re-run schema creation and migrations on a fresh connection, then swap it in.
-
-        A backup restore can replace the database contents (possibly an older schema) under
-        the running service. The new connection is opened and initialised first; only then is
-        the old one closed, so a failure (raised to the caller) leaves the old one working.
-        ``migrate=False`` only reconnects: for a second store on an already migrated file.
-        """
-        with self._lock:
-            new = self._open_connection()
-            try:
-                if migrate:
-                    new.executescript(_SCHEMA)
-                    self._migrate_schema(new)
-                    new.commit()
-            except BaseException:
-                new.close()
-                raise
-            old, self._conn = self._conn, new
-            if old is not None:
-                with contextlib.suppress(Exception):
-                    old.close()
-
-    def _init_db(self):
-        try:
-            self._conn = self._open_connection()
-            self._conn.executescript(_SCHEMA)
-            self._migrate_schema(self._conn)
-        except sqlite3.DatabaseError as exc:
-            self._recreate_db_after_corruption(exc)
-            self._conn = self._open_connection()
-            self._conn.executescript(_SCHEMA)
-            self._migrate_schema(self._conn)
-
-    def _run_in_memory(self, exc):
-        """Keep ankerctl running when the database cannot be opened (BUG-21).
-
-        A read-only or full disk used to stop the MQTT service at startup, taking printer
-        control with it. History is kept in memory instead, and the file is left untouched.
-        """
-        self._close_failed_connection()
-        if self._conn is not None:
-            with contextlib.suppress(Exception):
-                self._conn.close()
-        self.degraded = str(exc)
-        log.error(
-            "Print history %s cannot be opened (%s): history is not being saved until ankerctl "
-            "restarts with a working database",
-            os.fspath(self._db_path), exc,
-        )
-        conn = sqlite3.connect(":memory:", check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.executescript(_SCHEMA)
-        self._migrate_schema(conn)
-        self._conn = conn
-
-    @contextlib.contextmanager
-    def _connect(self):
-        """Yield the persistent connection; auto-commits on clean exit, rolls back on exception.
-
-        Holds ``self._lock`` for the whole transaction.  The connection is shared
-        across threads (``check_same_thread=False``), so two threads inside one
-        implicit transaction corrupt it ("cannot start a transaction within a
-        transaction", "cannot commit - no transaction is active").  Taking the lock
-        here, instead of trusting every caller to, closes that race for the
-        background ``history-prune`` thread too.  It is an RLock, so callers that
-        already hold it are unaffected.
-        """
-        with self._lock:
-            conn = self._conn
-            if conn is None:
-                raise RuntimeError("History: database connection is closed")
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
 
     @contextlib.contextmanager
     def _read_snapshot(self, conn):
@@ -270,16 +163,6 @@ class PrintHistory:
         finally:
             if began and conn.in_transaction:
                 conn.commit()
-
-    def close(self):
-        """Close the persistent connection. Call from worker_stop / teardown."""
-        with self._lock:
-            if self._conn is not None:
-                try:
-                    self._conn.close()
-                except Exception:
-                    pass
-                self._conn = None
 
     def _migrate_schema(self, conn):
         """Upgrade schema using PRAGMA user_version as the version counter (M-6)."""
@@ -316,8 +199,7 @@ class PrintHistory:
                     "ON print_history(printer_index, status)"
                 )
                 conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_print_history_task_printer "
-                    "ON print_history(task_id, printer_index)"
+                    "CREATE INDEX IF NOT EXISTS idx_print_history_task_printer ON print_history(task_id, printer_index)"
                 )
 
             # Version 2 -> 3 (T-05.3-02): pages read in order from (printer_index, id) instead of
@@ -340,11 +222,11 @@ class PrintHistory:
         cols = "id, status, archive_relpath, archive_size, preview_url, printer_index"
         if self._printer_index is None:
             return conn.execute(
-                f"SELECT {cols} FROM print_history WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                f"SELECT {cols} FROM print_history WHERE task_id=? ORDER BY id DESC LIMIT 1",  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 (task_id,),
             ).fetchone()
         return conn.execute(
-            f"SELECT {cols} FROM print_history "
+            f"SELECT {cols} FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
             "WHERE task_id=? AND (printer_index=? OR printer_index IS NULL) "
             "ORDER BY CASE WHEN printer_index IS NULL THEN 1 ELSE 0 END, id DESC LIMIT 1",
             (task_id, self._printer_index),
@@ -372,24 +254,26 @@ class PrintHistory:
             self._prune_running.release()
 
     def _prune_locked(self):
-        with self._lock:
-            with self._connect() as conn:
-                if self._retention_days > 0:
-                    cutoff = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self._retention_days)).isoformat()
-                    # status filter: the shared DB means another printer's long-running
-                    # print may exceed retention age while still active — never prune it.
-                    conn.execute("DELETE FROM print_history WHERE started_at < ? AND status != 'started'", (cutoff,))
+        with self._lock, self._connect() as conn:
+            if self._retention_days > 0:
+                cutoff = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=self._retention_days)).isoformat()
+                # status filter: the shared DB means another printer's long-running
+                # print may exceed retention age while still active — never prune it.
+                conn.execute("DELETE FROM print_history WHERE started_at < ? AND status != 'started'", (cutoff,))
 
-                if self._max_entries > 0:
-                    # Keep the newest max_entries rows: everything below the max_entries-th
-                    # newest id goes (one index seek; NOT IN over a subquery scanned the table).
-                    # Fewer rows than that: the subquery is NULL and nothing is deleted.
-                    conn.execute("""
+            if self._max_entries > 0:
+                # Keep the newest max_entries rows: everything below the max_entries-th
+                # newest id goes (one index seek; NOT IN over a subquery scanned the table).
+                # Fewer rows than that: the subquery is NULL and nothing is deleted.
+                conn.execute(
+                    """
                         DELETE FROM print_history WHERE status != 'started' AND id < (
                             SELECT id FROM print_history ORDER BY id DESC LIMIT 1 OFFSET ?
                         )
-                    """, (self._max_entries - 1,))
-                self._delete_unreferenced_archives(conn)
+                    """,
+                    (self._max_entries - 1,),
+                )
+            self._delete_unreferenced_archives(conn)
 
     def _ensure_archive_dir(self):
         if not self._archive_dir:
@@ -408,7 +292,7 @@ class PrintHistory:
             safe = stem[: _ARCHIVE_NAME_MAX - len(ext)].rstrip(" .") + ext
         return safe or "upload.gcode"
 
-    def archive_upload(self, filename, data):
+    def archive_upload(self, filename: str | None, data: bytes) -> dict[str, Any] | None:
         archive_dir = self._ensure_archive_dir()
         if not archive_dir:
             return None
@@ -425,7 +309,7 @@ class PrintHistory:
             )
 
         safe_name = self._sanitize_archive_filename(filename)
-        stored_name = f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
+        stored_name = f"{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
         archive_path = os.path.join(archive_dir, stored_name)
         try:
             with open(archive_path, "wb") as fh:
@@ -491,6 +375,7 @@ class PrintHistory:
         Returns a dict mapping task_id → (archive_relpath, archive_size) for
         entries that lack an archive_relpath but have a matching row elsewhere.
         """
+
         # Collect task_ids of entries that need a fallback.
         # Works with both sqlite3.Row (index access) and plain dicts (.get).
         def _row_get(row, key, default=None):
@@ -512,7 +397,7 @@ class PrintHistory:
 
         placeholders = ",".join("?" * len(needs_fallback))
         rows = conn.execute(
-            "SELECT task_id, archive_relpath, archive_size, printer_index "
+            "SELECT task_id, archive_relpath, archive_size, printer_index "  # noqa: S608 -- fixed column lists and placeholders; values are bound
             f"FROM print_history WHERE task_id IN ({placeholders}) "
             "AND archive_relpath IS NOT NULL AND archive_relpath != '' "
             "ORDER BY CASE WHEN printer_index IS NULL THEN 1 ELSE 0 END, id DESC",
@@ -565,19 +450,16 @@ class PrintHistory:
         archive_dir = self._archive_dir
         if not archive_dir or not os.path.isdir(archive_dir):
             return
-        now_ts = datetime.now(timezone.utc).timestamp()
+        now_ts = datetime.now(UTC).timestamp()
         keep = {
             row[0]
             for row in conn.execute(
-                "SELECT DISTINCT archive_relpath FROM print_history WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
+                "SELECT DISTINCT archive_relpath FROM print_history "
+                "WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
             ).fetchall()
             if row[0]
         }
-        keep |= {
-            self._thumbnail_relpath(name)
-            for name in keep
-            if self._thumbnail_relpath(name)
-        }
+        keep |= {self._thumbnail_relpath(name) for name in keep if self._thumbnail_relpath(name)}
         for name in os.listdir(archive_dir):
             if name in keep:
                 continue
@@ -608,7 +490,14 @@ class PrintHistory:
                 except Exception as exc:
                     log.warning(f"History: could not delete archive file {path}: {exc}")
 
-    def record_start(self, filename, task_id=None, archive_relpath=None, archive_size=None, preview_url=None):
+    def record_start(
+        self,
+        filename: str | None,
+        task_id: str | int | None = None,
+        archive_relpath: str | None = None,
+        archive_size: int | None = None,
+        preview_url: str | None = None,
+    ) -> int | None:
         """Record a print start. Returns the row id.
 
         If an open 'started' entry exists with the same task_id, it is resumed.
@@ -623,141 +512,141 @@ class PrintHistory:
             log.debug(f"History: skipping placeholder filename {filename!r}")
             return None
 
-        with self._lock:
-            with self._connect() as conn:
-                # 1. Reuse existing entry for the same task_id. The printer can emit
-                # late duplicate updates for an already-finished job; task_id is the
-                # safest stable identity we have for deduplicating those.
-                if task_id:
-                    existing = self._select_existing_task_row(conn, task_id)
-                    if existing:
-                        self._update_row_printer_scope(conn, existing["id"])
-                        if archive_relpath or archive_size is not None or preview_url:
-                            if self._printer_index is None:
-                                conn.execute(
-                                    "UPDATE print_history "
-                                    "SET archive_relpath=COALESCE(archive_relpath, ?), "
-                                    "    archive_size=COALESCE(archive_size, ?), "
-                                    "    preview_url=COALESCE(preview_url, ?) "
-                                    "WHERE id=?",
-                                    (archive_relpath, archive_size, preview_url, existing["id"]),
-                                )
-                            else:
-                                conn.execute(
-                                    "UPDATE print_history "
-                                    "SET archive_relpath=COALESCE(archive_relpath, ?), "
-                                    "    archive_size=COALESCE(archive_size, ?), "
-                                    "    preview_url=COALESCE(preview_url, ?), "
-                                    "    printer_index=COALESCE(printer_index, ?) "
-                                    "WHERE id=?",
-                                    (archive_relpath, archive_size, preview_url, self._printer_index, existing["id"]),
-                                )
-                        if existing["status"] == "started":
-                            log.info(f"History: resuming entry id={existing['id']} for task_id={task_id}")
-                        else:
-                            log.info(
-                                "History: ignoring duplicate start for completed task_id=%s "
-                                "(existing id=%s status=%s)",
-                                task_id,
-                                existing["id"],
-                                existing["status"],
+        with self._lock, self._connect() as conn:
+            # 1. Reuse existing entry for the same task_id. The printer can emit
+            # late duplicate updates for an already-finished job; task_id is the
+            # safest stable identity we have for deduplicating those.
+            if task_id:
+                existing = self._select_existing_task_row(conn, task_id)
+                if existing:
+                    self._update_row_printer_scope(conn, existing["id"])
+                    if archive_relpath or archive_size is not None or preview_url:
+                        if self._printer_index is None:
+                            conn.execute(
+                                "UPDATE print_history "
+                                "SET archive_relpath=COALESCE(archive_relpath, ?), "
+                                "    archive_size=COALESCE(archive_size, ?), "
+                                "    preview_url=COALESCE(preview_url, ?) "
+                                "WHERE id=?",
+                                (archive_relpath, archive_size, preview_url, existing["id"]),
                             )
-                        return existing["id"]
-
-                # Fallback: Resume via filename if no task_id or legacy (only if same filename)
-                # This is risky if job restarts, but we prefer task_id now.
-                # If we have task_id, we trust it above filename.
-                
-                # 2. Close any *other* open entries (orphans)
-                # If we reached here, we are starting a NEW print session.
-                orp_sql = "SELECT id, started_at FROM print_history WHERE status='started'"
-                orp_params = ()
-                if self._printer_index is not None:
-                    orp_sql += " AND printer_index=?"
-                    orp_params = (self._printer_index,)
-                orphans = conn.execute(orp_sql, orp_params).fetchall()
-                
-                if orphans:
-                    now = datetime.now(timezone.utc).replace(tzinfo=None)
-                    for row in orphans:
-                        # Optional: If we match via filename here? No, let's strictly rely on task_id for resume if possible.
-                        # If task_id was NOT provided, maybe we fall back to filename matching?
-                        # But caller (mqtt) usually provides task_id now.
-                        
-                        duration = _elapsed_seconds(row["started_at"], now)
-                        conn.execute(
-                            "UPDATE print_history SET status='interrupted', finished_at=?,"
-                            " duration_sec=? WHERE id=?",
-                            (now.isoformat(), duration, row["id"]),
+                        else:
+                            conn.execute(
+                                "UPDATE print_history "
+                                "SET archive_relpath=COALESCE(archive_relpath, ?), "
+                                "    archive_size=COALESCE(archive_size, ?), "
+                                "    preview_url=COALESCE(preview_url, ?), "
+                                "    printer_index=COALESCE(printer_index, ?) "
+                                "WHERE id=?",
+                                (archive_relpath, archive_size, preview_url, self._printer_index, existing["id"]),
+                            )
+                    if existing["status"] == "started":
+                        log.info(f"History: resuming entry id={existing['id']} for task_id={task_id}")
+                    else:
+                        log.info(
+                            "History: ignoring duplicate start for completed task_id=%s (existing id=%s status=%s)",
+                            task_id,
+                            existing["id"],
+                            existing["status"],
                         )
-                    log.info(f"History: marked {len(orphans)} orphaned entries as 'interrupted' before new print")
+                    return existing["id"]
 
-                # 3. Create new entry
-                cur = conn.execute(
-                    "INSERT INTO print_history "
-                    "(filename, printer_index, status, started_at, task_id, archive_relpath, archive_size, preview_url) "
-                    "VALUES (?, ?, 'started', ?, ?, ?, ?, ?)",
-                    (
-                        filename,
-                        self._printer_index,
-                        datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
-                        task_id,
-                        archive_relpath,
-                        archive_size,
-                        preview_url,
+            # Fallback: Resume via filename if no task_id or legacy (only if same filename)
+            # This is risky if job restarts, but we prefer task_id now.
+            # If we have task_id, we trust it above filename.
+
+            # 2. Close any *other* open entries (orphans)
+            # If we reached here, we are starting a NEW print session.
+            orp_sql = "SELECT id, started_at FROM print_history WHERE status='started'"
+            orp_params: tuple[int, ...] = ()
+            if self._printer_index is not None:
+                orp_sql += " AND printer_index=?"
+                orp_params = (self._printer_index,)
+            orphans = conn.execute(orp_sql, orp_params).fetchall()
+
+            if orphans:
+                now = datetime.now(UTC).replace(tzinfo=None)
+                for row in orphans:
+                    # Optional: If we match via filename here? No, let's strictly rely on task_id for resume
+                    # if possible.
+                    # If task_id was NOT provided, maybe we fall back to filename matching?
+                    # But caller (mqtt) usually provides task_id now.
+
+                    duration = _elapsed_seconds(row["started_at"], now)
+                    conn.execute(
+                        "UPDATE print_history SET status='interrupted', finished_at=?, duration_sec=? WHERE id=?",
+                        (now.isoformat(), duration, row["id"]),
                     )
-                )
-                row_id = cur.lastrowid
+                log.info(f"History: marked {len(orphans)} orphaned entries as 'interrupted' before new print")
+
+            # 3. Create new entry
+            cur = conn.execute(
+                "INSERT INTO print_history "
+                "(filename, printer_index, status, started_at, task_id, archive_relpath, archive_size, preview_url) "
+                "VALUES (?, ?, 'started', ?, ?, ?, ?, ?)",
+                (
+                    filename,
+                    self._printer_index,
+                    datetime.now(UTC).replace(tzinfo=None).isoformat(),
+                    task_id,
+                    archive_relpath,
+                    archive_size,
+                    preview_url,
+                ),
+            )
+            row_id = cur.lastrowid
         # M-4: start prune AFTER the transaction commits to avoid write-lock contention
         threading.Thread(target=self._prune, daemon=True, name="history-prune").start()
         return row_id
 
-
-    def record_finish(self, filename=None, progress=100, task_id=None):
+    def record_finish(
+        self, filename: str | None = None, progress: int | float = 100, task_id: str | int | None = None
+    ) -> None:
         """Mark the most recent matching print as finished."""
-        with self._lock:
-            with self._connect() as conn:
-                row = self._find_active(conn, filename, task_id)
-                if not row:
-                    log.debug("No active print to finish")
-                    return
-                now = datetime.now(timezone.utc).replace(tzinfo=None)
-                duration = _elapsed_seconds(row["started_at"], now)
-                if self._printer_index is None:
-                    conn.execute(
-                        "UPDATE print_history SET status='finished', finished_at=?, duration_sec=?, progress=? WHERE id=?",
-                        (now.isoformat(), duration, progress, row["id"])
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE print_history "
-                        "SET status='finished', finished_at=?, duration_sec=?, progress=?, "
-                        "printer_index=COALESCE(printer_index, ?) WHERE id=?",
-                        (now.isoformat(), duration, progress, self._printer_index, row["id"])
-                    )
+        with self._lock, self._connect() as conn:
+            row = self._find_active(conn, filename, task_id)
+            if not row:
+                log.debug("No active print to finish")
+                return
+            now = datetime.now(UTC).replace(tzinfo=None)
+            duration = _elapsed_seconds(row["started_at"], now)
+            if self._printer_index is None:
+                conn.execute(
+                    "UPDATE print_history SET status='finished', finished_at=?, duration_sec=?, progress=? WHERE id=?",
+                    (now.isoformat(), duration, progress, row["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE print_history "
+                    "SET status='finished', finished_at=?, duration_sec=?, progress=?, "
+                    "printer_index=COALESCE(printer_index, ?) WHERE id=?",
+                    (now.isoformat(), duration, progress, self._printer_index, row["id"]),
+                )
 
-    def record_fail(self, filename=None, reason=None, task_id=None):
+    def record_fail(
+        self, filename: str | None = None, reason: str | None = None, task_id: str | int | None = None
+    ) -> None:
         """Mark the most recent matching print as failed."""
-        with self._lock:
-            with self._connect() as conn:
-                row = self._find_active(conn, filename, task_id)
-                if not row:
-                    log.debug("No active print to fail")
-                    return
-                now = datetime.now(timezone.utc).replace(tzinfo=None)
-                duration = _elapsed_seconds(row["started_at"], now)
-                if self._printer_index is None:
-                    conn.execute(
-                        "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? WHERE id=?",
-                        (now.isoformat(), duration, reason, row["id"])
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE print_history "
-                        "SET status='failed', finished_at=?, duration_sec=?, failure_reason=?, "
-                        "printer_index=COALESCE(printer_index, ?) WHERE id=?",
-                        (now.isoformat(), duration, reason, self._printer_index, row["id"])
-                    )
+        with self._lock, self._connect() as conn:
+            row = self._find_active(conn, filename, task_id)
+            if not row:
+                log.debug("No active print to fail")
+                return
+            now = datetime.now(UTC).replace(tzinfo=None)
+            duration = _elapsed_seconds(row["started_at"], now)
+            if self._printer_index is None:
+                conn.execute(
+                    "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? "
+                    "WHERE id=?",
+                    (now.isoformat(), duration, reason, row["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE print_history "
+                    "SET status='failed', finished_at=?, duration_sec=?, failure_reason=?, "
+                    "printer_index=COALESCE(printer_index, ?) WHERE id=?",
+                    (now.isoformat(), duration, reason, self._printer_index, row["id"]),
+                )
 
     def _find_active(self, conn, filename=None, task_id=None):
         """Find the most recent active print, optionally matching task_id or filename."""
@@ -808,8 +697,7 @@ class PrintHistory:
         # 1. Try task_id match (strongest)
         if task_id:
             row = conn.execute(
-                "SELECT * FROM print_history WHERE status='started' AND task_id=?",
-                (task_id,)
+                "SELECT * FROM print_history WHERE status='started' AND task_id=?", (task_id,)
             ).fetchone()
             if row:
                 return row
@@ -818,17 +706,15 @@ class PrintHistory:
         if filename:
             row = conn.execute(
                 "SELECT * FROM print_history WHERE status='started' AND filename=? ORDER BY id DESC LIMIT 1",
-                (filename,)
+                (filename,),
             ).fetchone()
             if row:
                 return row
 
         # 3. Fallback: Any active print (weakest)
-        return conn.execute(
-            "SELECT * FROM print_history WHERE status='started' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
+        return conn.execute("SELECT * FROM print_history WHERE status='started' ORDER BY id DESC LIMIT 1").fetchone()
 
-    def init_schema(self):
+    def init_schema(self) -> None:
         """Backward-compatible alias used by older tests and callers.
 
         _init_db() opens a new connection. The old one is closed only once the new one is set
@@ -850,24 +736,23 @@ class PrintHistory:
             if old is not None and old is not self._conn:
                 old.close()
 
-    def get_history(self, limit=50, offset=0, printer_index=None):
+    def get_history(self, limit: int = 50, offset: int = 0, printer_index: int | None = None) -> list[dict[str, Any]]:
         """Return recent print history as list of dicts.
 
         Pass printer_index to restrict to one printer while still including
         legacy rows that predate the printer_index column. None returns all.
         """
-        with self._lock:
-            with self._connect() as conn, self._read_snapshot(conn):
-                if printer_index is None:
-                    rows = conn.execute(
-                        f"SELECT {_HISTORY_SELECT} FROM print_history ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
-                        (limit, offset),
-                    ).fetchall()
-                else:
-                    rows = self._scoped_page(conn, int(printer_index), limit, offset)
-                # K-5: one batch query for archive fallbacks instead of N+1 per row
-                fallbacks = self._batch_archive_fallbacks(conn, rows)
-                return [self._decorate_entry(r, conn=conn, _archive_fallbacks=fallbacks) for r in rows]
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            if printer_index is None:
+                rows = conn.execute(
+                    f"SELECT {_HISTORY_SELECT} FROM print_history ORDER BY id DESC LIMIT ? OFFSET ?",  # noqa: S608
+                    (limit, offset),
+                ).fetchall()
+            else:
+                rows = self._scoped_page(conn, int(printer_index), limit, offset)
+            # K-5: one batch query for archive fallbacks instead of N+1 per row
+            fallbacks = self._batch_archive_fallbacks(conn, rows)
+            return [self._decorate_entry(r, conn=conn, _archive_fallbacks=fallbacks) for r in rows]
 
     # _HISTORY_SELECT is a fixed column list; every value is a bound parameter.
     _SCOPED_PAGE = (
@@ -903,18 +788,17 @@ class PrintHistory:
             rows += conn.execute(self._LEGACY_PAGE, (limit - len(rows), legacy_offset)).fetchall()
         return rows
 
-    def get_entry(self, entry_id):
-        with self._lock:
-            with self._connect() as conn:
-                row = conn.execute(
-                    f"SELECT {_HISTORY_SELECT} FROM print_history WHERE id=?",
-                    (int(entry_id),),
-                ).fetchone()
-                if not row:
-                    return None
-                return self._decorate_entry(row, conn=conn)
+    def get_entry(self, entry_id: int) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                f"SELECT {_HISTORY_SELECT} FROM print_history WHERE id=?",  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                (int(entry_id),),
+            ).fetchone()
+            if not row:
+                return None
+            return self._decorate_entry(row, conn=conn)
 
-    def get_archive_path(self, entry_id):
+    def get_archive_path(self, entry_id: int) -> str | None:
         entry = self.get_entry(entry_id)
         if not entry:
             return None
@@ -923,7 +807,7 @@ class PrintHistory:
             return None
         return archive_path
 
-    def get_thumbnail_path(self, entry_id):
+    def get_thumbnail_path(self, entry_id: int) -> str | None:
         entry = self.get_entry(entry_id)
         if not entry:
             return None
@@ -932,46 +816,46 @@ class PrintHistory:
             return None
         return thumbnail_path
 
-    def update_preview_url(self, preview_url, filename=None, task_id=None):
+    def update_preview_url(
+        self, preview_url: str | None, filename: str | None = None, task_id: str | int | None = None
+    ) -> bool:
         if not preview_url:
             return False
-        with self._lock:
-            with self._connect() as conn:
-                row = self._find_active(conn, filename, task_id)
-                if not row:
-                    return False
-                if self._printer_index is None:
-                    conn.execute(
-                        "UPDATE print_history SET preview_url=? WHERE id=?",
-                        (preview_url, row["id"]),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE print_history SET preview_url=?, printer_index=COALESCE(printer_index, ?) WHERE id=?",
-                        (preview_url, self._printer_index, row["id"]),
-                    )
-                return True
+        with self._lock, self._connect() as conn:
+            row = self._find_active(conn, filename, task_id)
+            if not row:
+                return False
+            if self._printer_index is None:
+                conn.execute(
+                    "UPDATE print_history SET preview_url=? WHERE id=?",
+                    (preview_url, row["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE print_history SET preview_url=?, printer_index=COALESCE(printer_index, ?) WHERE id=?",
+                    (preview_url, self._printer_index, row["id"]),
+                )
+            return True
 
-    def list_entries(self, limit=50, offset=0):
+    def list_entries(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         """Backward-compatible alias for get_history()."""
         return self.get_history(limit=limit, offset=offset)
 
-    def get_count(self, printer_index=None):
+    def get_count(self, printer_index: int | None = None) -> int:
         """Return total number of entries.
 
         Pass printer_index to filter by printer while still counting legacy
         rows that have no printer_index.
         """
-        with self._lock:
-            with self._connect() as conn, self._read_snapshot(conn):
-                if printer_index is None:
-                    return conn.execute("SELECT COUNT(*) FROM print_history").fetchone()[0]
-                # Two index counts instead of an OR across the index.
-                scoped = conn.execute(self._SCOPED_COUNT, (int(printer_index),)).fetchone()[0]
-                legacy = conn.execute(self._LEGACY_COUNT).fetchone()[0]
-                return scoped + legacy
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            if printer_index is None:
+                return conn.execute("SELECT COUNT(*) FROM print_history").fetchone()[0]
+            # Two index counts instead of an OR across the index.
+            scoped = conn.execute(self._SCOPED_COUNT, (int(printer_index),)).fetchone()[0]
+            legacy = conn.execute(self._LEGACY_COUNT).fetchone()[0]
+            return scoped + legacy
 
-    def delete_entries(self, entry_ids):
+    def delete_entries(self, entry_ids: Iterable[Any] | None) -> int:
         ids = []
         for entry_id in entry_ids or []:
             try:
@@ -985,39 +869,38 @@ class PrintHistory:
             return 0
 
         placeholders = ",".join("?" for _ in ids)
-        with self._lock:
-            with self._connect() as conn:
-                archive_relpaths = [
+        with self._lock, self._connect() as conn:
+            archive_relpaths = [
+                row[0]
+                for row in conn.execute(
+                    f"SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                    f"WHERE id IN ({placeholders}) AND archive_relpath IS NOT NULL AND archive_relpath != ''",
+                    tuple(ids),
+                ).fetchall()
+                if row[0]
+            ]
+            cursor = conn.execute(
+                f"DELETE FROM print_history WHERE id IN ({placeholders})",  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                tuple(ids),
+            )
+            deleted = cursor.rowcount or 0
+            if archive_relpaths:
+                still_referenced = {
                     row[0]
                     for row in conn.execute(
-                        f"SELECT DISTINCT archive_relpath FROM print_history "
-                        f"WHERE id IN ({placeholders}) AND archive_relpath IS NOT NULL AND archive_relpath != ''",
-                        tuple(ids),
+                        "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                        f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
+                        tuple(archive_relpaths),
                     ).fetchall()
                     if row[0]
-                ]
-                cursor = conn.execute(
-                    f"DELETE FROM print_history WHERE id IN ({placeholders})",
-                    tuple(ids),
+                }
+                self._delete_archive_relpaths(
+                    [relpath for relpath in archive_relpaths if relpath not in still_referenced]
                 )
-                deleted = cursor.rowcount or 0
-                if archive_relpaths:
-                    still_referenced = {
-                        row[0]
-                        for row in conn.execute(
-                            "SELECT DISTINCT archive_relpath FROM print_history "
-                            f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
-                            tuple(archive_relpaths),
-                        ).fetchall()
-                        if row[0]
-                    }
-                    self._delete_archive_relpaths(
-                        [relpath for relpath in archive_relpaths if relpath not in still_referenced]
-                    )
-                self._delete_unreferenced_archives(conn)
-                if deleted:
-                    log.info("History: deleted %d selected entr%s", deleted, "y" if deleted == 1 else "ies")
-                return deleted
+            self._delete_unreferenced_archives(conn)
+            if deleted:
+                log.info("History: deleted %d selected entr%s", deleted, "y" if deleted == 1 else "ies")
+            return deleted
 
     def _has_active_entry_locked(self, conn, printer_index=None):
         sql = "SELECT 1 FROM print_history WHERE status='started'"
@@ -1027,64 +910,62 @@ class PrintHistory:
             params = (int(printer_index),)
         return conn.execute(sql + " LIMIT 1", params).fetchone() is not None
 
-    def has_active_entry(self, printer_index=None):
+    def has_active_entry(self, printer_index: int | None = None) -> bool:
         """Return True if an in-progress (status='started') entry exists.
 
         When printer_index is provided, only that printer's rows are checked.
         """
-        with self._lock:
-            with self._connect() as conn:
-                return self._has_active_entry_locked(conn, printer_index)
+        with self._lock, self._connect() as conn:
+            return self._has_active_entry_locked(conn, printer_index)
 
-    def clear(self, printer_index=None):
+    def clear(self, printer_index: int | None = None) -> None:
         """Delete history entries.
 
         When printer_index is provided, only rows for that printer are removed.
         Legacy rows with NULL printer_index are preserved. In-progress entries
         (status='started') and their archived files are never deleted.
         """
-        with self._lock:
-            with self._connect() as conn:
-                delete_archive_dir = False
-                # Fast path: nothing is printing anywhere, so wipe table + archive dir.
-                if printer_index is None and not self._has_active_entry_locked(conn):
-                    conn.execute("DELETE FROM print_history")
-                    log.info("Print history cleared")
-                    delete_archive_dir = True
+        with self._lock, self._connect() as conn:
+            delete_archive_dir = False
+            # Fast path: nothing is printing anywhere, so wipe table + archive dir.
+            if printer_index is None and not self._has_active_entry_locked(conn):
+                conn.execute("DELETE FROM print_history")
+                log.info("Print history cleared")
+                delete_archive_dir = True
+            else:
+                if printer_index is None:
+                    where = "status != 'started'"
+                    params: tuple[int, ...] = ()
                 else:
-                    if printer_index is None:
-                        where = "status != 'started'"
-                        params = ()
-                    else:
-                        where = "printer_index=? AND status != 'started'"
-                        params = (int(printer_index),)
-                    archive_relpaths = [
+                    where = "printer_index=? AND status != 'started'"
+                    params = (int(printer_index),)
+                archive_relpaths = [
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                        f"WHERE {where} AND archive_relpath IS NOT NULL AND archive_relpath != ''",
+                        params,
+                    ).fetchall()
+                    if row[0]
+                ]
+                conn.execute(f"DELETE FROM print_history WHERE {where}", params)  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                if archive_relpaths:
+                    still_referenced = {
                         row[0]
                         for row in conn.execute(
-                            "SELECT DISTINCT archive_relpath FROM print_history "
-                            f"WHERE {where} AND archive_relpath IS NOT NULL AND archive_relpath != ''",
-                            params,
+                            "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
+                            f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
+                            tuple(archive_relpaths),
                         ).fetchall()
                         if row[0]
-                    ]
-                    conn.execute(f"DELETE FROM print_history WHERE {where}", params)
-                    if archive_relpaths:
-                        still_referenced = {
-                            row[0]
-                            for row in conn.execute(
-                                "SELECT DISTINCT archive_relpath FROM print_history "
-                                f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
-                                tuple(archive_relpaths),
-                            ).fetchall()
-                            if row[0]
-                        }
-                        self._delete_archive_relpaths(
-                            [relpath for relpath in archive_relpaths if relpath not in still_referenced]
-                        )
-                    self._delete_unreferenced_archives(conn)
-                    if printer_index is None:
-                        log.info("Print history cleared (in-progress entries preserved)")
-                    else:
-                        log.info("Print history cleared for printer %d", int(printer_index))
+                    }
+                    self._delete_archive_relpaths(
+                        [relpath for relpath in archive_relpaths if relpath not in still_referenced]
+                    )
+                self._delete_unreferenced_archives(conn)
+                if printer_index is None:
+                    log.info("Print history cleared (in-progress entries preserved)")
+                else:
+                    log.info("Print history cleared for printer %d", int(printer_index))
         if delete_archive_dir and self._archive_dir and os.path.isdir(self._archive_dir):
             shutil.rmtree(self._archive_dir, ignore_errors=True)

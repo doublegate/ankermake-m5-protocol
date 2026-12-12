@@ -1,8 +1,11 @@
+import contextlib
 import os
 import queue
 import subprocess
 import tempfile
 import threading
+from collections.abc import Callable, Hashable, Iterator, Mapping
+from typing import Any
 
 import cli.model
 
@@ -10,7 +13,8 @@ import cli.model
 def _scrub_url_credentials(text):
     """Remove embedded credentials from URLs in ffmpeg error output."""
     import re
-    return re.sub(r'([a-z]+://)([^:@/\s]+:[^@/\s]+@)', r'\1***@', text)
+
+    return re.sub(r"([a-z]+://)([^:@/\s]+:[^@/\s]+@)", r"\1***@", text)
 
 
 CAMERA_SOURCE_PRINTER = "printer"
@@ -31,7 +35,7 @@ class CameraCaptureError(RuntimeError):
     pass
 
 
-def _validate_camera_url(url: str, field_name: str) -> None:
+def _validate_camera_url(url: str | None, field_name: str) -> None:
     if not url:
         return
     from urllib.parse import urlparse
@@ -49,7 +53,7 @@ def _validate_camera_url(url: str, field_name: str) -> None:
         raise ValueError(f"{field_name}: {exc}") from exc
 
 
-def default_camera_settings():
+def default_camera_settings() -> dict[str, Any]:
     return {
         "source": CAMERA_SOURCE_PRINTER,
         "external": {
@@ -64,13 +68,13 @@ def default_camera_settings():
     }
 
 
-def normalize_integration_settings(data):
+def normalize_integration_settings(data: object) -> dict[str, bool]:
     if not isinstance(data, dict):
         data = {}
     return {"enabled": bool(data.get("enabled"))}
 
 
-def printer_supports_camera(printer_or_model):
+def printer_supports_camera(printer_or_model: object) -> bool:
     model = getattr(printer_or_model, "model", printer_or_model)
     if not model:
         return False
@@ -93,7 +97,7 @@ def _normalize_refresh_sec(value):
     return max(1, min(refresh_sec, 30))
 
 
-def normalize_external_camera_settings(data):
+def normalize_external_camera_settings(data: object) -> dict[str, Any]:
     merged = cli.model.merge_dict_defaults(data, default_camera_settings()["external"])
     return {
         "name": str(merged.get("name") or "").strip(),
@@ -110,7 +114,9 @@ def _printer_from_config(cfg, printer_index):
     return printers[printer_index]
 
 
-def resolve_camera_settings(cfg, printer_index=0, source_override=None):
+def resolve_camera_settings(
+    cfg: cli.model.Config | None, printer_index: int = 0, source_override: str | None = None
+) -> dict[str, Any]:
     printer = _printer_from_config(cfg, printer_index)
     printer_name = getattr(printer, "name", None)
     printer_sn = getattr(printer, "sn", None)
@@ -134,9 +140,9 @@ def resolve_camera_settings(cfg, printer_index=0, source_override=None):
     effective_source = None
     if source == CAMERA_SOURCE_PRINTER and printer_supported:
         effective_source = CAMERA_SOURCE_PRINTER
-    elif source == CAMERA_SOURCE_EXTERNAL and external_configured:
-        effective_source = CAMERA_SOURCE_EXTERNAL
-    elif source == CAMERA_SOURCE_PRINTER and not printer_supported and external_configured:
+    elif (source == CAMERA_SOURCE_EXTERNAL and external_configured) or (
+        source == CAMERA_SOURCE_PRINTER and not printer_supported and external_configured
+    ):
         effective_source = CAMERA_SOURCE_EXTERNAL
 
     if effective_source == CAMERA_SOURCE_PRINTER:
@@ -146,7 +152,11 @@ def resolve_camera_settings(cfg, printer_index=0, source_override=None):
     elif not printer_supported and not external_configured:
         detail = "This printer does not expose a built-in camera. Configure an external feed in Setup -> Camera."
     elif effective_source == CAMERA_SOURCE_EXTERNAL:
-        detail = "Using external camera live stream." if external["stream_url"] else "Using external camera snapshot preview."
+        detail = (
+            "Using external camera live stream."
+            if external["stream_url"]
+            else "Using external camera snapshot preview."
+        )
     else:
         detail = "No camera source is ready yet."
 
@@ -168,7 +178,7 @@ def resolve_camera_settings(cfg, printer_index=0, source_override=None):
     }
 
 
-def update_camera_settings(cfg, printer_index, payload):
+def update_camera_settings(cfg: cli.model.Config, printer_index: int, payload: object) -> dict[str, Any]:
     if not isinstance(payload, dict):
         payload = {}
 
@@ -182,7 +192,7 @@ def update_camera_settings(cfg, printer_index, payload):
     merged_external = normalize_external_camera_settings(
         cli.model.merge_dict_defaults(
             external_payload if isinstance(external_payload, dict) else {},
-            current.get("external"),
+            current.get("external"),  # type: ignore[arg-type]  # resolve_camera_settings always sets it
         )
     )
     _validate_camera_url(merged_external.get("stream_url"), "stream_url")
@@ -210,7 +220,7 @@ def update_camera_settings(cfg, printer_index, payload):
     return resolve_camera_settings(cfg, printer_index)
 
 
-def runtime_camera_state(camera_settings):
+def runtime_camera_state(camera_settings: Mapping[str, Any]) -> dict[str, Any]:
     external = camera_settings.get("external") or {}
     stream_url = str(external.get("stream_url") or "")
     return {
@@ -226,17 +236,27 @@ def runtime_camera_state(camera_settings):
     }
 
 
-def create_temp_snapshot_file():
-    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-    temp_path = temp_file.name
-    temp_file.close()
-    return temp_path
+def mjpeg_part(frame: bytes) -> bytes:
+    """One JPEG as a part of a ``multipart/x-mixed-replace; boundary=frame`` stream."""
+    return (
+        b"--frame\r\n"
+        b"Content-Type: image/jpeg\r\n"
+        b"Cache-Control: no-store\r\n"
+        b"Content-Length: " + str(len(frame)).encode("ascii") + b"\r\n\r\n" + frame + b"\r\n"
+    )
 
 
-def build_printer_video_url(host, port, *, for_timelapse=False, printer_index=None):
+def create_temp_snapshot_file() -> str:
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
+        return temp_file.name
+
+
+def build_printer_video_url(
+    host: str, port: int | str, *, for_timelapse: bool = False, printer_index: int | None = None
+) -> str:
     """URL of the local /video stream for internal ffmpeg readers.
 
-    It never carries the API key: callers authenticate with ``web._internal_video_header()``
+    It never carries the API key: callers authenticate with ``web.auth._internal_video_header()``
     in ffmpeg's ``-headers``, so the key cannot appear in a process's argv (SEC-08).
     """
     url = f"http://{host}:{port}/video"
@@ -260,7 +280,9 @@ def _scale_filter(scale):
     )
 
 
-def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_args=None, format_hint=None, scale=None):
+def _run_ffmpeg_snapshot(
+    ffmpeg_path, input_url, output_path, *, timeout, input_args=None, format_hint=None, scale=None
+):
     attempts = []
     if format_hint:
         attempts.append(["-f", format_hint])
@@ -280,20 +302,17 @@ def _run_ffmpeg_snapshot(ffmpeg_path, input_url, output_path, *, timeout, input_
         if scale_filter:
             cmd.extend(["-vf", scale_filter])
         cmd.append(output_path)
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=timeout,
         )
         if result.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
             return
         last_stderr = result.stderr.decode("utf-8", errors="replace").strip()
 
-    try:
+    with contextlib.suppress(OSError):
         os.remove(output_path)
-    except OSError:
-        pass
     raise CameraCaptureError(_scrub_url_credentials(last_stderr) or "Snapshot capture failed")
 
 
@@ -309,7 +328,7 @@ def _external_input_url(camera_settings):
     return external.get("snapshot_url") or external.get("stream_url") or ""
 
 
-def external_stream_url(camera_settings):
+def external_stream_url(camera_settings: Mapping[str, Any] | None) -> str:
     external = (camera_settings or {}).get("external") or {}
     return str(external.get("stream_url") or "").strip()
 
@@ -329,7 +348,9 @@ def _mjpeg_filter(scale):
     return ",".join(filters) if filters else None
 
 
-def open_external_mjpeg_stream(ffmpeg_path, input_url, *, scale=None):
+def open_external_mjpeg_stream(
+    ffmpeg_path: str, input_url: str | None, *, scale: tuple[int, int] | None = None
+) -> subprocess.Popen[bytes]:
     input_url = str(input_url or "").strip()
     if not input_url:
         raise CameraCaptureError("External camera live preview requires a stream URL.")
@@ -351,7 +372,7 @@ def open_external_mjpeg_stream(ffmpeg_path, input_url, *, scale=None):
     cmd.extend(["-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "5", "pipe:1"])
 
     try:
-        return subprocess.Popen(
+        return subprocess.Popen(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -361,25 +382,43 @@ def open_external_mjpeg_stream(ffmpeg_path, input_url, *, scale=None):
         raise CameraCaptureError(f"External camera stream could not start ffmpeg: {exc}") from exc
 
 
-def open_printer_mjpeg_stream(ffmpeg_path, video_url, *, fps=5, scale=None, quality=5, extra_headers: str | None = None):
+def open_printer_mjpeg_stream(
+    ffmpeg_path: str,
+    video_url: str,
+    *,
+    fps: int = 5,
+    scale: tuple[int, int] | None = None,
+    quality: int = 5,
+    extra_headers: str | None = None,
+) -> subprocess.Popen[bytes]:
     """Open an MJPEG stream by transcoding the printer's raw H.264 /video endpoint."""
     cmd = [
-        ffmpeg_path, "-loglevel", "error", "-nostdin",
-        "-f", "h264",
+        ffmpeg_path,
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-f",
+        "h264",
     ]
     if extra_headers:
         cmd.extend(["-headers", extra_headers])
-    cmd.extend([
-        "-i", video_url,
-        "-an", "-sn", "-dn",
-        "-r", str(fps),
-    ])
+    cmd.extend(
+        [
+            "-i",
+            video_url,
+            "-an",
+            "-sn",
+            "-dn",
+            "-r",
+            str(fps),
+        ]
+    )
     vf = _mjpeg_filter(scale)
     if vf:
         cmd.extend(["-vf", vf])
     cmd.extend(["-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", str(quality), "pipe:1"])
     try:
-        return subprocess.Popen(
+        return subprocess.Popen(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -389,12 +428,19 @@ def open_printer_mjpeg_stream(ffmpeg_path, video_url, *, fps=5, scale=None, qual
         raise CameraCaptureError(f"Printer MJPEG stream could not start ffmpeg: {exc}") from exc
 
 
-def iter_mjpeg_frames(proc, *, chunk_size=8192, max_buffer=4 * 1024 * 1024, stale_timeout=_MJPEG_STALE_READ_TIMEOUT_SEC):
+def iter_mjpeg_frames(
+    proc: subprocess.Popen[bytes],
+    *,
+    chunk_size: int = 8192,
+    max_buffer: int = 4 * 1024 * 1024,
+    stale_timeout: float = _MJPEG_STALE_READ_TIMEOUT_SEC,
+) -> Iterator[bytes]:
     stdout = getattr(proc, "stdout", None)
     if stdout is None:
         return
 
-    chunks = queue.Queue(maxsize=_MJPEG_READER_QUEUE_SIZE)
+    # bytes chunks, then an Exception and/or the _MJPEG_READ_DONE sentinel.
+    chunks: queue.Queue[Any] = queue.Queue(maxsize=_MJPEG_READER_QUEUE_SIZE)
 
     def _reader():
         try:
@@ -410,15 +456,11 @@ def iter_mjpeg_frames(proc, *, chunk_size=8192, max_buffer=4 * 1024 * 1024, stal
                 if not chunk:
                     break
         except Exception as exc:
-            try:
+            with contextlib.suppress(queue.Full):
                 chunks.put(exc, timeout=0.5)
-            except queue.Full:
-                pass
         finally:
-            try:
+            with contextlib.suppress(queue.Full):
                 chunks.put(_MJPEG_READ_DONE, timeout=0.5)
-            except queue.Full:
-                pass
 
     threading.Thread(target=_reader, daemon=True, name="external-mjpeg-reader").start()
 
@@ -455,12 +497,12 @@ def iter_mjpeg_frames(proc, *, chunk_size=8192, max_buffer=4 * 1024 * 1024, stal
                     # the partial frame instead of buffering without bound.
                     buffer.clear()
                 break
-            frame = bytes(buffer[start:end + 2])
-            del buffer[:end + 2]
+            frame = bytes(buffer[start : end + 2])
+            del buffer[: end + 2]
             yield frame
 
 
-def stop_external_mjpeg_stream(proc):
+def stop_external_mjpeg_stream(proc: subprocess.Popen[bytes] | None) -> None:
     if not proc:
         return
     try:
@@ -477,10 +519,8 @@ def stop_external_mjpeg_stream(proc):
     finally:
         stdout = getattr(proc, "stdout", None)
         if stdout is not None:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 stdout.close()
-            except (OSError, ValueError):
-                pass
 
 
 # Shared MJPEG streams (T-05.4-02): one ffmpeg transcode per camera stream configuration, fanned
@@ -551,19 +591,19 @@ class _SharedMjpegStream:
 class MjpegSubscription:
     """A viewer's handle: iterate frames(); release() (idempotent) when the response closes."""
 
-    def __init__(self, registry, stream):
+    def __init__(self, registry: "MjpegShareRegistry", stream: _SharedMjpegStream) -> None:
         self._registry = registry
         self._stream = stream
         self._released = False
         self._lock = threading.Lock()
 
-    def frames(self):
+    def frames(self) -> Iterator[bytes]:
         try:
             yield from self._stream.frames()
         finally:
             self.release()
 
-    def release(self):
+    def release(self) -> None:
         with self._lock:
             if self._released:
                 return
@@ -572,13 +612,15 @@ class MjpegSubscription:
 
 
 class MjpegShareRegistry:
-    def __init__(self, *, grace=_MJPEG_SHARE_GRACE_SEC, frame_timeout=_MJPEG_STALE_READ_TIMEOUT_SEC):
+    def __init__(
+        self, *, grace: float = _MJPEG_SHARE_GRACE_SEC, frame_timeout: float = _MJPEG_STALE_READ_TIMEOUT_SEC
+    ) -> None:
         self._lock = threading.Lock()
-        self._streams = {}
+        self._streams: dict[Hashable, _SharedMjpegStream] = {}
         self._grace = grace
         self._frame_timeout = frame_timeout
 
-    def acquire(self, key, opener):
+    def acquire(self, key: Hashable, opener: Callable[[], subprocess.Popen[bytes]]) -> MjpegSubscription:
         """Subscribe to the stream for `key`, starting it with opener() (which returns an ffmpeg
         Popen and may raise CameraCaptureError) if none is running."""
         with self._lock:
@@ -617,7 +659,7 @@ class MjpegShareRegistry:
             if self._streams.get(stream.key) is stream:
                 del self._streams[stream.key]
 
-    def active_streams(self):
+    def active_streams(self) -> int:
         with self._lock:
             return len(self._streams)
 
@@ -625,7 +667,9 @@ class MjpegShareRegistry:
 shared_mjpeg_streams = MjpegShareRegistry()
 
 
-def capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, **kwargs):
+def capture_camera_snapshot_to_file(
+    camera_settings: Mapping[str, Any], ffmpeg_path: str, output_path: str, **kwargs: Any
+) -> None:
     """Capture one JPEG from the selected camera into ``output_path``.
 
     On any failure ``output_path`` is removed before the error propagates, so a
@@ -634,10 +678,8 @@ def capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, *
     try:
         _capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, **kwargs)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(output_path)
-        except OSError:
-            pass
         raise
 
 

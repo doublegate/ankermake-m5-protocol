@@ -32,7 +32,7 @@ def secured(tmp_path):
 
 def test_file_opener_refused_for_proxied_or_remote_requests(secured, monkeypatch):
     launched = []
-    monkeypatch.setattr(web, "_open_file_with_default_app", lambda path: launched.append(path) or True)
+    monkeypatch.setattr(web.filament_swap, "_open_file_with_default_app", lambda path: launched.append(path) or True)
     url = "/api/settings/filament-service/advanced/open"
     proxied = secured.post(url, headers={**_auth_headers(), "X-Forwarded-For": "100.64.0.9"})
     remote = secured.post(url, headers=_auth_headers(), environ_base={"REMOTE_ADDR": "192.168.1.20"})
@@ -51,15 +51,13 @@ def test_debug_log_viewer_serves_only_log_files(tmp_path):
     root = Path(__file__).resolve().parents[1]
     script = (
         "import web\n"
-        f"web._log_dir = {str(tmp_path)!r}\n"
+        f"web.runtime._log_dir = {str(tmp_path)!r}\n"
         "web.app.config.update(api_key=None, login=False)\n"
         "c = web.app.test_client()\n"
         "print(c.get('/api/debug/logs/notes.txt').status_code, c.get('/api/debug/logs/ankerctl.log').status_code)\n"
     )
     env = {**__import__("os").environ, "ANKERCTL_DEV_MODE": "true", "PYTHONPATH": str(root)}
-    out = subprocess.run(  # noqa: S603 -- this interpreter and a script defined in the test
-        [sys.executable, "-c", script], cwd=root, env=env, capture_output=True, text=True, timeout=60
-    )
+    out = subprocess.run([sys.executable, "-c", script], cwd=root, env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.split()[-2:] == ["400", "200"]
 
@@ -67,13 +65,15 @@ def test_debug_log_viewer_serves_only_log_files(tmp_path):
 def test_ws_ctrl_rejects_boolean_quality():
     import inspect
 
-    source = inspect.getsource(web)
+    import web.routes.ws
+
+    source = inspect.getsource(web.routes.ws)
     assert 'isinstance(msg["quality"], int) and not isinstance(msg["quality"], bool)' in source
 
 
 def test_internal_error_hides_exception_text(caplog):
     with app.test_request_context(), caplog.at_level(logging.ERROR):
-        body, status = web._internal_error(RuntimeError("/home/pi/secret/path failed"), "Snapshot failed")
+        body, status = web.util._internal_error(RuntimeError("/home/pi/secret/path failed"), "Snapshot failed")
     assert status == 500
     assert "/home/pi" not in body["error"] and "ref" in body["error"]
     assert "/home/pi/secret/path failed" in caplog.text  # the detail goes to the log
@@ -109,7 +109,7 @@ def test_fingerprint_uses_a_domain_label():
             API_KEY.encode(),
             hashlib.sha256,
         ).hexdigest()[:32]
-        assert web._api_key_fingerprint(API_KEY) != plain
+        assert web.auth._api_key_fingerprint(API_KEY) != plain
 
 
 def test_sign_in_starts_a_fresh_session(secured):

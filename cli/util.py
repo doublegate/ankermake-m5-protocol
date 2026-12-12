@@ -1,28 +1,33 @@
 import base64
+import contextlib
+import json
+import logging
 import re
 import sys
-import os
 import time
+from collections.abc import Iterator
+from enum import IntEnum
+from typing import IO, Any, NoReturn
+
 import click
-import json
-import logging as log
 
-from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
+from cli.env import env_choice
+from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES, Config
 
-def require_python_version(major, minor):
+log = logging.getLogger(__name__)
+
+
+def require_python_version(major: int, minor: int) -> None:
     vi = sys.version_info
     # Compare as a tuple: checking major and minor separately rejected e.g. 4.0 against 3.13.
     if (vi.major, vi.minor) < (major, minor):
         sys.stderr.write(
-            "ERROR: Python version too old (%d.%d required but %d.%d installed)\n" % (
-                major, minor,
-                vi.major, vi.minor
-            )
+            f"ERROR: Python version too old ({major}.{minor} required but {vi.major}.{vi.minor} installed)\n"
         )
         exit(1)
 
 
-def json_key_value(str):
+def json_key_value(str: str) -> tuple[str, int | float | str]:
     if "=" not in str:
         raise ValueError("Invalid 'key=value' argument")
     key, value = str.split("=", 1)
@@ -36,15 +41,15 @@ def json_key_value(str):
 
 
 class EnumType(click.ParamType):
-    def __init__(self, enum):
+    def __init__(self, enum: type[IntEnum]) -> None:
         self.__enum = enum
 
-    def get_missing_message(self, param):
+    def get_missing_message(self, param: click.Parameter | None) -> str:  # type: ignore[override]  # called with one argument
         return "Choose number or name from:\n{choices}".format(
             choices="\n".join(f"{e.value:10}: {e.name}" for e in sorted(self.__enum))
         )
 
-    def convert(self, value, param, ctx):
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> IntEnum:
         try:
             return self.__enum(int(value))
         except ValueError:
@@ -55,10 +60,9 @@ class EnumType(click.ParamType):
 
 
 class FileSizeType(click.ParamType):
-
     name = "filesize"
 
-    def convert(self, value, param, ctx):
+    def convert(self, value: Any, param: click.Parameter | None, ctx: click.Context | None) -> int:
         value = str(value).strip().lower()
         match = re.fullmatch(r"(\d+)([kmgt])?b?", value)
         if not match:
@@ -66,7 +70,7 @@ class FileSizeType(click.ParamType):
                 "Invalid file size: use a whole number of bytes or a {k,m,g,t}[b] suffix "
                 "(examples: 1, 1337kb, 42mb, 17gb)",
                 param,
-                ctx
+                ctx,
             )
 
         num = int(match.group(1))
@@ -83,25 +87,23 @@ class FileSizeType(click.ParamType):
             return num
 
 
-def parse_json(msg):
+def parse_json(msg: Any) -> Any:
     if isinstance(msg, dict):
         return {key: parse_json(value) for key, value in msg.items()}
     elif isinstance(msg, list):
         return [parse_json(value) for value in msg]
     elif isinstance(msg, str):
-        try:
+        with contextlib.suppress(ValueError):
             msg = parse_json(json.loads(msg))
-        except ValueError:
-            pass
 
     return msg
 
 
-def pretty_json(msg):
+def pretty_json(msg: Any) -> str:
     return json.dumps(parse_json(msg), indent=4)
 
 
-def pretty_mac(mac):
+def pretty_mac(mac: str) -> str:
     parts = []
     while mac:
         parts.append(mac[:2])
@@ -109,15 +111,15 @@ def pretty_mac(mac):
     return ":".join(parts)
 
 
-def pretty_size(size):
-    for unit in ["", "KB", "MB", "GB", "TB"]:
+def pretty_size(size: float) -> str:
+    for unit in ["", "KB", "MB", "GB", "TB"]:  # noqa: B007 -- the last unit is used after the loop
         if size < 1024.0:
             break
         size /= 1024.0
     return f"{size:3.2f}{unit}"
 
 
-def iter_chunks(data, chunksize):
+def iter_chunks(data: bytes | bytearray | memoryview, chunksize: int) -> Iterator[bytes]:
     """Yield consecutive ``chunksize`` pieces of ``data`` as ``bytes``.
 
     Linear: each byte is copied once, one chunk at a time, through a ``memoryview``.  The
@@ -126,15 +128,15 @@ def iter_chunks(data, chunksize):
     """
     view = memoryview(data)
     for start in range(0, len(view), chunksize):
-        yield bytes(view[start:start + chunksize])
+        yield bytes(view[start : start + chunksize])
 
 
-def split_chunks(data, chunksize):
+def split_chunks(data: bytes | bytearray | memoryview, chunksize: int) -> list[bytes]:
     """Return ``data`` split into ``chunksize`` pieces (a list; prefer ``iter_chunks``)."""
     return list(iter_chunks(data, chunksize))
 
 
-def parse_http_bool(str):
+def parse_http_bool(str: str) -> bool:
     if str in {"true", "True", "1"}:
         return True
     elif str in {"false", "False", "0"}:
@@ -143,7 +145,7 @@ def parse_http_bool(str):
         raise ValueError(f"Could not parse {str!r} as boolean")
 
 
-def http_abort(code, message):
+def http_abort(code: int, message: object) -> NoReturn:
     # Imported here: only the web server calls this, and Flask costs every CLI command ~44 ms.
     from flask import abort, make_response
 
@@ -153,13 +155,13 @@ def http_abort(code, message):
 
 
 class RateLimiter:
-    def __init__(self, rate_mbps):
+    def __init__(self, rate_mbps: float) -> None:
         self.rate_mbps = rate_mbps
         self.bytes_per_sec = rate_mbps * 125000
         self.start_time = time.monotonic()
         self.sent_bytes = 0
 
-    def throttle(self, chunk_size):
+    def throttle(self, chunk_size: int) -> None:
         self.sent_bytes += chunk_size
         elapsed = time.monotonic() - self.start_time
         expected = self.sent_bytes / self.bytes_per_sec
@@ -179,21 +181,22 @@ def _parse_upload_rate_mbps(value):
     return None
 
 
-def resolve_upload_rate_mbps(config=None, override=None, env_var="UPLOAD_RATE_MBPS"):
+def resolve_upload_rate_mbps(
+    config: Config | None = None, override: object = None, env_var: str = "UPLOAD_RATE_MBPS"
+) -> int:
     return resolve_upload_rate_mbps_with_source(config=config, override=override, env_var=env_var)[0]
 
 
-def resolve_upload_rate_mbps_with_source(config=None, override=None, env_var="UPLOAD_RATE_MBPS"):
+def resolve_upload_rate_mbps_with_source(
+    config: Config | None = None, override: object = None, env_var: str = "UPLOAD_RATE_MBPS"
+) -> tuple[int, str]:
     if override is not None:
         rate = _parse_upload_rate_mbps(override)
         if rate is None:
             raise ValueError(f"Unsupported upload rate: {override}")
         return rate, "override"
 
-    env_value = os.getenv(env_var)
-    env_rate = _parse_upload_rate_mbps(env_value)
-    if env_value is not None and env_rate is None:
-        log.warning(f"Ignoring unsupported {env_var}={env_value!r}")
+    env_rate = env_choice(env_var, None, UPLOAD_RATE_MBPS_CHOICES, parse=int)
     if env_rate is not None:
         return env_rate, "env"
     if config is not None and hasattr(config, "upload_rate_mbps"):
@@ -215,7 +218,7 @@ def normalize_gcode_lines(gcode: str) -> list[str]:
 
 
 _TIME_PATTERN = re.compile(r";\s*estimated printing time[^=]*=\s*(.*)", re.IGNORECASE)
-_TIME_UNITS   = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+_TIME_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 
 
 def _parse_time_seconds(time_str):
@@ -265,7 +268,7 @@ def _iter_gcode_lines(data, errors="replace", blocks=None):
     byte offset, exact for ``errors="surrogateescape"``.  ``blocks`` overrides the block
     source (used for streams).
     """
-    for block_offset, block in (blocks if blocks is not None else _iter_line_blocks(data)):
+    for block_offset, block in blocks if blocks is not None else _iter_line_blocks(data):
         text = block.decode("utf-8", errors)
         char = 0
         for piece in text.splitlines(keepends=True):
@@ -338,7 +341,7 @@ def _find_time_patch(lines):
     return g28_offset, marker.encode("utf-8")
 
 
-def patch_gcode_time(data: bytes) -> bytes:
+def patch_gcode_time(data: bytes | bytearray) -> bytes | bytearray:
     """Insert ;TIME:<seconds> before the first G28 if not already present.
 
     Parses the estimated print time from OrcaSlicer / PrusaSlicer comments
@@ -353,7 +356,8 @@ def patch_gcode_time(data: bytes) -> bytes:
     """
     try:
         patch = _find_time_patch(_iter_gcode_lines(data, errors="surrogateescape"))
-    except Exception:
+    except Exception as exc:
+        log.warning(f"patch_gcode_time: could not scan the G-code, leaving it unchanged: {exc}")
         return data
     if patch is None:
         return data
@@ -363,7 +367,7 @@ def patch_gcode_time(data: bytes) -> bytes:
     return b"".join((view[:offset], marker, view[offset:]))
 
 
-def read_upload(stream, block_size=1 << 20):
+def read_upload(stream: IO[bytes], block_size: int = 1 << 20) -> bytearray:
     """Read a G-code upload from a seekable binary stream, applying ``patch_gcode_time``.
 
     Two passes over the stream (Werkzeug spools large uploads to a temporary file): the first
@@ -374,10 +378,9 @@ def read_upload(stream, block_size=1 << 20):
     stream.seek(0)
 
     try:
-        patch = _find_time_patch(
-            _iter_gcode_lines(None, errors="surrogateescape", blocks=_iter_stream_blocks(stream))
-        )
-    except Exception:
+        patch = _find_time_patch(_iter_gcode_lines(None, errors="surrogateescape", blocks=_iter_stream_blocks(stream)))
+    except Exception as exc:
+        log.warning(f"read_upload: could not scan the G-code, leaving it unchanged: {exc}")
         patch = None
     size = stream.seek(0, 2)
     stream.seek(0)
@@ -394,7 +397,7 @@ def read_upload(stream, block_size=1 << 20):
     for limit, shift in ((offset, 0), (size, len(marker))):
         while pos < limit:
             want = min(block_size, limit - pos)
-            target = view[pos + shift:pos + shift + want]
+            target = view[pos + shift : pos + shift + want]
             if readinto is not None:
                 got = readinto(target)  # straight into the result: no intermediate block
             else:
@@ -405,7 +408,7 @@ def read_upload(stream, block_size=1 << 20):
                 raise EOFError("upload stream ended early")
             pos += got
         if shift == 0 and marker:
-            view[offset:offset + len(marker)] = marker
+            view[offset : offset + len(marker)] = marker
     return out
 
 
@@ -421,7 +424,7 @@ def extract_gcode_thumbnail(data: bytes) -> bytes | None:
     best_image = None
     best_area = -1
     current_area = None
-    current_lines = []
+    current_lines: list[str] = []
 
     try:
         lines = _iter_gcode_lines(data)
@@ -456,7 +459,8 @@ def extract_gcode_thumbnail(data: bytes) -> bytes | None:
                 line = line[1:].strip()
             if line:
                 current_lines.append(line)
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_gcode_thumbnail: could not read the thumbnail from the G-code: {exc}")
         return None
 
     return best_image
@@ -468,7 +472,7 @@ _LAYER_COUNT_PATTERNS = [
 ]
 
 
-def extract_layer_count(data: bytes) -> int | None:
+def extract_layer_count(data: bytes | bytearray) -> int | None:
     """Extract the total layer count from GCode.
 
     First tries header comments (OrcaSlicer: ;LAYER_COUNT:N,
@@ -492,7 +496,8 @@ def extract_layer_count(data: bytes) -> int | None:
         # the raw bytes matches counting it in the decoded text: UTF-8 never encodes ASCII
         # characters inside multi-byte sequences, and replacement only affects invalid bytes.
         count = data.count(b";LAYER_CHANGE")
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_layer_count: could not read the layer count from the G-code: {exc}")
         return None
     return count if count > 0 else None
 
@@ -503,7 +508,7 @@ _FILAMENT_METADATA_PATTERNS = {
 }
 
 
-def extract_filament_info(data: bytes) -> dict:
+def extract_filament_info(data: bytes | bytearray) -> dict[str, Any]:
     """Extract slicer filament type and vendor comments from GCode."""
     result = {}
     try:
@@ -517,6 +522,7 @@ def extract_filament_info(data: bytes) -> dict:
                     result[key] = value
             if len(result) == len(_FILAMENT_METADATA_PATTERNS):
                 break
-    except Exception:
+    except Exception as exc:
+        log.debug(f"extract_filament_info: could not read the filament info from the G-code: {exc}")
         return {}
     return result

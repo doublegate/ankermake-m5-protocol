@@ -1,15 +1,17 @@
 import io
+import subprocess
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-import subprocess
-import time
 from types import SimpleNamespace
 
 import pytest
 
 from cli.model import Account, Config, Printer
 from web import app
+from web.camera import CameraCaptureError
+from web.service.history import PrintHistory
 
 
 @pytest.fixture(autouse=True)
@@ -38,8 +40,6 @@ def _close_test_responses(monkeypatch):
     yield
     for response in opened:
         response.close()
-from web.camera import CameraCaptureError
-from web.service.history import PrintHistory
 
 
 API_KEY = "secret-key-123456"
@@ -103,18 +103,22 @@ class FakeHistoryList:
         self.label = label
 
     def get_history(self, limit=50, offset=0, printer_index=None):
-        return [{
-            "id": 1,
-            "filename": self.label,
-            "printer_index": printer_index,
-            "thumbnail_available": False,
-        }]
+        return [
+            {
+                "id": 1,
+                "filename": self.label,
+                "printer_index": printer_index,
+                "thumbnail_available": False,
+            }
+        ]
 
     def get_count(self, printer_index=None):
         return 1
 
 
-def _install_app_state(*, mqtt=None, videoqueue=None, filetransfer=None, config=None, login=True, video_supported=True, unsupported=False):
+def _install_app_state(
+    *, mqtt=None, videoqueue=None, filetransfer=None, config=None, login=True, video_supported=True, unsupported=False
+):
     old_values = {
         "config": app.config.get("config"),
         "api_key": app.config.get("api_key"),
@@ -335,20 +339,27 @@ def test_printer_storage_file_list_route_returns_files_and_validates_input(monke
 
     def fake_probe(source="onboard", source_value=None, timeout=5.0, collect_window=1.0, printer_index=None):
         calls.append((source, source_value, timeout, collect_window, printer_index))
-        files = [{
-            "name": "cube.gcode" if source == "onboard" else "usb-part.gcode",
-            "path": "/usr/data/local/model/cube.gcode" if source == "onboard" else "/tmp/udisk/udisk1/usb-part.gcode",
-            "timestamp": 123,
-            "source": source,
-        }]
-        return ({
-            "source_value": 1 if source == "onboard" else 0,
-            "reply_count": 1,
-            "files": files,
-            "replies": [{"commandType": 1009, "reply": 0}],
-        }, None)
+        files = [
+            {
+                "name": "cube.gcode" if source == "onboard" else "usb-part.gcode",
+                "path": "/usr/data/local/model/cube.gcode"
+                if source == "onboard"
+                else "/tmp/udisk/udisk1/usb-part.gcode",
+                "timestamp": 123,
+                "source": source,
+            }
+        ]
+        return (
+            {
+                "source_value": 1 if source == "onboard" else 0,
+                "reply_count": 1,
+                "files": files,
+                "replies": [{"commandType": 1009, "reply": 0}],
+            },
+            None,
+        )
 
-    monkeypatch.setattr("web._probe_printer_storage_files", fake_probe)
+    monkeypatch.setattr("web.printer_ops._probe_printer_storage_files", fake_probe)
 
     try:
         onboard = client.get("/api/files/printer?source=onboard", headers={"X-Api-Key": API_KEY})
@@ -385,8 +396,8 @@ def test_printer_storage_thumbnail_route_fetches_preview_url(monkeypatch):
     old_values, old_svc = _install_app_state(mqtt=mqtt)
     captured = []
     monkeypatch.setattr(
-        "web._fetch_remote_image",
-        lambda url, timeout=10.0: (captured.append(url) or (b"png-bytes", "image/png")),
+        "web.previews._fetch_remote_image",
+        lambda url, timeout=10.0: captured.append(url) or (b"png-bytes", "image/png"),
     )
 
     try:
@@ -407,7 +418,7 @@ def test_printer_storage_file_list_route_surfaces_probe_errors(monkeypatch):
     client = app.test_client()
     old_values, old_svc = _install_app_state(mqtt=SimpleNamespace())
     monkeypatch.setattr(
-        "web._probe_printer_storage_files",
+        "web.printer_ops._probe_printer_storage_files",
         lambda source="onboard", source_value=None, timeout=5.0, collect_window=1.0, printer_index=None: (
             None,
             ({"error": "No response from printer for storage source 'usb'"}, 504),
@@ -429,7 +440,7 @@ def test_printer_storage_print_route_validates_dispatches_and_blocks_when_busy()
         is_printing=False,
         has_pending_print_start=False,
         is_preparing_print=False,
-        start_stored_file=lambda path: (start_calls.append(path) or True),
+        start_stored_file=lambda path: start_calls.append(path) or True,
     )
     client = app.test_client()
     old_values, old_svc = _install_app_state(mqtt=mqtt)
@@ -442,7 +453,10 @@ def test_printer_storage_print_route_validates_dispatches_and_blocks_when_busy()
         )
         onboard = client.post(
             "/api/files/printer/print",
-            json={"source": "onboard", "path": "/usr/data/local/model/AnkerMake Model/Autodesk_Kickstarter_Geometry.gcode"},
+            json={
+                "source": "onboard",
+                "path": "/usr/data/local/model/AnkerMake Model/Autodesk_Kickstarter_Geometry.gcode",
+            },
             headers={"X-Api-Key": API_KEY},
         )
         bad_source = client.post(
@@ -872,8 +886,8 @@ def test_history_thumbnail_route_proxies_preview_url_when_no_local_thumbnail(mon
     old_values, old_svc = _install_app_state(mqtt=mqtt)
     captured = []
     monkeypatch.setattr(
-        "web._fetch_remote_image",
-        lambda url, timeout=10.0: (captured.append(url) or (b"history-thumb", "image/jpeg")),
+        "web.previews._fetch_remote_image",
+        lambda url, timeout=10.0: captured.append(url) or (b"history-thumb", "image/jpeg"),
     )
 
     try:
@@ -998,7 +1012,9 @@ def test_history_reprint_route_requires_archived_file(tmp_path):
         history=history,
     )
     client = app.test_client()
-    old_values, old_svc = _install_app_state(mqtt=mqtt, filetransfer=SimpleNamespace(send_bytes=lambda *args, **kwargs: None))
+    old_values, old_svc = _install_app_state(
+        mqtt=mqtt, filetransfer=SimpleNamespace(send_bytes=lambda *args, **kwargs: None)
+    )
 
     try:
         response = client.post(f"/api/history/{entry_id}/reprint", headers={"X-Api-Key": API_KEY})
@@ -1028,7 +1044,9 @@ def test_history_reprint_route_handles_archive_vanishing_before_read(tmp_path):
         history=history,
     )
     client = app.test_client()
-    old_values, old_svc = _install_app_state(mqtt=mqtt, filetransfer=SimpleNamespace(send_bytes=lambda *args, **kwargs: None))
+    old_values, old_svc = _install_app_state(
+        mqtt=mqtt, filetransfer=SimpleNamespace(send_bytes=lambda *args, **kwargs: None)
+    )
 
     try:
         response = client.post("/api/history/1/reprint", headers={"X-Api-Key": API_KEY})
@@ -1053,19 +1071,19 @@ def test_timelapse_routes_list_download_delete_and_reject_traversal(tmp_path):
         enabled=True,
         _captures_dir=str(capture_dir),
         list_videos=lambda: [{"filename": "cube.mp4", "size": 8}],
-        list_snapshots=lambda: [{
-            "id": "cube_capture",
-            "label": "cube.gcode",
-            "frame_count": 1,
-            "allow_delete": True,
-            "frames": [{"filename": "frame_00000.jpg", "size_bytes": 8}],
-        }],
+        list_snapshots=lambda: [
+            {
+                "id": "cube_capture",
+                "label": "cube.gcode",
+                "frame_count": 1,
+                "allow_delete": True,
+                "frames": [{"filename": "frame_00000.jpg", "size_bytes": 8}],
+            }
+        ],
         get_video_path=lambda filename: str(video_path) if filename == "cube.mp4" else None,
         delete_video=lambda filename: filename == "cube.mp4",
         get_snapshot_path=lambda collection_id, filename: (
-            str(snapshot_path)
-            if collection_id == "cube_capture" and filename == "frame_00000.jpg"
-            else None
+            str(snapshot_path) if collection_id == "cube_capture" and filename == "frame_00000.jpg" else None
         ),
         delete_snapshot=lambda collection_id, filename: (
             collection_id == "cube_capture" and filename == "frame_00000.jpg"
@@ -1082,9 +1100,15 @@ def test_timelapse_routes_list_download_delete_and_reject_traversal(tmp_path):
         invalid = client.get("/api/timelapse/..\\\\passwd.mp4", headers={"X-Api-Key": API_KEY})
         downloaded = client.get("/api/timelapse/cube.mp4", headers={"X-Api-Key": API_KEY})
         deleted = client.delete("/api/timelapse/cube.mp4", headers={"X-Api-Key": API_KEY})
-        invalid_snapshot = client.get("/api/timelapse-snapshot/..\\\\bad/frame_00000.jpg", headers={"X-Api-Key": API_KEY})
-        snapshot_downloaded = client.get("/api/timelapse-snapshot/cube_capture/frame_00000.jpg", headers={"X-Api-Key": API_KEY})
-        snapshot_deleted = client.delete("/api/timelapse-snapshot/cube_capture/frame_00000.jpg", headers={"X-Api-Key": API_KEY})
+        invalid_snapshot = client.get(
+            "/api/timelapse-snapshot/..\\\\bad/frame_00000.jpg", headers={"X-Api-Key": API_KEY}
+        )
+        snapshot_downloaded = client.get(
+            "/api/timelapse-snapshot/cube_capture/frame_00000.jpg", headers={"X-Api-Key": API_KEY}
+        )
+        snapshot_deleted = client.delete(
+            "/api/timelapse-snapshot/cube_capture/frame_00000.jpg", headers={"X-Api-Key": API_KEY}
+        )
         collection_deleted = client.delete("/api/timelapse-snapshot/cube_capture", headers={"X-Api-Key": API_KEY})
     finally:
         _restore_app_state(old_values, old_svc)
@@ -1130,19 +1154,19 @@ def test_timelapse_media_routes_honor_requested_printer_index(tmp_path):
         enabled=False,
         _captures_dir=str(zero_dir),
         list_videos=lambda: [{"filename": "zero.mp4", "size_bytes": 8}],
-        list_snapshots=lambda: [{
-            "id": "zero_capture",
-            "label": "zero.gcode",
-            "frame_count": 1,
-            "allow_delete": True,
-            "frames": [{"filename": "frame_00000.jpg", "size_bytes": 8}],
-        }],
+        list_snapshots=lambda: [
+            {
+                "id": "zero_capture",
+                "label": "zero.gcode",
+                "frame_count": 1,
+                "allow_delete": True,
+                "frames": [{"filename": "frame_00000.jpg", "size_bytes": 8}],
+            }
+        ],
         get_video_path=lambda filename: str(zero_video) if filename == "zero.mp4" else None,
         delete_video=lambda filename: filename == "zero.mp4",
         get_snapshot_path=lambda collection_id, filename: (
-            str(zero_snapshot)
-            if collection_id == "zero_capture" and filename == "frame_00000.jpg"
-            else None
+            str(zero_snapshot) if collection_id == "zero_capture" and filename == "frame_00000.jpg" else None
         ),
         delete_snapshot=lambda collection_id, filename: (
             collection_id == "zero_capture" and filename == "frame_00000.jpg"
@@ -1152,19 +1176,19 @@ def test_timelapse_media_routes_honor_requested_printer_index(tmp_path):
         enabled=True,
         _captures_dir=str(one_dir),
         list_videos=lambda: [{"filename": "one.mp4", "size_bytes": 7}],
-        list_snapshots=lambda: [{
-            "id": "one_capture",
-            "label": "one.gcode",
-            "frame_count": 1,
-            "allow_delete": True,
-            "frames": [{"filename": "frame_00000.jpg", "size_bytes": 7}],
-        }],
+        list_snapshots=lambda: [
+            {
+                "id": "one_capture",
+                "label": "one.gcode",
+                "frame_count": 1,
+                "allow_delete": True,
+                "frames": [{"filename": "frame_00000.jpg", "size_bytes": 7}],
+            }
+        ],
         get_video_path=lambda filename: str(one_video) if filename == "one.mp4" else None,
         delete_video=lambda filename: filename == "one.mp4",
         get_snapshot_path=lambda collection_id, filename: (
-            str(one_snapshot)
-            if collection_id == "one_capture" and filename == "frame_00000.jpg"
-            else None
+            str(one_snapshot) if collection_id == "one_capture" and filename == "frame_00000.jpg" else None
         ),
         delete_snapshot=lambda collection_id, filename: (
             collection_id == "one_capture" and filename == "frame_00000.jpg"
@@ -1264,7 +1288,10 @@ def test_timelapse_current_routes_honor_requested_printer_index():
     assert start_response.get_json()["printer_marker"] == "one"
 
 
-def test_snapshot_route_reports_expected_error_paths(monkeypatch):
+def test_snapshot_route_reports_expected_error_paths(monkeypatch, fake_clock):
+    import web.routes.camera
+
+    clock = fake_clock(web.routes.camera)  # the frame waits run on a fake clock instead of sleeping 8 s
     client = app.test_client()
     old_values, old_svc = _install_app_state(video_supported=False, videoqueue=None)
 
@@ -1273,14 +1300,14 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: None)
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: None)
     old_values, old_svc = _install_app_state(video_supported=True, videoqueue=_videoqueue_stub())
     try:
         no_ffmpeg = client.get("/api/snapshot", headers={"X-Api-Key": API_KEY})
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     old_values, old_svc = _install_app_state(video_supported=True, videoqueue=None)
     try:
         no_service = client.get("/api/snapshot", headers={"X-Api-Key": API_KEY})
@@ -1296,7 +1323,7 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._video_has_recent_frame", lambda vq: False)
+    monkeypatch.setattr("web.runtime._video_has_recent_frame", lambda vq: False)
     old_values, old_svc = _install_app_state(
         video_supported=True,
         videoqueue=_videoqueue_stub(video_enabled=True, last_frame_at=None),
@@ -1306,7 +1333,7 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch):
     finally:
         _restore_app_state(old_values, old_svc)
 
-    monkeypatch.setattr("web._video_has_recent_frame", lambda vq: True)
+    monkeypatch.setattr("web.runtime._video_has_recent_frame", lambda vq: True)
     monkeypatch.setattr(
         "subprocess.run",
         lambda *args, **kwargs: (_ for _ in ()).throw(
@@ -1333,6 +1360,8 @@ def test_snapshot_route_reports_expected_error_paths(monkeypatch):
     assert timeout.status_code == 504
     assert "timed out" in timeout.get_json()["error"]
     assert "Command" not in timeout.get_json()["error"]
+    # the route still waited for frames up to its deadline, on the fake clock
+    assert sum(clock.slept) >= 8.0
 
 
 def test_snapshot_and_camera_frame_routes_support_external_camera(monkeypatch):
@@ -1360,14 +1389,16 @@ def test_snapshot_and_camera_frame_routes_support_external_camera(monkeypatch):
     captures = []
 
     def fake_capture(camera_settings, ffmpeg_path, output_path, **kwargs):
-        captures.append({
-            "camera_settings": camera_settings,
-            "ffmpeg_path": ffmpeg_path,
-            **kwargs,
-        })
+        captures.append(
+            {
+                "camera_settings": camera_settings,
+                "ffmpeg_path": ffmpeg_path,
+                **kwargs,
+            }
+        )
         Path(output_path).write_bytes(b"jpeg")
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.capture_camera_snapshot_to_file", fake_capture)
 
     try:
@@ -1409,7 +1440,7 @@ def test_external_camera_stream_requires_auth_when_api_key_enabled(monkeypatch):
     proc = SimpleNamespace()
     stop_calls = []
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.open_external_mjpeg_stream", lambda *args, **kwargs: proc)
     monkeypatch.setattr("web.camera.iter_mjpeg_frames", lambda proc: iter([b"jpeg-frame"]))
     monkeypatch.setattr("web.camera.stop_external_mjpeg_stream", lambda proc: stop_calls.append(proc))
@@ -1450,7 +1481,7 @@ def test_camera_frame_route_reports_external_capture_errors_as_bad_gateway(monke
         videoqueue=None,
     )
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda *args, **kwargs: (_ for _ in ()).throw(CameraCaptureError("RTSP preview failed")),
@@ -1483,11 +1514,13 @@ def test_snapshot_route_saves_manual_snapshot_into_timelapse_gallery(monkeypatch
 
     saved = []
     timelapse = SimpleNamespace(
-        save_manual_snapshot=lambda path, camera_settings=None, taken_at=None: saved.append({
-            "path": path,
-            "camera_settings": camera_settings,
-            "taken_at": taken_at,
-        })
+        save_manual_snapshot=lambda path, camera_settings=None, taken_at=None: saved.append(
+            {
+                "path": path,
+                "camera_settings": camera_settings,
+                "taken_at": taken_at,
+            }
+        )
     )
     mqtt = SimpleNamespace(timelapse=timelapse)
     client = app.test_client()
@@ -1498,7 +1531,7 @@ def test_snapshot_route_saves_manual_snapshot_into_timelapse_gallery(monkeypatch
         videoqueue=None,
     )
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda camera_settings, ffmpeg_path, output_path, **kwargs: Path(output_path).write_bytes(b"jpeg"),
@@ -1556,7 +1589,7 @@ def test_external_camera_stream_stops_ffmpeg_when_body_is_never_read(monkeypatch
     proc = SimpleNamespace()
     stop_calls = []
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.open_external_mjpeg_stream", lambda *args, **kwargs: proc)
     monkeypatch.setattr("web.camera.iter_mjpeg_frames", lambda proc: iter([b"jpeg-frame"]))
     monkeypatch.setattr("web.camera.stop_external_mjpeg_stream", lambda proc: stop_calls.append(proc))
@@ -1611,7 +1644,7 @@ def test_snapshot_route_removes_temp_file_when_archiving_raises(monkeypatch, tmp
     client = app.test_client()
     old_values, old_svc = _install_app_state(config=cfg, mqtt=mqtt, video_supported=False, videoqueue=None)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr("web.camera.create_temp_snapshot_file", fake_create_temp)
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
@@ -1651,7 +1684,7 @@ def test_snapshot_route_does_not_archive_without_save_flag(monkeypatch):
     client = app.test_client()
     old_values, old_svc = _install_app_state(config=cfg, mqtt=mqtt, video_supported=False, videoqueue=None)
 
-    monkeypatch.setattr("web._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr("web.runtime._ffmpeg_path", lambda: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         "web.camera.capture_camera_snapshot_to_file",
         lambda camera_settings, ffmpeg_path, output_path, **kwargs: Path(output_path).write_bytes(b"jpeg"),

@@ -1,14 +1,14 @@
 """Filament profile store backed by SQLite."""
 
-import contextlib
 import logging
 import os
 import re
 import sqlite3
-import threading
+from collections.abc import Mapping
+from typing import Any
 
 from cli.model import HOTEND_ALL_METAL_NOZZLE_MAX_C, HOTEND_BED_MAX_C
-from web.lib.sqlite_recovery import is_corruption, quarantine_database
+from web.lib.sqlite_store import SqliteStore
 
 log = logging.getLogger(__name__)
 
@@ -97,8 +97,8 @@ def _validate_temps(safe):
             continue
         try:
             value = int(safe[field])
-        except (TypeError, ValueError):
-            raise ValueError(f"{field} must be a number")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{field} must be a number") from exc
         if value < low or value > high:
             raise ValueError(f"{field} must be between {low} and {high}")
 
@@ -540,156 +540,23 @@ _FIELDS = [
 ]
 
 
-class FilamentStore:
+class FilamentStore(SqliteStore):
     """Thread-safe SQLite filament profile store."""
 
-    def __init__(self, db_path):
+    _LABEL = "Filament store"
+    _DEGRADED_MESSAGE = (
+        "Filament store %s cannot be opened (%s): profile changes are not being saved "
+        "until ankerctl restarts with a working database"
+    )
+
+    def __init__(self, db_path: str | os.PathLike[str]) -> None:
         self.db_path = db_path
-        self._lock = threading.RLock()
-        self._conn = None
-        self.degraded = None
-        try:
-            self._init_db()
-        except (sqlite3.Error, OSError) as exc:
-            # Only at construction; reinit_schema() keeps a working connection on failure.
-            self._run_in_memory(exc)
+        # Degraded mode only at construction; reinit_schema() keeps a working connection on
+        # failure (web.lib.sqlite_store).
+        self._init_store(log)
 
-    def _open_connection(self):
-        conn = sqlite3.connect(
-            str(self.db_path),
-            check_same_thread=False,
-            timeout=10,
-        )
-        try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA foreign_keys=ON")
-            conn.commit()
-        except BaseException as exc:
-            # A half-opened connection must not leak on a transient error ("database is
-            # locked"). On corruption, close it only after the files are quarantined: closing
-            # it first lets SQLite delete the -wal file the quarantine must keep (see
-            # _recreate_db_after_corruption).
-            if isinstance(exc, sqlite3.DatabaseError) and is_corruption(exc):
-                self._failed_conn = conn
-            else:
-                conn.close()
-            raise
-        return conn
-
-    def _close_failed_connection(self):
-        conn = getattr(self, "_failed_conn", None)
-        self._failed_conn = None
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-
-    @contextlib.contextmanager
-    def _connect(self):
-        """Yield the persistent connection; auto-commits on clean exit, rolls back on exception.
-
-        Holds ``self._lock`` for the whole transaction: the connection is shared across threads
-        (``check_same_thread=False``), so two threads inside one implicit transaction corrupt
-        it.  Same fix as ``PrintHistory._connect()``; it is an RLock, so callers that already
-        hold it are unaffected.
-        """
-        with self._lock:
-            conn = self._conn
-            if conn is None:
-                raise RuntimeError("Filament store: database connection is closed")
-            try:
-                yield conn
-                conn.commit()
-            except BaseException:
-                conn.rollback()
-                raise
-
-    def close(self):
-        """Close the persistent connection. Call from worker_stop / teardown."""
-        with self._lock:
-            if self._conn is not None:
-                try:
-                    self._conn.close()
-                except Exception:
-                    pass
-                self._conn = None
-
-    def _recreate_db_after_corruption(self, exc):
-        """Replace the database only for genuine corruption, keeping the old files.
-
-        Transient errors (locked, read-only, disk full, I/O) are re-raised untouched: the data
-        on disk is intact, and deleting it is the one unrecoverable response.
-        """
-        db_path = os.fspath(self.db_path)
-        if db_path == ":memory:" or not is_corruption(exc):
-            self._close_failed_connection()
-            raise exc
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            except Exception:
-                pass
-            self._conn = None
-        quarantine_database(db_path, "Filament store")
-        self._close_failed_connection()
-
-    def reinit_schema(self, migrate=True):
-        """Re-run schema creation and migrations on a fresh connection, then swap it in.
-
-        A backup restore can replace the database contents (possibly an older schema) under
-        the running service. The new connection is opened and initialised first; only then is
-        the old one closed, so a failure (raised to the caller) leaves the old one working.
-        ``migrate=False`` only reconnects: for a second store on an already migrated file.
-        """
-        with self._lock:
-            new = self._open_connection()
-            try:
-                if migrate:
-                    new.executescript(_SCHEMA)
-                    self._migrate_schema(new)
-                    if new.execute("SELECT COUNT(*) FROM filaments").fetchone()[0] == 0:
-                        self._seed_defaults(new)
-                    new.commit()
-            except BaseException:
-                new.close()
-                raise
-            old, self._conn = self._conn, new
-            if old is not None:
-                with contextlib.suppress(Exception):
-                    old.close()
-
-    def _init_db(self):
-        with self._lock:
-            try:
-                self._conn = self._open_connection()
-                self._prepare(self._conn)
-            except sqlite3.DatabaseError as exc:
-                self._recreate_db_after_corruption(exc)
-                self._conn = self._open_connection()
-                self._prepare(self._conn)
-
-    def _run_in_memory(self, exc):
-        """A read-only or full disk used to stop the web server at startup (BUG-21): keep the
-        profiles in memory instead and leave the file untouched."""
-        with self._lock:
-            self._close_failed_connection()
-            if self._conn is not None:
-                with contextlib.suppress(Exception):
-                    self._conn.close()
-            self.degraded = str(exc)
-            log.error(
-                "Filament store %s cannot be opened (%s): profile changes are not being saved "
-                "until ankerctl restarts with a working database",
-                os.fspath(self.db_path),
-                exc,
-            )
-            conn = sqlite3.connect(":memory:", check_same_thread=False)
-            conn.row_factory = sqlite3.Row
-            self._prepare(conn)
-            self._conn = conn
+    def _db_file(self):
+        return self.db_path
 
     def _prepare(self, conn):
         conn.executescript(_SCHEMA)
@@ -767,26 +634,24 @@ class FilamentStore:
             cols = ", ".join(profile.keys())
             placeholders = ", ".join("?" for _ in profile)
             conn.execute(
-                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",  # noqa: S608 -- keys of the fixed _DEFAULTS profiles; values are bound
                 list(profile.values()),
             )
         log.info("Filament store: seeded %d default profiles", len(_DEFAULTS))
 
-    def list_all(self):
+    def list_all(self) -> list[dict[str, Any]]:
         """Return all filament profiles as list of dicts, ordered by id."""
-        with self._lock:
-            with self._connect() as conn:
-                rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
-                return [dict(r) for r in rows]
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
 
-    def get(self, profile_id):
+    def get(self, profile_id: int) -> dict[str, Any] | None:
         """Return a single profile dict or None."""
-        with self._lock:
-            with self._connect() as conn:
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
-                return dict(row) if row else None
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+            return dict(row) if row else None
 
-    def create(self, data):
+    def create(self, data: Mapping[str, Any]) -> dict[str, Any]:
         """Insert a new profile. Returns the new profile dict."""
         safe = {k: data[k] for k in _FIELDS if k in data}
         for field in _TEXT_FIELDS:
@@ -797,22 +662,21 @@ class FilamentStore:
         _validate_temps(safe)
         cols = ", ".join(safe.keys())
         placeholders = ", ".join("?" for _ in safe)
-        with self._lock:
-            with self._connect() as conn:
-                if sqlite3.sqlite_version_info >= (3, 35, 0):
-                    row = conn.execute(
-                        f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",
-                        list(safe.values()),
-                    ).fetchone()
-                    return dict(row)
-                cur = conn.execute(
-                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+        with self._lock, self._connect() as conn:
+            if sqlite3.sqlite_version_info >= (3, 35, 0):
+                row = conn.execute(
+                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
                     list(safe.values()),
-                )
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
+                ).fetchone()
                 return dict(row)
+            cur = conn.execute(
+                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
+                list(safe.values()),
+            )
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
 
-    def update(self, profile_id, data):
+    def update(self, profile_id: int, data: Mapping[str, Any]) -> dict[str, Any] | None:
         """Update an existing profile. Returns the updated profile dict or None."""
         safe = {k: data[k] for k in _FIELDS if k in data}
         for field in _TEXT_FIELDS:
@@ -825,29 +689,27 @@ class FilamentStore:
         if not safe:
             return self.get(profile_id)
         assignments = ", ".join(f"{k} = ?" for k in safe)
-        with self._lock:
-            with self._connect() as conn:
-                if sqlite3.sqlite_version_info >= (3, 35, 0):
-                    row = conn.execute(
-                        f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",
-                        list(safe.values()) + [profile_id],
-                    ).fetchone()
-                    return dict(row) if row else None
-                conn.execute(
-                    f"UPDATE filaments SET {assignments} WHERE id = ?",
-                    list(safe.values()) + [profile_id],
-                )
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+        with self._lock, self._connect() as conn:
+            if sqlite3.sqlite_version_info >= (3, 35, 0):
+                row = conn.execute(
+                    f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
+                    [*safe.values(), profile_id],
+                ).fetchone()
                 return dict(row) if row else None
+            conn.execute(
+                f"UPDATE filaments SET {assignments} WHERE id = ?",  # noqa: S608 -- column names from the _FIELDS allowlist; values are bound
+                [*safe.values(), profile_id],
+            )
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+            return dict(row) if row else None
 
-    def delete(self, profile_id):
+    def delete(self, profile_id: int) -> bool:
         """Delete a profile. Returns True if deleted, False if not found."""
-        with self._lock:
-            with self._connect() as conn:
-                cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
-                return cur.rowcount > 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
+            return cur.rowcount > 0
 
-    def duplicate(self, profile_id):
+    def duplicate(self, profile_id: int) -> dict[str, Any] | None:
         """Duplicate a profile (copies all fields, appends ' (copy)' to name).
 
         Returns the new profile dict or None if source not found.

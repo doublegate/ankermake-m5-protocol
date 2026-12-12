@@ -1,0 +1,771 @@
+{
+  "after_request": {
+    "None": [
+      "add_security_headers"
+    ]
+  },
+  "before_request": {
+    "None": [
+      "_check_request_origin",
+      "_check_api_key",
+      "_require_printer_for_control",
+      "_block_unsupported_device",
+      "_check_request_host"
+    ]
+  },
+  "context_processors": {
+    "None": [
+      "_default_template_ctx_processor",
+      "_inject_reload_url",
+      "_inject_ankerctl_version"
+    ],
+    "auth": [
+      "_default_template_ctx_processor"
+    ],
+    "camera": [
+      "_default_template_ctx_processor"
+    ],
+    "config": [
+      "_default_template_ctx_processor"
+    ],
+    "debug": [
+      "_default_template_ctx_processor"
+    ],
+    "filaments": [
+      "_default_template_ctx_processor"
+    ],
+    "files": [
+      "_default_template_ctx_processor"
+    ],
+    "history": [
+      "_default_template_ctx_processor"
+    ],
+    "printer": [
+      "_default_template_ctx_processor"
+    ],
+    "settings": [
+      "_default_template_ctx_processor"
+    ],
+    "timelapse": [
+      "_default_template_ctx_processor"
+    ],
+    "ws": [
+      "_default_template_ctx_processor"
+    ]
+  },
+  "error_handlers": [
+    {
+      "blueprint": null,
+      "code": null,
+      "exception": "ServiceUnavailableError",
+      "handler": "_service_unavailable"
+    }
+  ],
+  "rules": [
+    {
+      "endpoint": "config.app_root",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_export",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/export",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_import",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/import",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_import_slicer",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/import-slicer",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_login",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/login",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_manual",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/manual",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_upload",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/upload",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_config_upload_rate",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/ankerctl/config/upload-rate",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_ankerctl_server_reload",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/ankerctl/server/reload",
+      "websocket": false
+    },
+    {
+      "endpoint": "camera.app_api_camera_frame",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/camera/frame",
+      "websocket": false
+    },
+    {
+      "endpoint": "camera.app_api_camera_stream",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/camera/stream",
+      "websocket": false
+    },
+    {
+      "endpoint": "debug.app_api_console_logs",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/console/logs",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_list",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/filaments",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_create",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_delete",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/filaments/<int:profile_id>",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_update",
+      "methods": [
+        "PUT"
+      ],
+      "rule": "/api/filaments/<int:profile_id>",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_apply",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/<int:profile_id>/apply",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filaments_duplicate",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/<int:profile_id>/duplicate",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_move",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/service/move",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_preheat",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/service/preheat",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_swap_state",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/filaments/service/swap",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_swap_cancel",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/service/swap/cancel",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_swap_confirm",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/service/swap/confirm",
+      "websocket": false
+    },
+    {
+      "endpoint": "filaments.app_api_filament_service_swap_start",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/filaments/service/swap/start",
+      "websocket": false
+    },
+    {
+      "endpoint": "files.app_api_files_local",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/files/local",
+      "websocket": false
+    },
+    {
+      "endpoint": "files.app_api_files_printer",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/files/printer",
+      "websocket": false
+    },
+    {
+      "endpoint": "files.app_api_files_printer_print",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/files/printer/print",
+      "websocket": false
+    },
+    {
+      "endpoint": "files.app_api_files_printer_thumbnail",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/files/printer/thumbnail",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_health",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/health",
+      "websocket": false
+    },
+    {
+      "endpoint": "history.app_api_history_clear",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/history",
+      "websocket": false
+    },
+    {
+      "endpoint": "history.app_api_history",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/history",
+      "websocket": false
+    },
+    {
+      "endpoint": "history.app_api_history_reprint",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/history/<int:entry_id>/reprint",
+      "websocket": false
+    },
+    {
+      "endpoint": "history.app_api_history_thumbnail",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/history/<int:entry_id>/thumbnail",
+      "websocket": false
+    },
+    {
+      "endpoint": "history.app_api_history_delete_selected",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/history/delete",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_octoprint_job",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/job",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_mqtt_reconnect",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/mqtt/reconnect",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_notifications_settings",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/notifications/settings",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_notifications_settings_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/notifications/settings",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_notifications_test",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/notifications/test",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_octoprint_printer",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_alerts",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/alerts",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_autolevel",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/autolevel",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_bed_leveling",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/bed-leveling",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_bed_leveling_last",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/bed-leveling/last",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_control",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/control",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_gcode",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/gcode",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_home",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/home",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_runtime_state",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/runtime-state",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_settings_summary",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/settings-summary",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_z_offset",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/z-offset",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_z_offset_set",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/z-offset",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_z_offset_nudge",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/z-offset/nudge",
+      "websocket": false
+    },
+    {
+      "endpoint": "printer.app_api_printer_z_offset_refresh",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/z-offset/refresh",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_printers",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printers",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_set_active_printer",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printers/active",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_printers_lan_search",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printers/lan-search",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_camera",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings/camera",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_camera_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/camera",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_filament_service",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings/filament-service",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_filament_service_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/filament-service",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_filament_service_advanced",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings/filament-service/advanced",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_filament_service_advanced_open",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/filament-service/advanced/open",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_launcher_bat",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/launcher-bat",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_mqtt",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings/mqtt",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_mqtt_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/mqtt",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_timelapse",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings/timelapse",
+      "websocket": false
+    },
+    {
+      "endpoint": "settings.app_api_settings_timelapse_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings/timelapse",
+      "websocket": false
+    },
+    {
+      "endpoint": "camera.app_api_snapshot",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/snapshot",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_snapshot_collection_delete",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/timelapse-snapshot/<collection_id>",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_snapshot_delete",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/timelapse-snapshot/<collection_id>/<filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_snapshot_download",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/timelapse-snapshot/<collection_id>/<filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_snapshots",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/timelapse-snapshots",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_delete",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/timelapse/<filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_download",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/timelapse/<filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_current_dismiss",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/timelapse/current/dismiss",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_current_pause",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/timelapse/current/pause",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_current_resume",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/timelapse/current/resume",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_current_start",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/timelapse/current/start",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapse_current_stop",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/timelapse/current/stop",
+      "websocket": false
+    },
+    {
+      "endpoint": "timelapse.app_api_timelapses",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/timelapses",
+      "websocket": false
+    },
+    {
+      "endpoint": "config.app_api_version",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/version",
+      "websocket": false
+    },
+    {
+      "endpoint": "static",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/static/<path:filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "camera.video_download",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/video",
+      "websocket": false
+    },
+    {
+      "endpoint": "ws.ctrl",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/ws/ctrl",
+      "websocket": true
+    },
+    {
+      "endpoint": "ws.mqtt",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/ws/mqtt",
+      "websocket": true
+    },
+    {
+      "endpoint": "ws.pppp_state",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/ws/pppp-state",
+      "websocket": true
+    },
+    {
+      "endpoint": "ws.upload",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/ws/upload",
+      "websocket": true
+    },
+    {
+      "endpoint": "ws.video",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/ws/video",
+      "websocket": true
+    }
+  ],
+  "teardown_request": {}
+}

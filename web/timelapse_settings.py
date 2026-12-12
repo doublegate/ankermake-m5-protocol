@@ -1,6 +1,8 @@
 import os
+from typing import Any
 
 import cli.model
+from cli.env import env_path
 
 
 def _printer_from_config(cfg, printer_index):
@@ -47,7 +49,7 @@ def _normalize_camera_source(value):
     return "follow"
 
 
-def allowed_output_roots(config_root=None):
+def allowed_output_roots(config_root: str | os.PathLike[str] | None = None) -> list[str]:
     """Bases a timelapse output directory may live under (SEC-04).
 
     ``<config root>/captures`` (the default) and ``TIMELAPSE_CAPTURES_DIR``, which only the
@@ -58,9 +60,9 @@ def allowed_output_roots(config_root=None):
     roots = [os.path.join(str(PlatformDirs("ankerctl").user_config_path), "captures")]
     if config_root:
         roots.append(os.path.join(str(config_root), "captures"))
-    env_dir = os.getenv("TIMELAPSE_CAPTURES_DIR")
-    if env_dir and env_dir.strip():
-        roots.append(env_dir.strip())
+    env_dir = env_path("TIMELAPSE_CAPTURES_DIR")
+    if env_dir:
+        roots.append(env_dir)
     resolved = []
     for root in roots:
         real = os.path.realpath(os.path.expanduser(root))
@@ -69,7 +71,7 @@ def allowed_output_roots(config_root=None):
     return resolved
 
 
-def confine_output_dir(path, config_root=None):
+def confine_output_dir(path: object, config_root: str | os.PathLike[str] | None = None) -> str:
     """Return ``path`` resolved, or raise ValueError if it is outside every allowed base.
 
     Symlinks are followed before the check, so a link inside the base cannot point out of it.
@@ -90,10 +92,10 @@ def confine_output_dir(path, config_root=None):
     )
 
 
-def normalize_timelapse_settings(data):
+def normalize_timelapse_settings(data: object) -> dict[str, Any]:
     defaults = cli.model.default_timelapse_config()
     merged = cli.model.merge_dict_defaults(data, defaults)
-    output_dir = str(merged.get("output_dir") or defaults.get("output_dir") or "").strip()
+    output_dir: str | None = str(merged.get("output_dir") or defaults.get("output_dir") or "").strip()
     if not output_dir:
         output_dir = defaults.get("output_dir")
     return {
@@ -110,7 +112,7 @@ def normalize_timelapse_settings(data):
     }
 
 
-def resolve_timelapse_settings(cfg, printer_index=0):
+def resolve_timelapse_settings(cfg: cli.model.Config | None, printer_index: int = 0) -> dict[str, Any]:
     defaults = cli.model.default_timelapse_config()
     root = getattr(cfg, "timelapse", None)
     if not isinstance(root, dict):
@@ -132,7 +134,12 @@ def resolve_timelapse_settings(cfg, printer_index=0):
     return normalize_timelapse_settings({**base, **raw_entry})
 
 
-def update_timelapse_settings(cfg, printer_index, payload, config_root=None):
+def update_timelapse_settings(
+    cfg: cli.model.Config,
+    printer_index: int,
+    payload: object,
+    config_root: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
     if not isinstance(payload, dict):
         payload = {}
 
@@ -146,16 +153,10 @@ def update_timelapse_settings(cfg, printer_index, payload, config_root=None):
     new_config = normalize_timelapse_settings({**current, **payload})
 
     root = getattr(cfg, "timelapse", None)
-    if not isinstance(root, dict):
-        root = {}
-    else:
-        root = dict(root)
+    root = {} if not isinstance(root, dict) else dict(root)
 
     per_printer = root.get("per_printer")
-    if not isinstance(per_printer, dict):
-        per_printer = {}
-    else:
-        per_printer = dict(per_printer)
+    per_printer = {} if not isinstance(per_printer, dict) else dict(per_printer)
 
     per_printer[printer.sn] = new_config
     root["per_printer"] = per_printer

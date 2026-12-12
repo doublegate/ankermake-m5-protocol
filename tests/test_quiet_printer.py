@@ -29,16 +29,16 @@ def _mqtt(count, calls):
 @pytest.fixture
 def clock(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(web.time, "monotonic", lambda: now[0])
-    web._VIEWER_BACKOFF_RESETS.clear()
+    monkeypatch.setattr(web.runtime.time, "monotonic", lambda: now[0])
+    web.routes.printer._VIEWER_BACKOFF_RESETS.clear()
     yield now
-    web._VIEWER_BACKOFF_RESETS.clear()
+    web.routes.printer._VIEWER_BACKOFF_RESETS.clear()
 
 
 def test_a_new_viewer_cancels_the_back_off_once(clock):
     calls = []
     svc = _mqtt(3, calls)
-    assert web._reset_backoff_for_new_viewer(svc) is True
+    assert web.routes.printer._reset_backoff_for_new_viewer(svc) is True
     assert calls == ["reset"]
 
 
@@ -47,20 +47,20 @@ def test_the_pages_own_reconnects_do_not_defeat_the_back_off(clock):
     must not reset the back-off again, or a silent printer is retried every 90 s forever."""
     calls = []
     svc = _mqtt(3, calls)
-    web._reset_backoff_for_new_viewer(svc)
+    web.routes.printer._reset_backoff_for_new_viewer(svc)
     for _ in range(5):
         clock[0] += 91
         svc._silent_reconnect_count = 3
-        assert web._reset_backoff_for_new_viewer(svc) is False
+        assert web.routes.printer._reset_backoff_for_new_viewer(svc) is False
     assert calls == ["reset"]
-    clock[0] += web._VIEWER_BACKOFF_RESET_INTERVAL_S
-    assert web._reset_backoff_for_new_viewer(svc) is True
+    clock[0] += web.routes.printer._VIEWER_BACKOFF_RESET_INTERVAL_S
+    assert web.routes.printer._reset_backoff_for_new_viewer(svc) is True
     assert calls == ["reset", "reset"]
 
 
 def test_no_reset_before_the_back_off_begins(clock):
     calls = []
-    assert web._reset_backoff_for_new_viewer(_mqtt(2, calls)) is False
+    assert web.routes.printer._reset_backoff_for_new_viewer(_mqtt(2, calls)) is False
     assert calls == []
 
 
@@ -130,9 +130,9 @@ def test_z_offset_refresh_still_asks_a_talking_printer():
 
 @pytest.fixture
 def dead_previews():
-    web._GONE_PREVIEW_URLS.clear()
-    yield web._GONE_PREVIEW_URLS
-    web._GONE_PREVIEW_URLS.clear()
+    web.previews._GONE_PREVIEW_URLS.clear()
+    yield web.previews._GONE_PREVIEW_URLS
+    web.previews._GONE_PREVIEW_URLS.clear()
 
 
 @pytest.mark.parametrize("code", [403, 404, 410])
@@ -141,13 +141,13 @@ def test_an_expired_preview_is_a_remembered_404_not_a_502(monkeypatch, dead_prev
 
     def gone(url):
         fetches.append(url)
-        raise web.PreviewGone(f"Preview image request failed with HTTP {code}")
+        raise web.previews.PreviewGone(f"Preview image request failed with HTTP {code}")
 
-    monkeypatch.setattr(web, "_fetch_remote_image", gone)
+    monkeypatch.setattr(web.previews, "_fetch_remote_image", gone)
     url = "https://make-app.example.invalid/preview/1.png"
     with app.test_request_context():
-        first = app.make_response(web._proxy_preview_image_response(url))
-        second = app.make_response(web._proxy_preview_image_response(url))
+        first = app.make_response(web.previews._proxy_preview_image_response(url))
+        second = app.make_response(web.previews._proxy_preview_image_response(url))
     assert first.status_code == second.status_code == 404
     # Remembered on the server only: the local thumbnail URL does not change when a stored
     # file later gets a fresh preview link, so the browser must ask again.
@@ -162,19 +162,20 @@ def test_a_transient_failure_is_still_a_502_and_is_retried(monkeypatch, dead_pre
         fetches.append(url)
         raise RuntimeError("Preview image request failed: timed out")
 
-    monkeypatch.setattr(web, "_fetch_remote_image", flaky)
+    monkeypatch.setattr(web.previews, "_fetch_remote_image", flaky)
     with app.test_request_context():
         for _ in range(2):
             assert (
-                app.make_response(web._proxy_preview_image_response("https://h.example.invalid/p")).status_code == 502
+                app.make_response(web.previews._proxy_preview_image_response("https://h.example.invalid/p")).status_code
+                == 502
             )
     assert len(fetches) == 2
 
 
 def test_the_gone_list_is_bounded(dead_previews):
-    for i in range(web._GONE_PREVIEW_MAX + 50):
-        web._remember_gone_preview(f"https://h.example.invalid/{i}")
-    assert len(web._GONE_PREVIEW_URLS) == web._GONE_PREVIEW_MAX
+    for i in range(web.previews._GONE_PREVIEW_MAX + 50):
+        web.previews._remember_gone_preview(f"https://h.example.invalid/{i}")
+    assert len(web.previews._GONE_PREVIEW_URLS) == web.previews._GONE_PREVIEW_MAX
 
 
 def test_http_403_404_410_raise_preview_gone(monkeypatch):
@@ -188,12 +189,17 @@ def test_http_403_404_410_raise_preview_gone(monkeypatch):
         def open(self, req, timeout=None):
             raise HTTPError(req.full_url, self.code, "x", {}, None)
 
-    for code, cls in [(403, web.PreviewGone), (404, web.PreviewGone), (410, web.PreviewGone), (500, RuntimeError)]:
+    for code, cls in [
+        (403, web.previews.PreviewGone),
+        (404, web.previews.PreviewGone),
+        (410, web.previews.PreviewGone),
+        (500, RuntimeError),
+    ]:
         monkeypatch.setattr("urllib.request.build_opener", lambda *a, _c=code: Opener(_c))
         monkeypatch.setattr("web.lib.outbound.check_untrusted_url", lambda url, **k: url)
         with pytest.raises(cls) as info:
-            web._fetch_remote_image("https://h.example.invalid/p.png")
-        assert (type(info.value) is web.PreviewGone) == (code in (403, 404, 410))
+            web.previews._fetch_remote_image("https://h.example.invalid/p.png")
+        assert (type(info.value) is web.previews.PreviewGone) == (code in (403, 404, 410))
 
 
 # --- config saves leave no temporary file behind ----------------------------------------------

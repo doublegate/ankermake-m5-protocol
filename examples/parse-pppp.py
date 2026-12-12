@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 
-import sys             # nopep8
+import sys  # nopep8
+
 sys.path.append("..")  # nopep8
+
+from rich import print
 
 import libflagship.pppp as pppp
 from libflagship.util import unhex
-
-from rich import print
 
 if len(sys.argv) < 2:
     print(f"usage: {sys.argv[0]} <hex string> ...")
@@ -26,4 +27,4 @@ for hexinput in sys.argv[1:]:
     print(f"encoded: {output}")
 
     # the output must match our original input
-    assert input == output
+    assert input == output  # noqa: S101 -- demo script: the assert is the demonstration

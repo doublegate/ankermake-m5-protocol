@@ -1,6 +1,6 @@
 import os
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from web.service.history import PrintHistory
 
@@ -201,7 +201,7 @@ def test_prune_never_deletes_active_entry_past_retention(tmp_path):
     history = PrintHistory(db_path=tmp_path / "history.db", retention_days=1)
 
     active_id = history.record_start("long-print.gcode", task_id="t-long")
-    old_started = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=5)).isoformat()
+    old_started = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=5)).isoformat()
     with history._lock, history._connect() as conn:
         conn.execute("UPDATE print_history SET started_at=? WHERE id=?", (old_started, active_id))
 
@@ -216,7 +216,7 @@ def test_prune_via_other_printer_does_not_delete_active_entry(tmp_path):
     history_b = PrintHistory(db_path=db_path, printer_index=1, retention_days=1)
 
     active_id = history_a.record_start("long-print.gcode", task_id="a-task")
-    old_started = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=5)).isoformat()
+    old_started = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=5)).isoformat()
     with history_a._lock, history_a._connect() as conn:
         conn.execute("UPDATE print_history SET started_at=? WHERE id=?", (old_started, active_id))
 
@@ -237,7 +237,7 @@ def test_prune_max_entries_preserves_active_entry(tmp_path):
         for i in range(3):
             conn.execute(
                 "INSERT INTO print_history (filename, status, started_at) VALUES (?, 'finished', ?)",
-                (f"newer-{i}.gcode", datetime.now(timezone.utc).replace(tzinfo=None).isoformat()),
+                (f"newer-{i}.gcode", datetime.now(UTC).replace(tzinfo=None).isoformat()),
             )
 
     history._prune()
@@ -325,7 +325,7 @@ def test_history_entry_can_fallback_to_archive_from_same_task_id(tmp_path):
     )
     history.record_finish(task_id="task-archive-fallback", progress=100)
 
-    started_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    started_at = datetime.now(UTC).replace(tzinfo=None).isoformat()
     finished_at = started_at
     with history._lock, history._connect() as conn:
         cursor = conn.execute(
@@ -481,7 +481,7 @@ def test_direct_connect_does_not_race_background_prune(tmp_path):
         try:
             with history._connect() as conn:
                 conn.execute("UPDATE print_history SET started_at=? WHERE id=?", ("2000-01-01", row_id))
-        except Exception as exc:  # noqa: BLE001 -- collect any sqlite error
+        except Exception as exc:
             errors.append(repr(exc))
         for thread in threading.enumerate():
             if thread.name == "history-prune":

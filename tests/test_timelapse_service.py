@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 import web
-from web.service.timelapse import TimelapseService, _IN_PROGRESS_SUBDIR, _resolve_ffmpeg_path
+import web.service.timelapse as timelapse_module
+from web.service.timelapse import _IN_PROGRESS_SUBDIR, TimelapseService, _resolve_ffmpeg_path
 
 
 class FakeConfigManager:
@@ -22,7 +23,7 @@ class FakeConfigManager:
                 "max_videos": 2,
                 "save_persistent": True,
                 "light": None,
-            }
+            },
         )
 
     @contextmanager
@@ -115,7 +116,7 @@ def test_timelapse_snapshot_helpers_list_download_and_delete(tmp_path):
 
     try:
         svc.delete_snapshot("cube_active", "frame_00000.jpg")
-        assert False, "Expected delete_snapshot to reject active captures"
+        raise AssertionError("Expected delete_snapshot to reject active captures")
     except RuntimeError:
         pass
 
@@ -236,7 +237,7 @@ def test_timelapse_resolves_ffmpeg_through_web_fallback(monkeypatch):
     import web
 
     monkeypatch.setattr("web.service.timelapse.shutil.which", lambda name: None)
-    monkeypatch.setattr(web, "_ffmpeg_path", lambda: r"C:\ffmpeg\ffmpeg.exe")
+    monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: r"C:\ffmpeg\ffmpeg.exe")
 
     assert _resolve_ffmpeg_path() == r"C:\ffmpeg\ffmpeg.exe"
 
@@ -266,8 +267,12 @@ def test_timelapse_scan_recovers_or_resumes_in_progress(monkeypatch, tmp_path):
     assembled = []
     pruned = []
 
-    monkeypatch.setattr(TimelapseService, "_schedule_finalize", lambda self, d, f, c, suffix="": scheduled.append((d, f, c, suffix)))
-    monkeypatch.setattr(TimelapseService, "_assemble_video_from", lambda self, d, f, c, suffix="": assembled.append((d, f, c, suffix)))
+    monkeypatch.setattr(
+        TimelapseService, "_schedule_finalize", lambda self, d, f, c, suffix="": scheduled.append((d, f, c, suffix))
+    )
+    monkeypatch.setattr(
+        TimelapseService, "_assemble_video_from", lambda self, d, f, c, suffix="": assembled.append((d, f, c, suffix))
+    )
     monkeypatch.setattr(TimelapseService, "_prune_old_videos", lambda self: pruned.append(True))
     # Orphan assembly now runs in a background thread (M2); run it
     # synchronously here so the assertions below are deterministic.
@@ -319,7 +324,7 @@ def test_timelapse_scan_assembles_orphans_in_background(monkeypatch, tmp_path):
     monkeypatch.setattr(TimelapseService, "_finalize_capture_dir", slow_finalize)
 
     start = time.monotonic()
-    svc = TimelapseService(cfg, captures_dir=tmp_path)
+    TimelapseService(cfg, captures_dir=tmp_path)
     elapsed = time.monotonic() - start
 
     assert elapsed < 0.5
@@ -340,24 +345,30 @@ def test_timelapse_scan_only_recovers_matching_printer_capture(monkeypatch, tmp_
     (printer_zero / "frame_00000.jpg").write_bytes(b"x")
     (printer_zero / "frame_00001.jpg").write_bytes(b"y")
     with open(printer_zero / ".meta", "w") as fh:
-        json.dump({
-            "filename": "zero.gcode",
-            "frame_count": 2,
-            "printer_index": 0,
-            "printer_scope": "printer_SN1",
-        }, fh)
+        json.dump(
+            {
+                "filename": "zero.gcode",
+                "frame_count": 2,
+                "printer_index": 0,
+                "printer_scope": "printer_SN1",
+            },
+            fh,
+        )
 
     printer_one = base / "printer_SN2_one_capture"
     printer_one.mkdir()
     (printer_one / "frame_00000.jpg").write_bytes(b"x")
     (printer_one / "frame_00001.jpg").write_bytes(b"y")
     with open(printer_one / ".meta", "w") as fh:
-        json.dump({
-            "filename": "one.gcode",
-            "frame_count": 2,
-            "printer_index": 1,
-            "printer_scope": "printer_SN2",
-        }, fh)
+        json.dump(
+            {
+                "filename": "one.gcode",
+                "frame_count": 2,
+                "printer_index": 1,
+                "printer_scope": "printer_SN2",
+            },
+            fh,
+        )
 
     scheduled = []
     finalized = []
@@ -444,14 +455,20 @@ def test_timelapse_finish_and_fail_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(TimelapseService, "_stop_capture_thread", lambda self: None)
     monkeypatch.setattr(TimelapseService, "_cancel_pending_resume", lambda self: None)
     monkeypatch.setattr(TimelapseService, "_disable_video_for_timelapse", lambda self: disable_calls.append(True))
-    monkeypatch.setattr(TimelapseService, "_assemble_video_from", lambda self, d, f, c, suffix="": finalize_calls.append((d, f, c, suffix)))
+    monkeypatch.setattr(
+        TimelapseService,
+        "_assemble_video_from",
+        lambda self, d, f, c, suffix="": finalize_calls.append((d, f, c, suffix)),
+    )
     monkeypatch.setattr(TimelapseService, "_prune_old_videos", lambda self: finalize_calls.append(("prune",)))
     monkeypatch.setattr(TimelapseService, "_cleanup_dir", lambda self, d: finalize_calls.append(("cleanup", d)))
 
     svc.finish_capture(final=True)
 
     assert ("prune",) in finalize_calls
-    assert any(call[:4] == (str(tmp_path / "current"), "cube.gcode", 3, "") for call in finalize_calls if len(call) == 4)
+    assert any(
+        call[:4] == (str(tmp_path / "current"), "cube.gcode", 3, "") for call in finalize_calls if len(call) == 4
+    )
     assert disable_calls == [True]
 
     svc._current_dir = str(tmp_path / "failed")
@@ -463,7 +480,11 @@ def test_timelapse_finish_and_fail_paths(monkeypatch, tmp_path):
 
     svc.fail_capture()
 
-    assert any(call[:4] == (str(tmp_path / "failed"), "failed.gcode", 2, "_partial") for call in finalize_calls if len(call) == 4)
+    assert any(
+        call[:4] == (str(tmp_path / "failed"), "failed.gcode", 2, "_partial")
+        for call in finalize_calls
+        if len(call) == 4
+    )
     assert disable_calls == [True]
 
 
@@ -615,7 +636,7 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
 
     light_calls = []
     videoqueue = SimpleNamespace(saved_light_state=False, api_light_state=lambda state: light_calls.append(state))
-    old_svc = getattr(__import__("web").app, "svc")
+    old_svc = __import__("web").app.svc
     old_api_key = __import__("web").app.config.get("api_key")
     __import__("web").app.svc = SimpleNamespace(svcs={"videoqueue": videoqueue})
     __import__("web").app.config["api_key"] = "secret-key"
@@ -623,12 +644,14 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
     captures = []
 
     def fake_capture(camera_settings, ffmpeg_path, frame_path, **kwargs):
-        captures.append({
-            "camera_settings": camera_settings,
-            "ffmpeg_path": ffmpeg_path,
-            "frame_path": frame_path,
-            **kwargs,
-        })
+        captures.append(
+            {
+                "camera_settings": camera_settings,
+                "ffmpeg_path": ffmpeg_path,
+                "frame_path": frame_path,
+                **kwargs,
+            }
+        )
         with open(frame_path, "wb") as fh:
             fh.write(b"jpg")
 
@@ -650,7 +673,7 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
     # A fresh single-use internal token per ffmpeg reader (T-02.9-02), never the API key.
     header = captures[0]["extra_headers"]
     header = header() if callable(header) else header  # a factory: a fresh token per ffmpeg run
-    assert header.startswith(__import__("web")._INTERNAL_VIDEO_HEADER + ": ")
+    assert header.startswith(__import__("web.auth").auth._INTERNAL_VIDEO_HEADER + ": ")
     assert captures[0]["for_timelapse"] is True
     assert captures[0]["camera_settings"]["effective_source"] == "printer"
     assert light_calls == [True, False]
@@ -667,7 +690,7 @@ def test_timelapse_assemble_uses_resolved_ffmpeg(monkeypatch, tmp_path):
     (frames_dir / "frame_00001.jpg").write_bytes(b"jpg")
     runs = []
 
-    def fake_run(cmd, stdout=None, stderr=None, timeout=None):
+    def fake_run(cmd, **_kwargs):
         runs.append(cmd)
         with open(cmd[-1], "wb") as fh:
             fh.write(b"mp4")
@@ -686,6 +709,7 @@ def test_capture_thread_crash_clears_ref(tmp_path):
     """If _capture_loop() crashes from an uncaught exception, the
     try/finally should clear _capture_thread so start_capture() knows
     the thread is dead."""
+
     class CaptureLoopCrash(BaseException):
         """Uncatchable by except Exception — simulates a fatal crash."""
 
@@ -780,7 +804,7 @@ def test_capture_loop_skips_snapshots_while_capture_is_paused(tmp_path):
     assert snapshot_called.is_set() is True
 
 
-def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, tmp_path):
+def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, tmp_path, fake_clock):
     cfg = FakeConfigManager(tmp_path)
     svc = TimelapseService(cfg, captures_dir=tmp_path)
     requests = []
@@ -793,8 +817,10 @@ def test_await_video_frame_requests_recovery_when_frames_go_stale(monkeypatch, t
     web.app.svc = SimpleNamespace(svcs={"videoqueue": videoqueue})
 
     try:
-        monkeypatch.setattr("web.service.timelapse.time.sleep", lambda seconds: None)
+        # a no-op sleep made both waits busy-spin for the real recovery period (4.7 s)
+        clock = fake_clock(timelapse_module)
         assert svc._await_video_frame(timeout=0.01, max_age=1.5) is False
+        assert sum(clock.slept) >= timelapse_module._RECOVERY_WAIT_SEC
     finally:
         web.app.svc = old_svc
 
@@ -870,11 +896,13 @@ def test_timelapse_external_camera_snapshot_skips_printer_video_wait(monkeypatch
         raise AssertionError("_await_video_frame should not be called for external cameras")
 
     def fake_capture(camera_settings, ffmpeg_path, frame_path, **kwargs):
-        captures.append({
-            "camera_settings": camera_settings,
-            "ffmpeg_path": ffmpeg_path,
-            **kwargs,
-        })
+        captures.append(
+            {
+                "camera_settings": camera_settings,
+                "ffmpeg_path": ffmpeg_path,
+                **kwargs,
+            }
+        )
         with open(frame_path, "wb") as fh:
             fh.write(b"jpg")
 
@@ -926,11 +954,13 @@ def test_timelapse_external_camera_snapshot_uses_printer_light(monkeypatch, tmp_
         raise AssertionError("_await_video_frame should not be called for external cameras")
 
     def fake_capture(camera_settings, ffmpeg_path, frame_path, **kwargs):
-        captures.append({
-            "camera_settings": camera_settings,
-            "ffmpeg_path": ffmpeg_path,
-            **kwargs,
-        })
+        captures.append(
+            {
+                "camera_settings": camera_settings,
+                "ffmpeg_path": ffmpeg_path,
+                **kwargs,
+            }
+        )
         with open(frame_path, "wb") as fh:
             fh.write(b"jpg")
 
@@ -938,7 +968,9 @@ def test_timelapse_external_camera_snapshot_uses_printer_light(monkeypatch, tmp_
         monkeypatch.setattr("web.service.timelapse._resolve_ffmpeg_path", lambda: "resolved-ffmpeg")
         monkeypatch.setattr(TimelapseService, "_await_video_frame", fail_if_called)
         monkeypatch.setattr("web.camera.capture_camera_snapshot_to_file", fake_capture)
-        monkeypatch.setattr("web.set_printer_light_state", lambda state, printer_index=None: light_calls.append(state) or True)
+        monkeypatch.setattr(
+            "web.runtime.set_printer_light_state", lambda state, printer_index=None: light_calls.append(state) or True
+        )
         monkeypatch.setattr("web.service.timelapse.time.sleep", lambda seconds: None)
         svc._take_snapshot()
     finally:
@@ -1073,7 +1105,8 @@ def test_start_capture_finalizes_stale_current_dir_for_different_filename(monkey
     monkeypatch.setattr(TimelapseService, "_stop_capture_thread", lambda self: None)
     monkeypatch.setattr("web.service.timelapse.threading.Thread", FakeThread)
     monkeypatch.setattr(
-        svc, "_spawn_finalize_thread",
+        svc,
+        "_spawn_finalize_thread",
         lambda d, f, c, suffix="": finalized.append((d, f, c, suffix)),
     )
 
@@ -1112,7 +1145,8 @@ def test_start_capture_discards_stale_current_dir_without_frames(monkeypatch, tm
     monkeypatch.setattr(TimelapseService, "_stop_capture_thread", lambda self: None)
     monkeypatch.setattr("web.service.timelapse.threading.Thread", FakeThread)
     monkeypatch.setattr(
-        svc, "_spawn_finalize_thread",
+        svc,
+        "_spawn_finalize_thread",
         lambda d, f, c, suffix="": finalized.append((d, f, c, suffix)),
     )
 
@@ -1133,8 +1167,8 @@ def test_handle_mqtt_service_stopped_restores_light_when_capture_active(monkeypa
     svc._light_was_on = False
 
     light_calls = []
-    monkeypatch.setattr(web, "get_video_service", lambda idx: None)
-    monkeypatch.setattr(web, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
+    monkeypatch.setattr(web.runtime, "get_video_service", lambda idx: None)
+    monkeypatch.setattr(web.runtime, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
 
     svc.handle_mqtt_service_stopped()
 
@@ -1151,8 +1185,8 @@ def test_handle_mqtt_service_stopped_noop_without_active_capture(monkeypatch, tm
     svc._light_mode = "session"
 
     light_calls = []
-    monkeypatch.setattr(web, "get_video_service", lambda idx: None)
-    monkeypatch.setattr(web, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
+    monkeypatch.setattr(web.runtime, "get_video_service", lambda idx: None)
+    monkeypatch.setattr(web.runtime, "set_printer_light_state", lambda state, idx: light_calls.append((state, idx)))
 
     svc.handle_mqtt_service_stopped()
 
@@ -1198,9 +1232,9 @@ def test_manual_snapshots_never_evict_archived_timelapse_collections(tmp_path):
     source = tmp_path / "manual-source.jpg"
     source.write_bytes(b"manual-jpg")
     from datetime import datetime as _dt
+
     manual_ids = [
-        svc.save_manual_snapshot(str(source), taken_at=_dt(2026, 2, 1, 12, 0, i))["collection_id"]
-        for i in range(5)
+        svc.save_manual_snapshot(str(source), taken_at=_dt(2026, 2, 1, 12, 0, i))["collection_id"] for i in range(5)
     ]
 
     remaining = set(os.listdir(base))
@@ -1226,8 +1260,9 @@ def test_snapshot_timestamps_carry_a_utc_offset(tmp_path):
 
 def test_archive_does_not_overwrite_a_collection_with_the_same_timestamp(tmp_path, monkeypatch):
     """A repeated local time (DST fall-back) must not rmtree an earlier archive (BUG-20)."""
-    import web.service.timelapse as timelapse_mod
     from datetime import datetime as _dt
+
+    import web.service.timelapse as timelapse_mod
 
     class _FrozenDatetime(_dt):
         @classmethod

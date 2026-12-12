@@ -3,17 +3,20 @@ import json
 import logging
 import threading
 import time
-
 from collections import OrderedDict
-
-from ..lib.service import Service, ServiceRestartSignal, ServiceStoppedError
-from .. import app
-
-from libflagship.pktdump import PacketWriter
-from libflagship.pppp import P2PCmdType, PktClose, Duid, Type, Xzyh, Aabb
-from libflagship.ppppapi import AnkerPPPPAsyncApi, PPPPState
+from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING, Any
 
 import cli.pppp
+from libflagship.pktdump import PacketWriter
+from libflagship.pppp import Aabb, Duid, P2PCmdType, PktClose, Type, Xzyh
+from libflagship.ppppapi import AnkerPPPPAsyncApi, PPPPState
+from web import runtime
+
+from ..lib.service import Service, ServiceRestartSignal, ServiceStoppedError
+
+if TYPE_CHECKING:
+    from cli.config import AnkerConfigManager
 
 log = logging.getLogger("pppp")
 
@@ -43,7 +46,7 @@ _STABLE_CONNECTION_SEC = 10.0
 # per-service-name locks let a transfer reserve the slot: it stops this
 # service for the duration, and worker_start() below refuses to reconnect
 # while the reservation is held.
-_session_locks = {}
+_session_locks: dict[str, threading.Lock] = {}
 _session_locks_guard = threading.Lock()
 
 
@@ -57,7 +60,7 @@ def _get_session_lock(service_name):
 
 
 @contextlib.contextmanager
-def reserve_session(printer_index=None):
+def reserve_session(printer_index: int | None = None) -> Iterator[None]:
     """Exclusively reserve a printer's PPPP session for a file transfer.
 
     Stops the shared PPPPService for the printer (if it currently wants to
@@ -65,37 +68,36 @@ def reserve_session(printer_index=None):
     it, and restarts it afterward. See the module-level comment above
     _session_locks for why this is necessary.
     """
-    import web
 
-    service_name = web.resolve_pppp_service_name(printer_index)
+    service_name = runtime.resolve_pppp_service_name(printer_index)
     lock = _get_session_lock(service_name)
     svc = None
     was_wanted = False
     try:
         with lock:
-            svc = getattr(app.svc, "svcs", {}).get(service_name)
+            svc = getattr(runtime.app.svc, "svcs", {}).get(service_name)
             was_wanted = bool(svc is not None and svc.wanted)
             if was_wanted:
                 # Intentionally ignores app.svc.refs (unlike register_services):
                 # the printer only supports one PPPP session, so a file transfer
                 # must preempt video/timelapse holders. VideoQueue self-heals
                 # once the service restarts below.
-                svc.stop()
+                svc.stop()  # type: ignore[union-attr]  # was_wanted implies svc is not None
                 # Field data: an actively streaming video session can take
                 # longer than 5s to fully relinquish its hold; proceeding
                 # before the stop is confirmed makes the transfer connect
                 # against a still-occupied printer session slot.
-                svc.await_stopped(timeout=15.0)
+                svc.await_stopped(timeout=15.0)  # type: ignore[union-attr]  # was_wanted implies svc is not None
             yield
     finally:
         # Restart outside the lock: worker_start() probes this same lock, and
         # starting while still holding it makes the service thread lose the
         # race and eat its default holdoff (~1s) on every upload.
         if was_wanted:
-            svc.start()
+            svc.start()  # type: ignore[union-attr]  # was_wanted implies svc is not None
 
 
-def probe_pppp(config, printer_index) -> bool:
+def probe_pppp(config: "AnkerConfigManager", printer_index: int) -> bool:
     """Try a PPPP LAN connection. Returns True if handshake succeeds, False otherwise.
 
     This intentionally does not use pppp_resolve_printer_ip(). The normal
@@ -115,44 +117,43 @@ def probe_pppp(config, printer_index) -> bool:
 
         discovered = cli.pppp.lan_search(config)
         return any(result.get("duid") == printer.p2p_duid for result in discovered)
-    except Exception:
+    except Exception as exc:
+        log.debug("PPPP probe of printer %s failed: %s", printer_index, exc)
         return False
 
 
 def _release_api_resources(api):
     """Best-effort close of an api's UDP socket and packet dump file."""
-    try:
-        if getattr(api, "sock", None):
-            try:
-                api.sock.shutdown(2)
-            except Exception:
-                pass
-            api.sock.close()
-    except Exception:
-        pass
+    sock = getattr(api, "sock", None)
+    if sock:
+        # OSError: ENOTCONN (a UDP socket has no connection to shut down) or already closed;
+        # AttributeError: a socket-like object without shutdown()/close().
+        with contextlib.suppress(AttributeError, OSError):
+            sock.shutdown(2)
+        with contextlib.suppress(AttributeError, OSError):
+            sock.close()
     close_dumper = getattr(getattr(api, "dumper", None), "close", None)
     if close_dumper is not None:
         try:
             close_dumper()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("Closing the PPPP packet dump failed: %s", exc)
 
 
 class PPPPService(Service):
-
     # PPPPService processes UDP packets for H.264 video ACKs. The default 10ms
     # floor from the base class caps ACK rate and causes video stalls; run at
     # full speed to match master behavior.
     _min_iteration_sec = 0.0
 
-    def __init__(self, printer_index=0):
+    def __init__(self, printer_index: int | None = 0) -> None:
         self.printer_index = 0 if printer_index is None else int(printer_index)
-        self.xzyh_handlers = []
+        self.xzyh_handlers: list[Callable[[Any], object]] = []
         self._handler_lock = threading.Lock()
-        self._log_repeat_state = OrderedDict()
+        self._log_repeat_state: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._connected_event = threading.Event()
         self._connect_failure_count = 0
-        self._connected_since = None
+        self._connected_since: float | None = None
         # Incremented per established connection; consumers compare it
         # instead of id(self._api), which CPython can reuse.
         self.connection_generation = 0
@@ -167,10 +168,7 @@ class PPPPService(Service):
         instead of hammering the printer every ~1s indefinitely.
         """
         connected_since = getattr(self, "_connected_since", None)
-        stable = (
-            connected_since is not None
-            and time.monotonic() - connected_since >= _STABLE_CONNECTION_SEC
-        )
+        stable = connected_since is not None and time.monotonic() - connected_since >= _STABLE_CONNECTION_SEC
         self._connected_since = None
         if stable:
             self._connect_failure_count = 0
@@ -188,7 +186,7 @@ class PPPPService(Service):
         return self._connected_event.wait(timeout)
 
     @property
-    def name(self):
+    def name(self) -> str:  # type: ignore[override]  # read-only here; Thread.name is writable
         return f"PPPPService[{self.printer_index}]"
 
     def _force_close_api(self):
@@ -218,22 +216,18 @@ class PPPPService(Service):
         try:
             if getattr(api, "state", None) == PPPPState.Connected:
                 api.send(PktClose())
-        except Exception:
-            pass
-        try:
+        except Exception as exc:
+            log.debug("Sending PPPP close before the forced close failed: %s", exc)
+        with contextlib.suppress(AttributeError):
             api.state = PPPPState.Disconnected
-        except Exception:
-            pass
         _release_api_resources(api)
         try:
             del self._api
-        except Exception:
-            try:
+        except AttributeError:
+            with contextlib.suppress(AttributeError):
                 self._api = None
-            except Exception:
-                pass
 
-    def stop(self):
+    def stop(self) -> None:
         was_wanted = self.wanted
         super().stop()
         if was_wanted:
@@ -253,43 +247,30 @@ class PPPPService(Service):
         # Move to end to mark as recently used
         self._log_repeat_state.move_to_end(key)
         state["count"] += 1
-        if (
-            (now - state["last_at"]) < cooldown
-            and (state["count"] % _REPEATED_LOG_NOTICE_COUNT) != 0
-        ):
+        if (now - state["last_at"]) < cooldown and (state["count"] % _REPEATED_LOG_NOTICE_COUNT) != 0:
             return
 
         state["last_at"] = now
         formatted = message % args if args else message
         log.log(level, "%s (seen %s times)", formatted, state["count"])
 
-    def api_command(self, commandType, **kwargs):
+    def api_command(self, commandType: int, **kwargs: Any) -> tuple[int, int]:
         api = getattr(self, "_api", None)
         if api is None or getattr(api, "state", None) != PPPPState.Connected:
             raise ConnectionError("No pppp connection")
-        cmd = {
-            "commandType": commandType,
-            **kwargs
-        }
-        return api.send_xzyh(
-            json.dumps(cmd).encode(),
-            cmd=P2PCmdType.P2P_JSON_CMD,
-            block=False
-        )
+        cmd = {"commandType": commandType, **kwargs}
+        return api.send_xzyh(json.dumps(cmd).encode(), cmd=P2PCmdType.P2P_JSON_CMD, block=False)
 
-    def worker_start(self):
-        import web
+    def worker_start(self) -> None:
 
-        printer_index = getattr(self, "printer_index", app.config.get("printer_index", 0))
-        service_name = web.resolve_pppp_service_name(printer_index)
+        printer_index = getattr(self, "printer_index", runtime.app.config.get("printer_index", 0))
+        service_name = runtime.resolve_pppp_service_name(printer_index)
         lock = _get_session_lock(service_name)
         if not lock.acquire(blocking=False):
-            raise ConnectionError(
-                "PPPP session reserved for a file transfer; retrying shortly"
-            )
+            raise ConnectionError("PPPP session reserved for a file transfer; retrying shortly")
         lock.release()
 
-        config = app.config["config"]
+        config = runtime.app.config["config"]
 
         deadline = time.monotonic() + _CONNECT_DEADLINE_SEC
 
@@ -302,14 +283,13 @@ class PPPPService(Service):
             config,
             printer,
             printer_index,
-            dumpfile=app.config.get("pppp_dump"),
+            dumpfile=runtime.app.config.get("pppp_dump"),
         )
         if not ip_addr:
             self._log_repeated(
                 logging.WARNING,
                 ("no_ip", printer_index, printer.p2p_duid),
-                "%s: PPPP connect aborted because no printer IP was resolved "
-                "(printer=%s, duid=%s)",
+                "%s: PPPP connect aborted because no printer IP was resolved (printer=%s, duid=%s)",
                 self.name,
                 printer.name,
                 printer.p2p_duid,
@@ -321,8 +301,8 @@ class PPPPService(Service):
 
         api = AnkerPPPPAsyncApi.open_lan(Duid.from_string(printer.p2p_duid), host=ip_addr)
         try:
-            if app.config["pppp_dump"]:
-                dumpfile = app.config["pppp_dump"]
+            if runtime.app.config["pppp_dump"]:
+                dumpfile = runtime.app.config["pppp_dump"]
                 log.info(f"Logging all pppp traffic to {dumpfile!r}")
                 pktwr = PacketWriter.open(dumpfile)
                 api.set_dumper(pktwr)
@@ -331,8 +311,7 @@ class PPPPService(Service):
             self._log_repeated(
                 logging.INFO,
                 ("connect_attempt", printer_index, ip_addr),
-                "%s: trying connect to printer %s (%s) over pppp using ip %s "
-                "(deadline=%.1fs)",
+                "%s: trying connect to printer %s (%s) over pppp using ip %s (deadline=%.1fs)",
                 self.name,
                 printer.name,
                 printer.p2p_duid,
@@ -349,27 +328,23 @@ class PPPPService(Service):
                     self._log_repeated(
                         logging.WARNING,
                         ("connect_timeout", printer_index, ip_addr),
-                        "%s: PPPP connection timed out after %.1fs "
-                        "(printer=%s, ip=%s, state=%s)",
+                        "%s: PPPP connection timed out after %.1fs (printer=%s, ip=%s, state=%s)",
                         self.name,
                         elapsed,
                         printer.name,
                         ip_addr,
                         getattr(api, "state", None),
                     )
-                    raise ServiceRestartSignal(
-                        "Connection rejected by device", delay=self._note_connection_lost()
-                    )
+                    raise ServiceRestartSignal("Connection rejected by device", delay=self._note_connection_lost())
                 try:
                     msg = api.recv(timeout=remaining)
                     api.process(msg)
-                except ConnectionResetError:
+                except ConnectionResetError as exc:
                     elapsed = time.monotonic() - started_at
                     self._log_repeated(
                         logging.WARNING,
                         ("connect_reset", printer_index, ip_addr),
-                        "%s: PPPP connection reset after %.1fs "
-                        "(printer=%s, ip=%s)",
+                        "%s: PPPP connection reset after %.1fs (printer=%s, ip=%s)",
                         self.name,
                         elapsed,
                         printer.name,
@@ -377,7 +352,7 @@ class PPPPService(Service):
                     )
                     raise ServiceRestartSignal(
                         "Connection rejected by device", delay=self._note_connection_lost()
-                    )
+                    ) from exc
         except BaseException:
             # Not yet handed to self._api, so nothing else would ever close
             # this socket or dump file on a timeout, reset or stop.
@@ -454,13 +429,13 @@ class PPPPService(Service):
         aabb, data = Aabb.parse_with_crc(p)[:2]
         return aabb, data
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
         api = getattr(self, "_api", None)
         if api is None:
             if getattr(self, "wanted", True):
                 raise ServiceRestartSignal(
-                "PPPP API missing while service is wanted", delay=self._note_connection_lost()
-            )
+                    "PPPP API missing while service is wanted", delay=self._note_connection_lost()
+                )
             return
 
         # A stale/disconnected API object after video recovery is not a usable
@@ -469,18 +444,18 @@ class PPPPService(Service):
         if getattr(api, "state", PPPPState.Connected) != PPPPState.Connected:
             if getattr(self, "wanted", True):
                 raise ServiceRestartSignal(
-                "PPPP API exists but is not connected while service is wanted",
-                delay=self._note_connection_lost(),
-            )
+                    "PPPP API exists but is not connected while service is wanted",
+                    delay=self._note_connection_lost(),
+                )
             return
 
         poll_started = time.monotonic()
         try:
             msg = api.poll(timeout=timeout)
-        except (ConnectionResetError, OSError):
+        except (ConnectionResetError, OSError) as exc:
             if not getattr(self, "wanted", True):
                 return
-            raise ServiceRestartSignal(delay=self._note_connection_lost())
+            raise ServiceRestartSignal(delay=self._note_connection_lost()) from exc
         if msg is None and timeout and time.monotonic() - poll_started < 0.001:
             # Nothing received, yet poll() did not wait: the socket is not blocking. This service
             # has no iteration floor (video needs every packet), so without this an empty socket
@@ -503,21 +478,20 @@ class PPPPService(Service):
         if api is None:
             if getattr(self, "wanted", True):
                 raise ServiceRestartSignal(
-                "PPPP API disappeared during worker loop", delay=self._note_connection_lost()
-            )
+                    "PPPP API disappeared during worker loop", delay=self._note_connection_lost()
+                )
             return
 
         if getattr(api, "state", PPPPState.Connected) != PPPPState.Connected:
             if getattr(self, "wanted", True):
                 raise ServiceRestartSignal(
-                "PPPP API disconnected during worker loop", delay=self._note_connection_lost()
-            )
+                    "PPPP API disconnected during worker loop", delay=self._note_connection_lost()
+                )
             return
 
         chans = getattr(api, "chans", [])
-        if len(chans) > 1 and hasattr(chans[1], "skip_rx_gap"):
-            if chans[1].skip_rx_gap(max_queued=8):
-                self._drain_xzyh(chan=1)
+        if len(chans) > 1 and hasattr(chans[1], "skip_rx_gap") and chans[1].skip_rx_gap(max_queued=8):
+            self._drain_xzyh(chan=1)
 
         if not msg or msg.type != Type.DRW:
             return
@@ -530,9 +504,9 @@ class PPPPService(Service):
             if not header:
                 return
 
-            if header[:4] == b'XZYH':
+            if header[:4] == b"XZYH":
                 drain_xzyh = True
-            elif header[:2] == b'\xAA\xBB':
+            elif header[:2] == b"\xaa\xbb":
                 aabb_header = ch.peek(12, timeout=0)
                 if not aabb_header:
                     return
@@ -559,7 +533,7 @@ class PPPPService(Service):
         if drain_xzyh:
             self._drain_xzyh(chan=msg.chan)
 
-    def worker_stop(self):
+    def worker_stop(self) -> None:
         if hasattr(self, "_connected_event"):
             self._connected_event.clear()
         self._force_close_api()
@@ -568,9 +542,7 @@ class PPPPService(Service):
     def _set_ha_pppp_connected(self, value):
         """Report the PPPP link state to the Home Assistant bridge (best effort)."""
         try:
-            import web
-
-            mqtt = web.get_mqtt_service(getattr(self, "printer_index", None))
+            mqtt = runtime.get_mqtt_service(getattr(self, "printer_index", None))
             ha = getattr(mqtt, "_ha", None) if mqtt is not None else None
             if ha is not None:
                 ha.update_state(pppp_connected=bool(value))
@@ -578,7 +550,7 @@ class PPPPService(Service):
             log.debug(f"PPPP: could not report pppp_connected to HA: {err}")
 
     @property
-    def connected(self):
+    def connected(self) -> bool:
         api = getattr(self, "_api", None)
         if api is None:
             return False

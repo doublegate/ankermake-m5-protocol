@@ -13,7 +13,7 @@ import re
 MAX_NAME_BYTES = 120
 
 
-def safe_name(name, default="print", max_bytes=MAX_NAME_BYTES):
+def safe_name(name: object, default: str = "print", max_bytes: int = MAX_NAME_BYTES) -> str:
     """A file-name-safe form of ``name``: its last path component (either separator), letters
     and digits of any script plus "-_.", no "..", no leading or trailing dot, at most
     ``max_bytes`` bytes of UTF-8 (never cut inside a character)."""

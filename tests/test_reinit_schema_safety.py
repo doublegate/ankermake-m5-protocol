@@ -98,7 +98,7 @@ def test_shared_history_db_is_migrated_once_and_siblings_reconnect(tmp_path):
         tmp_path, _Store("f.db", events), [_Store("h.db", events), _Store("h.db", events), _Store("h.db", events)]
     )
     try:
-        assert web._reinit_databases() == []
+        assert web.lifecycle._reinit_databases() == []
     finally:
         _restore_security_state(*state)
     assert events == [("f.db", True), ("h.db", True), ("h.db", False), ("h.db", False)]
@@ -109,7 +109,7 @@ def test_reinit_failures_are_returned_and_logged(tmp_path, caplog):
     state = _with_services(tmp_path, _Store("f.db", events, fail=True), [_Store("h.db", events)])
     try:
         with caplog.at_level(logging.ERROR):
-            failures = web._reinit_databases()
+            failures = web.lifecycle._reinit_databases()
     finally:
         _restore_security_state(*state)
     assert (len(failures) == 1 and "filament" in failures[0].lower()) or "f.db" in failures[0]
@@ -127,7 +127,7 @@ def test_services_are_snapshotted_before_iterating(tmp_path):
 
     state = _with_services(tmp_path, None, [Growing("h.db", events), _Store("h2.db", events)])
     try:
-        assert web._reinit_databases() == []
+        assert web.lifecycle._reinit_databases() == []
     finally:
         _restore_security_state(*state)
 
@@ -159,8 +159,8 @@ def test_restart_all_runs_the_hook_after_stopping_and_before_starting():
 
 def test_reload_re_inits_between_stop_and_start(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(web, "register_services", lambda app_: None)
-    monkeypatch.setattr(web, "_reinit_databases", lambda: calls.append("reinit") or [])
+    monkeypatch.setattr(web.lifecycle, "register_services", lambda app_: None)
+    monkeypatch.setattr(web.lifecycle, "_reinit_databases", lambda: calls.append("reinit") or [])
     state = _install_security_state(tmp_path)
 
     class Svc:
@@ -193,7 +193,9 @@ def test_import_re_inits_right_after_the_restore(web_client, monkeypatch):
     blob = _export(web_client).data
     seen = []
     monkeypatch.setattr(
-        web, "_reinit_databases", lambda: seen.append(web_client.manager.config_path("default").exists()) or []
+        web.lifecycle,
+        "_reinit_databases",
+        lambda: seen.append(web_client.manager.config_path("default").exists()) or [],
     )
     resp = _post_import(web_client, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     assert resp.status_code == 200
@@ -203,7 +205,7 @@ def test_import_re_inits_right_after_the_restore(web_client, monkeypatch):
 
 def test_import_reports_a_failed_re_init(web_client, monkeypatch):
     blob = _export(web_client).data
-    monkeypatch.setattr(web, "_reinit_databases", lambda: ["history.db: OperationalError"])
+    monkeypatch.setattr(web.lifecycle, "_reinit_databases", lambda: ["history.db: OperationalError"])
     resp = _post_import(web_client, blob, passphrase=PASSPHRASE, confirm_overwrite="1")
     assert resp.status_code == 200
     assert "history.db" in resp.get_json()["warning"]

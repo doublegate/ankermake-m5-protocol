@@ -3,6 +3,7 @@
 An empty or malformed numeric environment variable must fall back to the
 default with a warning instead of raising at import or config-load time.
 """
+
 import math
 import os
 import subprocess
@@ -19,7 +20,6 @@ from cli.model import (
     default_timelapse_config,
 )
 from web.service.history import PrintHistory
-
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,10 +76,13 @@ def test_env_warning_is_logged_once_per_variable_and_value(caplog):
     assert caplog.text.count("ANKERCTL_TEST_INT") == 1
 
 
-@pytest.mark.parametrize("name", [
-    "TIMELAPSE_INTERVAL_SEC",
-    "TIMELAPSE_MAX_VIDEOS",
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TIMELAPSE_INTERVAL_SEC",
+        "TIMELAPSE_MAX_VIDEOS",
+    ],
+)
 @pytest.mark.parametrize("raw", ["", "not-a-number"])
 def test_timelapse_defaults_survive_bad_env(monkeypatch, name, raw):
     monkeypatch.setenv(name, raw)
@@ -94,15 +97,18 @@ def test_home_assistant_defaults_survive_bad_port(monkeypatch, raw):
     assert default_home_assistant_config()["mqtt_port"] == 1883
 
 
-@pytest.mark.parametrize("name,key,expected", [
-    ("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", "manual_swap_preheat_temp_c", 180),
-    ("FILAMENT_QUICK_MOVE_LENGTH_MM", "quick_move_length_mm", 40.0),
-    ("FILAMENT_SWAP_PRIME_LENGTH_MM", "swap_prime_length_mm", 10.0),
-    ("FILAMENT_SWAP_UNLOAD_LENGTH_MM", "swap_unload_length_mm", 40.0),
-    ("FILAMENT_SWAP_LOAD_LENGTH_MM", "swap_load_length_mm", 120.0),
-    ("FILAMENT_SWAP_HOME_PAUSE_S", "swap_home_pause_s", 70.0),
-    ("FILAMENT_SWAP_HOME_SETTLE_S", "swap_home_pause_s", 70.0),
-])
+@pytest.mark.parametrize(
+    "name,key,expected",
+    [
+        ("FILAMENT_MANUAL_SWAP_PREHEAT_TEMP_C", "manual_swap_preheat_temp_c", 180),
+        ("FILAMENT_QUICK_MOVE_LENGTH_MM", "quick_move_length_mm", 40.0),
+        ("FILAMENT_SWAP_PRIME_LENGTH_MM", "swap_prime_length_mm", 10.0),
+        ("FILAMENT_SWAP_UNLOAD_LENGTH_MM", "swap_unload_length_mm", 40.0),
+        ("FILAMENT_SWAP_LOAD_LENGTH_MM", "swap_load_length_mm", 120.0),
+        ("FILAMENT_SWAP_HOME_PAUSE_S", "swap_home_pause_s", 70.0),
+        ("FILAMENT_SWAP_HOME_SETTLE_S", "swap_home_pause_s", 70.0),
+    ],
+)
 def test_filament_defaults_survive_bad_env(monkeypatch, name, key, expected):
     monkeypatch.setenv(name, "bogus")
     assert default_filament_service_config()[key] == expected
@@ -147,13 +153,13 @@ def test_web_import_survives_bad_filament_timing_env():
     env.pop("ANKERCTL_LOG_DIR", None)
     code = (
         "import web; "
-        "print(web.FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C, "
-        "web.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S, "
-        "web.FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S, "
-        "web.FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S, "
-        "web.FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM, "
-        "web.FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S, "
-        "web.FILAMENT_SERVICE_TEMP_MAX_AGE_S)"
+        "print(web.filament_swap.FILAMENT_SERVICE_SWAP_HOME_READY_TEMP_C, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_HOME_SETTLE_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_MOTION_SETTLE_S, "
+        "web.filament_swap.FILAMENT_SERVICE_SWAP_PARK_MIN_TRAVEL_MM, "
+        "web.filament_swap.FILAMENT_SERVICE_TARGET_ACK_TIMEOUT_S, "
+        "web.filament_swap.FILAMENT_SERVICE_TEMP_MAX_AGE_S)"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -165,3 +171,36 @@ def test_web_import_survives_bad_filament_timing_env():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["180", "70.0", "0.75", "1.0", "250.0", "3.0", "15.0"]
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(None, "dflt"), ("1", True), (" On ", True), ("off", False), ("", False), ("perhaps", "dflt")],
+)
+def test_env_bool_strict(raw, expected, caplog):
+    env = {} if raw is None else {"FLAG": raw}
+    with caplog.at_level("WARNING"):
+        assert cli.env.env_bool("FLAG", "dflt", env=env) == expected
+    assert ("FLAG='perhaps'" in caplog.text) == (raw == "perhaps")
+
+
+@pytest.mark.parametrize("raw, expected", [(None, True), ("yes", True), ("off", False), ("on", False), ("x", False)])
+def test_env_bool_lenient_reads_other_values_as_false(raw, expected, caplog):
+    env = {} if raw is None else {"FLAG": raw}
+    with caplog.at_level("WARNING"):
+        assert cli.env.env_bool("FLAG", True, env=env, true_values=("yes",), false_values=None) is expected
+    # A standard false word is silent; anything else is reported as read as false.
+    assert ("as false" in caplog.text) == (raw in ("on", "x"))
+
+
+def test_env_choice_and_path_and_str():
+    env = {"MODE": " Fast ", "RATE": "25", "BAD": "7", "DIR": "  /srv/x ", "BLANK": "  ", "EMPTY": ""}
+    assert cli.env.env_choice("MODE", "slow", {"fast", "slow"}, env=env) == "fast"
+    assert cli.env.env_choice("RATE", None, (5, 25), parse=int, env=env) == 25
+    assert cli.env.env_choice("BAD", 5, (5, 25), parse=int, env=env) == 5
+    assert cli.env.env_choice("MISSING", "slow", {"slow"}, env=env) == "slow"
+    assert cli.env.env_path("DIR", "/d", env=env) == "/srv/x"
+    assert cli.env.env_path("BLANK", "/d", env=env) == "/d"
+    assert cli.env.env_path("MISSING", env=env) is None
+    assert cli.env.env_str("EMPTY", "x", env=env) == ""
+    assert cli.env.env_str("MISSING", "x", env=env) == "x"

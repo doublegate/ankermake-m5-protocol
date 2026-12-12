@@ -1,15 +1,15 @@
 PYTHON ?= python3
 PYINSTALLER ?= $(PYTHON) -m PyInstaller
 
-.PHONY: update diff test check install-tools bundle-linux clean lock lock-check
+.PHONY: update diff test check lint typecheck coverage install-tools bundle-linux clean lock lock-check env-docs
 
 update:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -u
-	@transwarp -D specification -I templates/js/     -L templates/lib -O static      -u
+	@transwarp -D specification -I templates/js/     -L templates/lib -O static/js/core -u
 
 diff:
 	@transwarp -D specification -I templates/python/ -L templates/lib -O libflagship -d
-	@transwarp -D specification -I templates/js/     -L templates/lib -O static      -d
+	@transwarp -D specification -I templates/js/     -L templates/lib -O static/js/core -d
 
 test:
 	@$(PYTHON) -m pytest
@@ -17,6 +17,32 @@ test:
 check:
 	@$(PYTHON) -m compileall ankerctl.py cli libflagship web tests
 	@$(PYTHON) -m pytest
+
+# ruff (pinned in requirements-dev.txt; configured in pyproject.toml) over the whole tree. CI
+# runs this as a blocking gate: no findings, nothing to reformat.
+lint:
+	@$(PYTHON) -m ruff check .
+	@$(PYTHON) -m ruff format --check .
+
+# mypy (pinned in requirements-dev.txt; scope and settings in [tool.mypy] in pyproject.toml) over
+# the annotated public interfaces of cli/, libflagship/ and web/. CI runs it as a blocking gate.
+typecheck:
+	@$(PYTHON) -m mypy
+
+# Statement coverage of ankerctl.py, cli/, libflagship/ and web/ ([tool.coverage.run] in
+# pyproject.toml). CI fails below COVERAGE_FLOOR: the total measured when the floor was set,
+# rounded down. Raise it when coverage rises; never lower it to make a change pass.
+COVERAGE_FLOOR ?= 83
+
+coverage:
+	@$(PYTHON) -m coverage run -m pytest -q
+	@$(PYTHON) -m coverage report --fail-under=$(COVERAGE_FLOOR)
+
+# The environment-variable reference (docs/agents/configuration.md) and the README table are
+# generated from cli/env_registry.py; tests/test_env_registry.py fails when they are stale.
+# .env.example: python3 scripts/gen_env_docs.py --write-env-example
+env-docs:
+	@$(PYTHON) scripts/gen_env_docs.py
 
 bundle-linux:
 	@$(PYINSTALLER) --noconfirm --clean packaging/pyinstaller/ankerctl.spec

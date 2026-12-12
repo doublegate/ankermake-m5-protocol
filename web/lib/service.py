@@ -1,14 +1,16 @@
 import atexit
-import logging as log
 import contextlib
+import logging
 import math
-import threading
-import time
-
-from enum import Enum
-from threading import Thread, Event, Lock, RLock, current_thread
 import queue
+import time
+from collections.abc import Callable, Iterator
+from enum import Enum
 from queue import Queue
+from threading import Event, Lock, RLock, Thread, current_thread
+from typing import Any, Self
+
+log = logging.getLogger(__name__)
 
 _SERVICE_MIN_ITERATION_SEC = 0.010
 _START_FAILURE_REPEAT_NOTICE_SECONDS = 10.0
@@ -22,18 +24,18 @@ _STREAM_POLL_SEC = 1.0
 class Holdoff:
     """Retry delay on the monotonic clock (immune to NTP/DST wall-clock steps)."""
 
-    def __init__(self):
-        self.deadline = None
+    def __init__(self) -> None:
+        self.deadline: float | None = None
 
     # Monotonic seconds: an NTP step of the wall clock must not stretch or
     # skip a retry holdoff.
-    def reset(self, delay=None):
+    def reset(self, delay: float | None = None) -> None:
         self.deadline = time.monotonic()
         if delay:
             self.deadline += delay
 
     @property
-    def passed(self):
+    def passed(self) -> bool:
         return self.deadline is None or time.monotonic() > self.deadline
 
 
@@ -58,7 +60,7 @@ class ServiceUnavailableError(ServiceError):
     deadline: the answer is immediate and expected, not a timeout.
     """
 
-    def __init__(self, msg="", retry_after=None):
+    def __init__(self, msg: str = "", retry_after: float | None = None) -> None:
         super().__init__(msg)
         self.retry_after = retry_after
 
@@ -68,22 +70,21 @@ class ServiceSignal(Exception):
 
 
 class ServiceRestartSignal(ServiceSignal):
-    def __init__(self, msg="", delay: float = 1.0):
+    def __init__(self, msg: str = "", delay: float = 1.0) -> None:
         super().__init__(msg)
         self.delay = delay
 
 
 class RunState(Enum):
     Starting = 2
-    Running  = 3
+    Running = 3
     # Idle     = 4
     Stopping = 5
-    Stopped  = 6
+    Stopped = 6
 
 
 class Service(Thread):
-
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.running = True
         self.persistent = False
@@ -91,7 +92,7 @@ class Service(Thread):
         self.state = RunState.Stopped
         self.wanted = False
         self._event = Event()
-        self.handlers = []
+        self.handlers: list[Callable[[Any], object]] = []
         self._holdoff = Holdoff()
         # A ServiceRestartSignal's delay, spent between the stop and the next start.
         self._restart_delay = 0.0
@@ -105,33 +106,33 @@ class Service(Thread):
         # N-5: Event-based ready/stopped signalling — no polling loops
         self._ready_event = Event()
         self._stopped_event = Event()
-        self._stopped_event.set()   # starts in stopped state
+        self._stopped_event.set()  # starts in stopped state
         # Serialize overlapping restart() calls: a stale `wanted` snapshot taken
         # before another thread's stop()/start() sequence can otherwise leave
         # the service stopped after two concurrent restarts.
         self._restart_lock = Lock()
         # S-4: snapshot-based handler dispatch to avoid holding lock during callbacks
         self._handlers_lock = Lock()
-        self._handlers_snapshot = ()
+        self._handlers_snapshot: tuple[Callable[[Any], object], ...] = ()
         self._handlers_dirty = False
         self.daemon = True
         super().start()
 
     @property
-    def name(self):
+    def name(self) -> str:  # type: ignore[override]  # read-only here; Thread.name is writable
         return type(self).__name__
 
     # Decide on `wanted` alone: the thread may not have acted on the previous
     # request yet, so `state` can still show the old value. Checking it here
     # dropped a stop() issued right after start() (and vice versa).
-    def start(self):
+    def start(self) -> None:
         if self.wanted:
             return
         log.info(f"{self.name}: Requesting start")
         self.wanted = True
         self._event.set()
 
-    def stop(self):
+    def stop(self) -> None:
         if not self.wanted:
             return
         log.info(f"{self.name}: Requesting stop")
@@ -139,7 +140,7 @@ class Service(Thread):
         self._restart_delay = 0.0  # a later deliberate start must not inherit a back-off
         self._event.set()
 
-    def wake(self):
+    def wake(self) -> None:
         """Cancel the current holdoff and wake the service thread immediately.
 
         Safe to call from any thread. Used when an external event means the
@@ -149,7 +150,7 @@ class Service(Thread):
         self._restart_delay = 0.0
         self._event.set()
 
-    def restart(self):
+    def restart(self) -> None:
         with self._restart_lock:
             log.info(f"{self.name}: Requesting restart")
             wanted = self.wanted
@@ -159,7 +160,7 @@ class Service(Thread):
                 self.start()
                 self.await_ready()
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         if self.state != RunState.Stopped:
             self.stop()
             self.await_stopped()
@@ -168,7 +169,7 @@ class Service(Thread):
         self._event.set()
         return self.join()
 
-    def idle(self, timeout=None):
+    def idle(self, timeout: float | None = None) -> None:
         if self._event.wait(timeout=timeout):
             self._event.clear()
 
@@ -203,7 +204,7 @@ class Service(Thread):
             self._start_failure_last_notice_at = now
             self._start_failure_suppressed = False
             if retrying and not isinstance(exc, ServiceStoppedError):
-                log.exception(f"{self.name}: Failed to start worker: {exc}. {action}")
+                log.exception(f"{self.name}: Failed to start worker: {exc}. {action}")  # noqa: LOG004 -- only called from the except block in worker start, so exc is the active exception
             else:
                 log.error(f"{self.name}: Failed to start worker: {exc}. {action}")
             return
@@ -222,10 +223,9 @@ class Service(Thread):
             )
             return
 
-        if (
-            (now - self._start_failure_last_notice_at) < _START_FAILURE_REPEAT_NOTICE_SECONDS
-            and (count % _START_FAILURE_REPEAT_NOTICE_COUNT) != 0
-        ):
+        if (now - self._start_failure_last_notice_at) < _START_FAILURE_REPEAT_NOTICE_SECONDS and (
+            count % _START_FAILURE_REPEAT_NOTICE_COUNT
+        ) != 0:
             return
 
         self._start_failure_last_notice_at = now
@@ -281,7 +281,7 @@ class Service(Thread):
             self.state = RunState.Stopping
             return
         _elapsed = time.monotonic() - _t0
-        _floor = getattr(self, '_min_iteration_sec', _SERVICE_MIN_ITERATION_SEC)
+        _floor = getattr(self, "_min_iteration_sec", _SERVICE_MIN_ITERATION_SEC)
         _remaining = _floor - _elapsed
         if _remaining > 0:
             time.sleep(_remaining)
@@ -309,7 +309,7 @@ class Service(Thread):
             self.state = RunState.Stopped
             self._stopped_event.set()
 
-    def run(self):
+    def run(self) -> None:
         self.worker_init()
 
         while self.running:
@@ -376,23 +376,23 @@ class Service(Thread):
         except Exception:
             log.exception(f"{self.name}: worker_abandon() failed")
 
-    def worker_init(self):
+    def worker_init(self) -> None:
         pass
 
-    def worker_abandon(self):
+    def worker_abandon(self) -> None:
         """A start that was pending (a restart's delay, or a retry) is cancelled: release
         anything worker_stop() kept for the restart. worker_start() has not run again."""
 
-    def worker_start(self):
+    def worker_start(self) -> None:
         pass
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
         pass
 
-    def worker_stop(self):
+    def worker_stop(self) -> None:
         pass
 
-    def notify(self, data):
+    def notify(self, data: Any) -> None:
         # S-4: Use a snapshot of handlers to avoid holding a lock during callbacks.
         # Rebuild the snapshot only when the handler list has changed.
         if self._handlers_dirty:
@@ -406,7 +406,7 @@ class Service(Thread):
                 log.exception("handler error")
 
     @contextlib.contextmanager
-    def tap(self, handler):
+    def tap(self, handler: Callable[[Any], object]) -> Iterator[Self]:
         with self._handlers_lock:
             self.handlers.append(handler)
             self._handlers_dirty = True
@@ -421,7 +421,7 @@ class Service(Thread):
                 else:
                     self._handlers_dirty = True
 
-    def backoff_remaining(self):
+    def backoff_remaining(self) -> float:
         """Seconds until a pending (re)start may run: a restart's delay or a failed start's
         retry. 0 when none is pending."""
         deadline = self._holdoff.deadline
@@ -429,7 +429,7 @@ class Service(Thread):
             return 0.0
         return max(0.0, deadline - time.monotonic())
 
-    def await_ready(self, timeout=None):
+    def await_ready(self, timeout: float | None = None) -> bool:
         """Block until the worker started. With ``timeout`` (seconds), raise
         ServiceUnavailableError instead of waiting longer: a request must not hang while a
         service keeps failing to start (issue #133). Without it, wait as long as it takes."""
@@ -457,7 +457,7 @@ class Service(Thread):
                 log.debug(f"{self.name}: Ready (state check)")
                 return True
 
-    def await_stopped(self, timeout=None):
+    def await_stopped(self, timeout: float | None = None) -> bool:
         deadline = None
         if timeout is not None:
             deadline = time.monotonic() + max(0.0, float(timeout))
@@ -486,10 +486,9 @@ class Service(Thread):
 
 
 class ServiceManager:
-
-    def __init__(self):
-        self.svcs = {}
-        self.refs = {}
+    def __init__(self) -> None:
+        self.svcs: dict[str, Service] = {}
+        self.refs: dict[str, int] = {}
         self.shutting_down = False
         # S-3: RLock for nested borrow() calls (e.g. a service borrowing another)
         self._lock = RLock()
@@ -501,7 +500,7 @@ class ServiceManager:
     def __contains__(self, name):
         return name in self.svcs
 
-    def atexit(self):
+    def atexit(self) -> None:
         self.shutting_down = True
         log.debug("ServiceManager: Shutting down threads..")
         self.dump()
@@ -540,21 +539,21 @@ class ServiceManager:
 
         log.info("ServiceManager: Shutdown complete")
 
-    def dump(self):
+    def dump(self) -> None:
         log.debug("Service state")
         for name in self.svcs:
             svc = self.svcs[name]
             ref = self.refs[name]
             log.debug(f"  [{ref:>4}] {name:20} running={svc.running} state={svc.state} wanted={svc.wanted}")
 
-    def register(self, name: str, svc: Service):
+    def register(self, name: str, svc: Service) -> None:
         if name in self:
             raise KeyError(f"Trying to register {name!r} as {svc} while already taken by {self.svcs[name]}")
 
         self.svcs[name] = svc
         self.refs[name] = 0
 
-    def unregister(self, name: str):
+    def unregister(self, name: str) -> None:
         if name not in self:
             raise KeyError(f"Trying to unregister unknown service {name!r}")
 
@@ -564,8 +563,16 @@ class ServiceManager:
         del self.svcs[name]
         del self.refs[name]
 
+    @staticmethod
+    def _wake_for_replacement(name, old):
+        """Set the old service's wake-up event so its loop notices it should stop."""
+        try:
+            if hasattr(old, "_event"):
+                old._event.set()
+        except Exception as exc:
+            log.debug("%s: waking the old service failed: %s", name, exc)
 
-    def replace_service(self, name: str, svc: Service):
+    def replace_service(self, name: str, svc: Service) -> None:
         if name not in self:
             raise KeyError(f"Trying to replace unknown service {name!r}")
 
@@ -574,26 +581,16 @@ class ServiceManager:
         replacing_current_thread = old is current_thread()
         try:
             old.stop()
-        except Exception:
-            try:
-                old.wanted = False
-            except Exception:
-                pass
-        else:
-            try:
-                old.wanted = False
-            except Exception:
-                pass
-        try:
-            if hasattr(old, "_event"):
-                old._event.set()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("%s: stop() of the old service failed: %s", name, exc)
+        with contextlib.suppress(AttributeError):
+            old.wanted = False
+        self._wake_for_replacement(name, old)
         try:
             if hasattr(old, "_force_close_api"):
                 old._force_close_api()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.debug("%s: closing the old service's connection failed: %s", name, exc)
 
         if not stopped and replacing_current_thread:
             log.warning("%s: Replacement requested from the old service thread; skipping stop wait", name)
@@ -611,15 +608,9 @@ class ServiceManager:
                 _REPLACE_SERVICE_STOP_TIMEOUT_SECONDS,
             )
 
-        try:
+        with contextlib.suppress(AttributeError):
             old.running = False
-        except Exception:
-            pass
-        try:
-            if hasattr(old, "_event"):
-                old._event.set()
-        except Exception:
-            pass
+        self._wake_for_replacement(name, old)
         try:
             if hasattr(old, "join") and not replacing_current_thread:
                 old.join(timeout=_REPLACE_SERVICE_JOIN_TIMEOUT_SECONDS)
@@ -630,7 +621,7 @@ class ServiceManager:
             self.svcs[name] = svc
             self.refs[name] = 0
 
-    def restart_all(self, await_ready=True, before_start=None):
+    def restart_all(self, await_ready: bool = True, before_start: Callable[[], object] | None = None) -> None:
         """Stop every service, then start the wanted ones again.
 
         ``before_start`` runs once while all workers are stopped (used to re-open databases a
@@ -642,7 +633,7 @@ class ServiceManager:
             wanted[name] = svc.wanted
             svc.stop()
 
-        for name, svc in self.svcs.items():
+        for svc in self.svcs.values():
             svc.await_stopped()
 
         if before_start is not None:
@@ -657,14 +648,12 @@ class ServiceManager:
             if not await_ready:
                 continue
 
-            try:
+            # ignore service stopped error, since restart_all() is a
+            # best-effort function.
+            with contextlib.suppress(ServiceStoppedError):
                 svc.await_ready()
-            except ServiceStoppedError:
-                # ignore service stopped error, since restart_all() is a
-                # best-effort function.
-                pass
 
-    def get(self, name: str, ready=True, timeout=None) -> Service:
+    def get(self, name: str, ready: bool = True, timeout: float | None = None) -> Service:
         if name not in self:
             raise KeyError(f"Requested unknown service {name!r}")
 
@@ -687,11 +676,11 @@ class ServiceManager:
         with self._lock:
             svc = self.svcs[name]
             should_start = False
-            if self.refs[name] == 1:
-                should_start = True
-            elif not svc.wanted and svc.state == RunState.Stopped:
-                should_start = True
-            elif svc.state == RunState.Stopped:
+            if (
+                self.refs[name] == 1
+                or (not svc.wanted and svc.state == RunState.Stopped)
+                or svc.state == RunState.Stopped
+            ):
                 should_start = True
 
             if should_start:
@@ -709,7 +698,7 @@ class ServiceManager:
             self.put(name, svc)
             raise
 
-    def put(self, name: str, svc: Service = None):
+    def put(self, name: str, svc: Service | None = None) -> None:
         """Release a reference taken by get().
 
         Pass the instance get() returned when available: after
@@ -738,7 +727,7 @@ class ServiceManager:
                 svc.stop()
 
     @contextlib.contextmanager
-    def borrow(self, name: str, timeout=None):
+    def borrow(self, name: str, timeout: float | None = None) -> Iterator[Service]:
         """Borrow a ready service. ``timeout`` bounds the wait for readiness (see get())."""
         svc = self.get(name) if timeout is None else self.get(name, timeout=timeout)
         try:
@@ -749,17 +738,13 @@ class ServiceManager:
     @staticmethod
     def _enqueue_stream_item(q, data):
         if q.maxsize and q.full():
-            try:
+            with contextlib.suppress(queue.Empty):
                 q.get_nowait()
-            except queue.Empty:
-                pass
-        try:
+        # If another producer won the race, drop the stale realtime item.
+        with contextlib.suppress(queue.Full):
             q.put_nowait(data)
-        except queue.Full:
-            # If another producer won the race, drop the stale realtime item.
-            pass
 
-    def stream(self, name: str, maxsize=0, keep_streaming=None):
+    def stream(self, name: str, maxsize: int = 0, keep_streaming: Callable[[], bool] | None = None) -> Iterator[Any]:
         """Yield service notifications while the service runs.
 
         keep_streaming, if given, is polled while no data arrives; returning
@@ -769,7 +754,7 @@ class ServiceManager:
         """
         try:
             with self.borrow(name) as svc:
-                q = Queue(maxsize=max(0, int(maxsize or 0)))
+                q: Queue[Any] = Queue(maxsize=max(0, int(maxsize or 0)))
 
                 with svc.tap(lambda data: self._enqueue_stream_item(q, data)):
                     # Through the service's own restarts (still wanted), so a consumer such as

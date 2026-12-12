@@ -1,13 +1,18 @@
-import logging as log
+import contextlib
+import logging
 import os
 import re
 import tempfile
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlparse
 
 import requests
 
 from ..outbound import BlockedURL, check_configured_url, check_untrusted_url
 from .events import EVENT_ENV_OVERRIDES, EVENT_TITLES
+
+log = logging.getLogger(__name__)
 
 # Attachments are snapshots ankerctl writes to the temp directory, or printer preview URLs.
 _ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
@@ -28,15 +33,32 @@ def _allowed_local_attachment(path):
         return False
     return inside and os.path.isfile(real)
 
+
 DEFAULT_TIMEOUT = 10
 
 _BOOL_TRUE = {"1", "true", "yes", "on", "y", "t"}
 _BOOL_FALSE = {"0", "false", "no", "off", "n", "f"}
 
 
-class SafeDict(dict):
+def _remove_quietly(path):
+    with contextlib.suppress(OSError):
+        os.remove(path)
 
-    def __missing__(self, key):
+
+def _close_quietly(fp):
+    with contextlib.suppress(OSError):
+        fp.close()
+
+
+def _open_for_upload(cleanup, path):
+    """Open `path` for requests.post; `cleanup` (an ExitStack) closes it when the request is done."""
+    fp = open(path, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed by `cleanup`
+    cleanup.callback(_close_quietly, fp)
+    return fp
+
+
+class SafeDict(dict):
+    def __missing__(self, key: str) -> str:
         return "{" + key + "}"
 
 
@@ -103,15 +125,19 @@ def _is_url(value):
 def _attachment_name_from_url(url):
     try:
         parsed = urlparse(url)
-    except Exception:
+    except (AttributeError, TypeError, ValueError):  # not a string, or not a parseable URL
         return "attachment"
     name = os.path.basename(parsed.path)
     return name or "attachment"
 
 
 class AppriseClient:
-
-    def __init__(self, config=None, env=None, timeout=DEFAULT_TIMEOUT):
+    def __init__(
+        self,
+        config: Mapping[str, Any] | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
         self._raw_config = config if config is not None else {}
         self._env = env if env is not None else os.environ
         self._timeout = timeout
@@ -172,30 +198,35 @@ class AppriseClient:
         return settings
 
     @property
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         return self._settings
 
-    def is_configured(self):
+    def is_configured(self) -> bool:
         return bool(self._server_url()) and bool(self._key())
 
-    def is_enabled(self):
+    def is_enabled(self) -> bool:
         return bool(self._settings.get("enabled")) and self.is_configured()
 
-    def is_event_enabled(self, event):
+    def is_event_enabled(self, event: str) -> bool:
         return bool(self._settings.get("events", {}).get(event, False))
 
-    def render_template(self, event, payload=None):
+    def render_template(self, event: str, payload: Any = None) -> str:
         template = self._settings.get("templates", {}).get(event)
         if not template:
             return self._fallback_template(event, payload)
         data = payload if isinstance(payload, dict) else {}
         # Plain {name} substitution only (SEC-14): str.format_map also honours format specs
         # ("{f:999999999}" allocates gigabytes) and attribute/index lookups on the values.
-        return _TEMPLATE_FIELD_RE.sub(
-            lambda m: str(data[m.group(1)]) if m.group(1) in data else m.group(0), template
-        )
+        return _TEMPLATE_FIELD_RE.sub(lambda m: str(data[m.group(1)]) if m.group(1) in data else m.group(0), template)
 
-    def send(self, event, payload=None, title=None, body=None, attachments=None):
+    def send(
+        self,
+        event: str,
+        payload: Any = None,
+        title: str | None = None,
+        body: str | None = None,
+        attachments: str | list[str] | tuple[str, ...] | set[str] | None = None,
+    ) -> tuple[bool, str]:
         if not self.is_enabled():
             return False, "Apprise is disabled or missing required settings"
         if not self.is_event_enabled(event):
@@ -207,7 +238,7 @@ class AppriseClient:
             title = EVENT_TITLES.get(event, "Ankerctl")
         return self._post(title, body, attachments=attachments)
 
-    def test_connection(self):
+    def test_connection(self) -> tuple[bool, str]:
         if not self.is_configured():
             return False, "Apprise server URL or key missing"
         return self._post("Ankerctl test", "Apprise test notification")
@@ -231,10 +262,7 @@ class AppriseClient:
         key = self._key()
         if not server_url or not key:
             return None
-        if server_url.endswith("/notify"):
-            base = server_url
-        else:
-            base = f"{server_url}/notify"
+        base = server_url if server_url.endswith("/notify") else f"{server_url}/notify"
         return f"{base}/{key}"
 
     def _post(self, title, body, attachments=None):
@@ -251,10 +279,7 @@ class AppriseClient:
         tag = self._settings.get("tag")
         if isinstance(tag, str):
             tag = tag.strip()
-        if tag:
-            tag_value = tag
-        else:
-            tag_value = None
+        tag_value = tag or None
 
         attach = _normalize_attachments(attachments)
         if attach:
@@ -277,88 +302,78 @@ class AppriseClient:
 
     def _post_with_attachments(self, url, title, body, tag, attachments):
         files = {}
-        file_handles = []
-        temp_paths = []
         attach_index = 1
 
-        try:
-            for item in attachments:
-                if not isinstance(item, str):
-                    continue
-                if _is_url(item):
-                    try:
-                        check_untrusted_url(item)  # public http(s) only (SEC-03)
-                        response = requests.get(item, stream=True, timeout=self._timeout, allow_redirects=False)
-                        response.raise_for_status()
-                        if 300 <= getattr(response, "status_code", 200) < 400:
-                            # Not followed (SEC-03), and requests counts a 3xx as ok: attaching
-                            # it would attach the redirect page.
-                            response.close()
-                            log.warning(f"Apprise attachment refused: {item} redirects")
+        # Releases everything opened below in reverse order on every way out: each attachment
+        # handle is closed, then its downloaded temporary file is removed (even after a failed
+        # download or a failed POST).
+        with contextlib.ExitStack() as cleanup:
+            try:
+                for item in attachments:
+                    if not isinstance(item, str):
+                        continue
+                    if _is_url(item):
+                        try:
+                            check_untrusted_url(item)  # public http(s) only (SEC-03)
+                            response = requests.get(item, stream=True, timeout=self._timeout, allow_redirects=False)
+                            response.raise_for_status()
+                            if 300 <= getattr(response, "status_code", 200) < 400:
+                                # Not followed (SEC-03), and requests counts a 3xx as ok: attaching
+                                # it would attach the redirect page.
+                                response.close()
+                                log.warning(f"Apprise attachment refused: {item} redirects")
+                                continue
+                        except BlockedURL as err:
+                            log.warning(f"Apprise attachment refused: {err}")
                             continue
-                    except BlockedURL as err:
-                        log.warning(f"Apprise attachment refused: {err}")
-                        continue
-                    except requests.RequestException as err:
-                        log.warning(f"Apprise attachment download failed: {item} ({err})")
-                        continue
+                        except requests.RequestException as err:
+                            log.warning(f"Apprise attachment download failed: {item} ({err})")
+                            continue
 
-                    suffix = os.path.splitext(urlparse(item).path)[1]
-                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-                    temp_paths.append(temp_file.name)  # removed in finally, even if the download fails
-                    written = 0
-                    try:
-                        for chunk in response.iter_content(chunk_size=8192):
-                            if chunk:
-                                written += len(chunk)
-                                if written > _ATTACHMENT_MAX_BYTES:
-                                    break
-                                temp_file.write(chunk)
-                    finally:
-                        temp_file.close()
-                        response.close()
-                    if written > _ATTACHMENT_MAX_BYTES:
-                        log.warning("Apprise attachment too large; skipped")
-                        continue
+                        suffix = os.path.splitext(urlparse(item).path)[1]
+                        # delete=False: reopened for reading below; the callback removes it.
+                        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)  # noqa: SIM115 -- closed below, removed by `cleanup`
+                        cleanup.callback(_remove_quietly, temp_file.name)
+                        written = 0
+                        try:
+                            for chunk in response.iter_content(chunk_size=8192):
+                                if chunk:
+                                    written += len(chunk)
+                                    if written > _ATTACHMENT_MAX_BYTES:
+                                        break
+                                    temp_file.write(chunk)
+                        finally:
+                            temp_file.close()
+                            response.close()
+                        if written > _ATTACHMENT_MAX_BYTES:
+                            log.warning("Apprise attachment too large; skipped")
+                            continue
 
-                    filename = _attachment_name_from_url(item)
-                    fp = open(temp_file.name, "rb")
-                    file_handles.append(fp)
-                    files[f"attach{attach_index}"] = (filename, fp)
-                    attach_index += 1
-                else:
-                    path = os.path.expanduser(item)
-                    if not _allowed_local_attachment(path):
-                        log.warning("Apprise attachment refused: only temporary files may be attached")
-                        continue
-                    fp = open(path, "rb")
-                    file_handles.append(fp)
-                    files[f"attach{attach_index}"] = (os.path.basename(path), fp)
-                    attach_index += 1
+                        filename = _attachment_name_from_url(item)
+                        fp = _open_for_upload(cleanup, temp_file.name)
+                        files[f"attach{attach_index}"] = (filename, fp)
+                        attach_index += 1
+                    else:
+                        path = os.path.expanduser(item)
+                        if not _allowed_local_attachment(path):
+                            log.warning("Apprise attachment refused: only temporary files may be attached")
+                            continue
+                        fp = _open_for_upload(cleanup, path)
+                        files[f"attach{attach_index}"] = (os.path.basename(path), fp)
+                        attach_index += 1
 
-            if not files:
-                return None
+                if not files:
+                    return None
 
-            data = {"title": title, "body": body}
-            if tag:
-                data["tag"] = tag
+                data = {"title": title, "body": body}
+                if tag:
+                    data["tag"] = tag
 
-            response = requests.post(url, data=data, files=files, timeout=self._timeout, allow_redirects=False)
-            return self._parse_response(response)
-        except requests.RequestException as err:
-            log.warning(f"Apprise request failed: {err}")
-            return False, str(err)
-        finally:
-            for fp in file_handles:
-                try:
-                    fp.close()
-                except Exception:
-                    pass
-            for path in temp_paths:
-                try:
-                    os.remove(path)
-                except OSError:
-                    pass
+                response = requests.post(url, data=data, files=files, timeout=self._timeout, allow_redirects=False)
+                return self._parse_response(response)
+            except requests.RequestException as err:
+                log.warning(f"Apprise request failed: {err}")
+                return False, str(err)
 
     def _parse_response(self, response):
         data = None

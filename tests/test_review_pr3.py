@@ -5,11 +5,10 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from test_homeassistant_service import FakeConfigManager, FakeMQTTClient, _service_config
 
 import cli.pppp
 from web.service.homeassistant import HomeAssistantService
-
-from test_homeassistant_service import FakeConfigManager, FakeMQTTClient, _service_config
 
 
 def _ha():
@@ -115,7 +114,7 @@ def test_manual_snapshot_timestamp_is_offset_aware():
 
     import web
 
-    src = inspect.getsource(web.app_api_snapshot)
+    src = inspect.getsource(web.routes.camera.app_api_snapshot)
     assert "taken_at = datetime.now().astimezone()" in src
 
 

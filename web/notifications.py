@@ -1,26 +1,27 @@
+import contextlib
 import logging
 import os
-import shutil
 import subprocess
-import tempfile
 import threading
 import time
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 
-log = logging.getLogger(__name__)
-
-import web
 import web.camera
-
-from libflagship.notifications import AppriseClient
-
-from web import app
-from web.lib.service import RunState, ServiceStoppedError
-
+import web.snapshot
 from cli.model import (
-    default_notifications_config,
     default_apprise_config,
+    default_notifications_config,
     merge_dict_defaults,
 )
+from libflagship.notifications import AppriseClient
+from web import runtime
+from web.lib.service import RunState, ServiceStoppedError
+
+if TYPE_CHECKING:
+    import cli.config
+
+log = logging.getLogger(__name__)
 
 _SNAPSHOT_SIZES = {
     "hd": (1280, 720),
@@ -49,7 +50,7 @@ def _parse_bool(value):
     return None
 
 
-def format_duration(seconds):
+def format_duration(seconds: Any) -> str:
     if seconds is None:
         return ""
     try:
@@ -64,7 +65,7 @@ def format_duration(seconds):
     return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
-def format_bytes(num_bytes):
+def format_bytes(num_bytes: Any) -> str:
     if num_bytes is None:
         return ""
     try:
@@ -83,7 +84,13 @@ def format_bytes(num_bytes):
 
 
 class AppriseNotifier:
-    def __init__(self, config_manager, reload_interval=5.0, settings=None, printer_index=None):
+    def __init__(
+        self,
+        config_manager: "cli.config.BaseConfigManager",
+        reload_interval: float = 5.0,
+        settings: dict[str, Any] | None = None,
+        printer_index: int | None = None,
+    ) -> None:
         self._config_manager = config_manager
         self._reload_interval = reload_interval
         self._explicit_settings = settings
@@ -139,17 +146,17 @@ class AppriseNotifier:
             self._settings = self._client.settings
             self._last_load = now
 
-    def client(self):
+    def client(self) -> AppriseClient | None:
         self._load()
         return self._client
 
-    def settings(self):
+    def settings(self) -> dict[str, Any]:
         self._load()
         return self._settings or {}
 
-    def progress_interval(self, default=25):
+    def progress_interval(self, default: int = 25) -> int:
         progress = self.settings().get("progress", {})
-        interval = None
+        interval: Any = None
         if isinstance(progress, dict):
             interval = progress.get("interval_percent")
         try:
@@ -162,9 +169,9 @@ class AppriseNotifier:
             interval = 100
         return interval
 
-    def progress_max(self):
+    def progress_max(self) -> int | None:
         progress = self.settings().get("progress", {})
-        max_value = None
+        max_value: Any = None
         if isinstance(progress, dict):
             max_value = progress.get("max_value")
         try:
@@ -175,13 +182,13 @@ class AppriseNotifier:
             return None
         return max_value
 
-    def include_image(self):
+    def include_image(self) -> bool:
         progress = self.settings().get("progress", {})
         if isinstance(progress, dict):
             return bool(progress.get("include_image"))
         return False
 
-    def snapshot_quality(self, default=_DEFAULT_SNAPSHOT_QUALITY):
+    def snapshot_quality(self, default: str = _DEFAULT_SNAPSHOT_QUALITY) -> str:
         progress = self.settings().get("progress", {})
         quality = None
         if isinstance(progress, dict):
@@ -193,7 +200,7 @@ class AppriseNotifier:
             return default
         return quality
 
-    def snapshot_fallback(self, default=True):
+    def snapshot_fallback(self, default: bool = True) -> bool:
         progress = self.settings().get("progress", {})
         value = None
         if isinstance(progress, dict):
@@ -203,7 +210,7 @@ class AppriseNotifier:
             return default
         return parsed
 
-    def snapshot_light(self, default=False):
+    def snapshot_light(self, default: bool = False) -> bool:
         progress = self.settings().get("progress", {})
         value = None
         if isinstance(progress, dict):
@@ -213,7 +220,7 @@ class AppriseNotifier:
             return default
         return parsed
 
-    def build_attachments(self, preview_url=None):
+    def build_attachments(self, preview_url: str | None = None) -> tuple[list[str] | None, list[str]]:
         if not self.include_image():
             return None, []
         snapshot = self._capture_live_snapshot()
@@ -223,14 +230,14 @@ class AppriseNotifier:
             return [preview_url], []
         return None, []
 
-    def cleanup_attachments(self, paths):
+    def cleanup_attachments(self, paths: Iterable[str]) -> None:
         for path in paths:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(path)
-            except OSError:
-                pass
 
-    def send(self, event, payload=None, attachments=None):
+    def send(
+        self, event: str, payload: Mapping[str, Any] | None = None, attachments: list[str] | None = None
+    ) -> tuple[bool, str]:
         client = self.client()
         if not client or not client.is_enabled():
             return False, "Apprise disabled"
@@ -242,7 +249,7 @@ class AppriseNotifier:
             log.warning(f"Apprise notify failed: {message}")
         return ok, message
 
-    def is_event_enabled(self, event):
+    def is_event_enabled(self, event: str) -> bool:
         client = self.client()
         if not client or not client.is_enabled():
             return False
@@ -299,14 +306,14 @@ class AppriseNotifier:
         if not enabled_by_notifier:
             return
 
-        vq = web.get_video_service(self._printer_index)
+        vq = runtime.get_video_service(self._printer_index)
         if not vq:
             with self._snapshot_timer_lock:
                 self._snapshot_enabled_by_notifier = False
             return
 
-        refs = getattr(app.svc, "refs", {}).get(
-            web.resolve_video_service_name(self._printer_index),
+        refs = getattr(runtime.app.svc, "refs", {}).get(
+            runtime.resolve_video_service_name(self._printer_index),
             0,
         )
         if refs:
@@ -324,17 +331,17 @@ class AppriseNotifier:
             self._snapshot_enabled_by_notifier = False
 
     def _capture_live_snapshot(self):
-        camera_settings = web._resolve_camera_settings(printer_index=self._printer_index)
+        camera_settings = runtime._resolve_camera_settings(printer_index=self._printer_index)
         if not camera_settings.get("effective_source"):
             return None
 
-        ffmpeg_path = web._ffmpeg_path()
+        ffmpeg_path = runtime._ffmpeg_path()
         if not ffmpeg_path:
             log.warning("Apprise snapshot skipped: ffmpeg not available")
             return None
 
         using_printer_camera = camera_settings.get("effective_source") == web.camera.CAMERA_SOURCE_PRINTER
-        vq = web.get_video_service(self._printer_index) if using_printer_camera else None
+        vq = runtime.get_video_service(self._printer_index) if using_printer_camera else None
         if using_printer_camera and not vq:
             return None
 
@@ -370,27 +377,18 @@ class AppriseNotifier:
                     # Give it a moment to actually turn on and for the camera to adjust exposure
                     time.sleep(1.5)
 
-                temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-                temp_path = temp_file.name
-                temp_file.close()
-
-                host, port = web._local_web_host_port()
-                web.camera.capture_camera_snapshot_to_file(
+                temp_path = web.camera.create_temp_snapshot_file()
+                web.snapshot.capture_local_snapshot(
                     camera_settings,
                     ffmpeg_path,
                     temp_path,
-                    host=host,
-                    port=port,
                     timeout=_SNAPSHOT_TIMEOUT,
-                    extra_headers=web._internal_video_header,  # a fresh single-use token per ffmpeg run
                     scale=(width, height),
                 )
                 if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
                     return temp_path
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(temp_path)
-                except OSError:
-                    pass
                 return None
             except (
                 OSError,
@@ -401,10 +399,8 @@ class AppriseNotifier:
             ) as err:
                 log.warning(f"Apprise snapshot failed: {err}")
                 if temp_path:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.remove(temp_path)
-                    except OSError:
-                        pass
                 return None
             finally:
                 if light_changed:

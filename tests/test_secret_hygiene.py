@@ -57,7 +57,7 @@ def test_log_records_never_contain_the_key(secured, caplog, logger, fmt, args):
 
 def test_console_log_endpoint_never_returns_the_key(secured):
     cli.redact.install()
-    web._get_console_log_buffer()  # attaches the buffer handler to the root logger
+    web.logbuffers._get_console_log_buffer()  # attaches the buffer handler to the root logger
     logging.getLogger("werkzeug").warning('"GET /?apikey=%s HTTP/1.1" 302 -', API_KEY)
     body = secured.get("/api/console/logs", headers=_auth_headers()).get_data(as_text=True)
     assert API_KEY not in body
@@ -67,7 +67,7 @@ def test_console_log_endpoint_never_returns_the_key(secured):
 def test_console_log_endpoint_redacts_tracebacks(secured):
     """The console formatter must reuse the redacted exc_text, not format exc_info again."""
     cli.redact.install()
-    web._get_console_log_buffer()
+    web.logbuffers._get_console_log_buffer()
     try:
         raise RuntimeError(f"upstream said: key={API_KEY}")
     except RuntimeError:
@@ -100,8 +100,8 @@ def test_camera_settings_never_return_the_key(secured):
 
 
 def test_internal_token_is_not_the_api_key_and_only_opens_video(secured, monkeypatch):
-    monkeypatch.setattr(web, "_printer_video_supported", lambda printer_index=None: False)
-    header = web._internal_video_header()
+    monkeypatch.setattr(web.runtime, "_printer_video_supported", lambda printer_index=None: False)
+    header = web.auth._internal_video_header()
     name, _, token = header.partition(": ")
     token = token.strip()
     assert API_KEY not in header and len(token) >= 32
@@ -125,15 +125,15 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
             fh.write(b"\xff\xd8jpeg")
 
     monkeypatch.setattr(web.camera, "_run_ffmpeg_snapshot", fake_run)
-    monkeypatch.setattr(web, "_ffmpeg_path", lambda: "ffmpeg")
-    path = web._capture_selected_camera_snapshot_temp(
+    monkeypatch.setattr(web.runtime, "_ffmpeg_path", lambda: "ffmpeg")
+    path = web.routes.camera._capture_selected_camera_snapshot_temp(
         {"source": "printer", "effective_source": "printer", "printer_index": 0},
         require_active_stream=False,
     )
     assert seen, "ffmpeg was not invoked"
     assert API_KEY not in repr(seen)
     # A fresh single-use internal token, never the key (T-02.9-02: each reader gets its own).
-    prefix = f"{web._INTERNAL_VIDEO_HEADER}: "
+    prefix = f"{web.auth._INTERNAL_VIDEO_HEADER}: "
     assert any(isinstance(a, str) and a.startswith(prefix) for _url, args in seen for a in (args or []))
     import os
 
@@ -142,7 +142,7 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
 
 def test_no_code_puts_the_api_key_into_an_ffmpeg_header():
     """ffmpeg's -headers land in its argv, readable by any local user (SEC-08); internal readers
-    use web._internal_video_header(). A branch written before that fix reintroduced the
+    use web.auth._internal_video_header(). A branch written before that fix reintroduced the
     pattern in a merge, so it is guarded here."""
     import pathlib
     import re

@@ -22,11 +22,11 @@ from web import app
 @pytest.fixture
 def secured(tmp_path):
     state = _install_security_state(tmp_path)
-    web._KEY_FAILURES.clear()
+    web.auth._KEY_FAILURES.clear()
     try:
         yield app.test_client()
     finally:
-        web._KEY_FAILURES.clear()
+        web.auth._KEY_FAILURES.clear()
         _restore_security_state(*state)
 
 
@@ -63,7 +63,7 @@ def test_apprise_posts_do_not_follow_redirects(monkeypatch):
 
 def test_websocket_key_guessing_is_throttled(secured):
     env = {"REMOTE_ADDR": "203.0.113.9"}
-    for _ in range(web._KEY_FAILURE_LIMIT):
+    for _ in range(web.auth._KEY_FAILURE_LIMIT):
         secured.get("/ws/mqtt?apikey=wrong", environ_base=env)
     assert secured.get("/ws/mqtt?apikey=wrong", environ_base=env).status_code == 429
     assert secured.get(f"/ws/mqtt?apikey={API_KEY}", environ_base=env).status_code == 429
@@ -72,7 +72,7 @@ def test_websocket_key_guessing_is_throttled(secured):
 def test_preview_sandbox_csp_survives_after_request():
     with app.test_request_context():
         resp = app.make_response(("img", 200, {"Content-Security-Policy": "default-src 'none'; sandbox"}))
-        resp = web.add_security_headers(resp)
+        resp = web.auth.add_security_headers(resp)
     assert resp.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
 
 
@@ -81,12 +81,12 @@ def test_preview_sandbox_csp_survives_after_request():
 )
 def test_unc_host_rejects_cmd_metacharacters(path):
     with pytest.raises(ValueError):
-        web._build_windows_launcher_bat(path)
+        web.routes.settings._build_windows_launcher_bat(path)
 
 
 def test_unc_and_drive_paths_still_work():
-    assert web._build_windows_launcher_bat(r"\\nas\share\ankerctl")
-    assert web._build_windows_launcher_bat(r"C:\ankerctl")
+    assert web.routes.settings._build_windows_launcher_bat(r"\\nas\share\ankerctl")
+    assert web.routes.settings._build_windows_launcher_bat(r"C:\ankerctl")
 
 
 @pytest.mark.parametrize(
@@ -151,12 +151,12 @@ def test_ha_mqtt_tls_env_overrides_config(monkeypatch):
 def test_origin_scheme_must_match(origin, secure, ok):
     base = "https://ankerctl.example/" if secure else "http://ankerctl.example/"
     with app.test_request_context("/api/x", base_url=base, method="POST", headers={"Origin": origin}):
-        assert web._request_from_own_origin() is ok
+        assert web.auth._request_from_own_origin() is ok
 
 
 def test_internal_video_header_ends_with_crlf():
     with app.test_request_context():
-        assert web._internal_video_header().endswith("\r\n")
+        assert web.auth._internal_video_header().endswith("\r\n")
 
 
 def test_tracebacks_are_redacted(caplog):

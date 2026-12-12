@@ -63,13 +63,13 @@ def test_mqtt_settings_are_masked(secured):
     body = secured.get("/api/settings/mqtt", headers=_auth_headers()).get_data(as_text=True)
     assert "pw-123456" not in body and "tok-abcdef" not in body
     ha = secured.get("/api/settings/mqtt", headers=_auth_headers()).get_json()["home_assistant"]
-    assert ha["mqtt_password"] == web._SECRET_MASK and ha["mqtt_password_set"] is True
+    assert ha["mqtt_password"] == web.routes.settings._SECRET_MASK and ha["mqtt_password_set"] is True
 
 
 def test_posting_the_mask_keeps_the_secret(secured):
     resp = secured.post(
         "/api/settings/mqtt",
-        json={"home_assistant": {"mqtt_password": web._SECRET_MASK, "enabled": True}},  # host unchanged
+        json={"home_assistant": {"mqtt_password": web.routes.settings._SECRET_MASK, "enabled": True}},  # host unchanged
         headers=_auth_headers(),
     )
     assert resp.status_code == 200 and "pw-123456" not in resp.get_data(as_text=True)
@@ -83,7 +83,11 @@ def test_posting_the_mask_keeps_the_secret(secured):
 def test_apprise_key_is_masked(secured):
     body = secured.get("/api/notifications/settings", headers=_auth_headers()).get_data(as_text=True)
     assert "apprise-key-1" not in body
-    secured.post("/api/notifications/settings", json={"apprise": {"key": web._SECRET_MASK}}, headers=_auth_headers())
+    secured.post(
+        "/api/notifications/settings",
+        json={"apprise": {"key": web.routes.settings._SECRET_MASK}},
+        headers=_auth_headers(),
+    )
     assert app.config["config"].cfg.notifications["apprise"]["key"] == "apprise-key-1"
 
 

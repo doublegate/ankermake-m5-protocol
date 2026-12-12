@@ -13,6 +13,7 @@ formatted message redacted before any handler (stream, file, console buffer) see
 import logging
 import re
 import threading
+from collections.abc import Iterable
 
 _REPLACEMENT = "REDACTED"
 _PATTERNS = (
@@ -30,7 +31,7 @@ _secrets: tuple[str, ...] = ()
 _installed = False
 
 
-def set_secrets(values) -> None:
+def set_secrets(values: Iterable[object] | None) -> None:
     """Register literal secret values to redact (empty and very short values are ignored)."""
     global _secrets
     cleaned = {str(v) for v in values or () if v and len(str(v)) >= 6}

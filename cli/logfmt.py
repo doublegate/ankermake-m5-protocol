@@ -1,45 +1,46 @@
-import click
 import logging
 import threading
+
+import click
 
 import cli.redact
 
 
 class ColorFormatter(logging.Formatter):
-
-    def __init__(self, fmt):
+    def __init__(self, fmt: str) -> None:
         super().__init__(fmt)
 
         self._colors = {
             logging.CRITICAL: "red",
-            logging.ERROR:    "red",
-            logging.WARNING:  "yellow",
-            logging.INFO:     "green",
-            logging.DEBUG:    "magenta",
+            logging.ERROR: "red",
+            logging.WARNING: "yellow",
+            logging.INFO: "green",
+            logging.DEBUG: "magenta",
         }
 
         self._marks = {
             logging.CRITICAL: "!",
-            logging.ERROR:    "E",
-            logging.WARNING:  "W",
-            logging.INFO:     "*",
-            logging.DEBUG:    "D",
+            logging.ERROR: "E",
+            logging.WARNING: "W",
+            logging.INFO: "*",
+            logging.DEBUG: "D",
         }
 
-    def format(self, rec):
+    def format(self, rec: logging.LogRecord) -> str:
         marks, colors = self._marks, self._colors
-        return "".join([
-            click.style("[",                fg="blue",              bold=True),
-            click.style(marks[rec.levelno], fg=colors[rec.levelno], bold=True),
-            click.style("]",                fg="blue",              bold=True),
-            " ",
-            super().format(rec),
-        ])
+        return "".join(
+            [
+                click.style("[", fg="blue", bold=True),
+                click.style(marks[rec.levelno], fg=colors[rec.levelno], bold=True),
+                click.style("]", fg="blue", bold=True),
+                " ",
+                super().format(rec),
+            ]
+        )
 
 
 class ExitOnExceptionHandler(logging.StreamHandler):
-
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         super().emit(record)
         # Exit the CLI on a critical error, but never inside a web request or service thread:
         # SystemExit is not an Exception, so it would silently kill that thread (SEC-17).
@@ -47,12 +48,13 @@ class ExitOnExceptionHandler(logging.StreamHandler):
             raise SystemExit(127)
 
 
-def setup_logging(level=logging.INFO, log_dir=None):
-    handlers = [ExitOnExceptionHandler()]
+def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logging.Logger:
+    handlers: list[logging.Handler] = [ExitOnExceptionHandler()]
     cli.redact.install()  # every record is redacted before any handler writes it (SEC-08)
 
     if log_dir:
         import os
+
         os.makedirs(log_dir, exist_ok=True)
 
         # Root logger file handler (everything)
@@ -108,4 +110,3 @@ def _emit_startup_messages(log_dir, named_loggers):
     # Each named logger writes to its own file
     for name in named_loggers:
         logging.getLogger(name).info(startup_msg)
-

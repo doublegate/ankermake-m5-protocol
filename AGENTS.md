@@ -38,9 +38,10 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 |---|---|
 | **Install** | `pip install -r requirements.txt` (clone with `--recursive`; `transwarp/` is a submodule) |
 | **Run** | `./ankerctl.py webserver run` -> http://localhost:4470 · `./ankerctl.py --help` |
-| **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone |
-| **Regenerate** | `make diff` to preview, `make update` to write (see Build System below) |
-| **Lint** | No enforced formatter or linter. Keep diffs tight and match surrounding style |
+| **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone; `make coverage` for the CI coverage floor |
+| **Regenerate** | `make diff` to preview, `make update` to write (see Build System below); `make env-docs` after changing `cli/env_registry.py` |
+| **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI. Deliberate exceptions take `# noqa: CODE -- reason` |
+| **Types** | `make typecheck` (mypy, pinned in `requirements-dev.txt`, scope in `[tool.mypy]`) — blocking in CI; public functions in `cli/`, `libflagship/` (hand-written) and `web/` (not the views) are annotated |
 
 ### Fork lineage
 
@@ -75,12 +76,13 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app; `__init__.py` holds the routes, `web/lib/service.py` the service framework |
+| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
+| `static/js/` | Web UI JavaScript: ES modules, no build step — `main.js` (entry, loaded with `<script type="module">`), `core/` (shared helpers, `apiFetch()` in `http.js`, `AutoWebSocket`, printer selection), `tabs/` (one module per tab) |
 | `templates/` | transwarp codegen templates — nothing to do with Flask |
 | `specification/` | `.stf` protocol specs, the codegen input |
-| `tests/` | pytest suite, 31 modules |
+| `tests/` | pytest suite, ~110 modules (see `docs/agents/development.md` for coverage) |
 | `hassio-addon/` | Home Assistant add-on packaging |
 | `offline/` | Offline MQTT broker (Mosquitto) for local testing |
 | `examples/` | Standalone protocol scripts |
@@ -90,12 +92,13 @@ The project follows a three-tier architecture:
 ## Reference docs (read when the task touches the topic; not imported)
 
 - `docs/agents/development.md` — Makefile/codegen commands, run and install commands, full CLI reference, smoke tests, coding style (Python/JS), testing guidelines and example scripts.
-- `docs/agents/configuration.md` — config storage paths, sensitive data, every environment variable (server, security, feature flags, Apprise, history, timelapse, Home Assistant, filament service), Docker build/networking/volumes/health check.
+- `docs/agents/configuration.md` — config storage paths, sensitive data, every environment variable (generated from `cli/env_registry.py`, the one list of them; a variable the code reads but the registry lacks fails `tests/test_env_registry.py`), Docker build/networking/volumes/health check.
 - `docs/agents/web-api-and-services.md` — Web API auth rules and protected GET paths, multi-printer routing, per-printer service instances, MqttQueue/PPPP/Video/FileTransfer/History/Timelapse/HA/Filament service notes, Service and ServiceManager framework.
 - `docs/agents/patterns-and-tasks.md` — Click/env/MQTT/GCode-dump/PPPP/WebSocket/logging idioms, MQTT message flow, protocol quick reference (topics, command and notification types), how to add CLI commands, MQTT types, web routes, services, debug endpoints, protocol definitions.
 - `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
 - `docs/agents/features.md` — Apprise, print history, timelapse, Home Assistant, filament profiles (All-Metal Hotend bounds, swap wizard), printer selector, debug tab, bed level map.
-- `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; grep `web/__init__.py` for the live list).
+- `docs/history/AGENTS-archive.md` — per-endpoint Web API tables archived 2026-10-07 (stale; `tests/data/route_inventory.json` is the live list).
+- `docs/history/removed-working-docs.md` — the planning, progress and review documents removed in v1.16.0 and where their last version is.
 
 ### Docker networking
 
@@ -129,7 +132,7 @@ The project follows a three-tier architecture:
   `POST /api/printer/gcode` is **not** intercepted for `M104`/`M140` values; that endpoint is
   explicitly the "expert" escape hatch and bypasses the profile-level temperature clamp.
 - Z-offset writes (`POST /api/printer/z-offset`, `.../nudge`) are clamped to ±2.0mm
-  (`Z_OFFSET_MIN_MM`/`_MAX_MM` in `web/__init__.py`) — there is no Anker-documented safe range,
+  (`Z_OFFSET_MIN_MM`/`_MAX_MM` in `web/printer_ops.py`) — there is no Anker-documented safe range,
   this bound exists specifically to prevent driving the nozzle into the bed.
 
 ## Gotchas and institutional knowledge
@@ -142,10 +145,24 @@ Things that have actually cost time here. Most are not visible from the code.
   `templates/` directory holds transwarp codegen templates exclusively. Check which you mean
   before editing — the names invite exactly the wrong guess.
 
+- **The UI JavaScript is ES modules under `static/js/`, run without a build step.** Each
+  module only declares things at import time; the code that touches the page (event bindings,
+  first loads, sockets) is in its exported `init()`, which `static/js/main.js` calls on DOM
+  ready. Keep it that way: the tests import the modules in node (`tests/_frontend_js.py`), and
+  `script-src 'self'` forbids inline scripts. An imported binding is read-only, so state that
+  another module changes needs a setter in its owning module (see
+  `setExternalCameraPreviewFlag`). Requests go through `apiFetch()` (`core/http.js`), not
+  `fetch()`: it encodes JSON bodies and returns `{ resp, data, error }` with the server's error
+  message; a test fails on any other `fetch(` call.
+
 - **Four files are generated, not hand-written:** `libflagship/pppp.py`, `libflagship/mqtt.py`,
-  `libflagship/amtypes.py` and `static/libflagship.js`. Edit `specification/*.stf` or the
-  templates in `templates/`, then `make update` (`make diff` previews). Editing the generated
+  `libflagship/amtypes.py` and `static/js/core/mqtt-msg-type.js`. Edit `specification/*.stf` or
+  the templates in `templates/`, then `make update` (`make diff` previews). Editing the generated
   file directly is silently undone by the next codegen run.
+- **MQTT command types are compared by name, never by number:** `MqttMsgType` from
+  `libflagship.mqtt` in Python, the same names from `static/js/core/mqtt-msg-type.js` in the web
+  UI. A command type the catalog lacks goes into `specification/mqtt.stf` first (`make update`);
+  `tests/test_command_type_names.py` fails on a bare `commandType == 1085`.
 
 - **`transwarp/` is a git submodule.** A clone without `--recursive` leaves it empty and
   `make update` fails. `make install-tools` runs `git submodule update --init` then installs it.
@@ -158,7 +175,9 @@ Things that have actually cost time here. Most are not visible from the code.
   `web/service/` are what actually touch printers. Websocket routes only pump their queues.
 
 - **`PrintHistory` and `FilamentStore` share one SQLite connection across threads; `_connect()` holds the lock.**
-  The connection is opened with `check_same_thread=False`, so two threads inside one implicit
+  Both inherit the connection plumbing (WAL, locked `_connect()`, `close()`, corruption
+  quarantine, `reinit_schema()`, degraded in-memory mode) from `SqliteStore` in
+  `web/lib/sqlite_store.py` (QUAL-04); change it there, never in one store only. The connection is opened with `check_same_thread=False`, so two threads inside one implicit
   transaction corrupt it (`cannot start a transaction within a transaction`,
   `cannot commit - no transaction is active`). This was the long-standing
   `tests/test_print_history.py` flake: tests called `_connect()` directly while the

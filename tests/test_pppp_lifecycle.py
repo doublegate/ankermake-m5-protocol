@@ -69,7 +69,7 @@ def test_run_survives_malformed_datagrams_and_stops_cleanly():
 
 
 def test_run_sets_stopped_when_the_socket_fails():
-    api, sock = _api([OSError("socket closed")])
+    api, _sock = _api([OSError("socket closed")])
     api.start()
     api.join(2.0)
     assert not api.is_alive()
@@ -90,6 +90,7 @@ def test_stop_is_bounded_when_the_thread_never_signals():
 
 
 # -- FileTransferService ------------------------------------------------------
+
 
 class _Borrow:
     def __enter__(self):
@@ -126,7 +127,7 @@ def test_send_bytes_closes_the_pppp_socket(monkeypatch, fail):
     svc = object.__new__(FileTransferService)
     svc._notify_upload = lambda payload: None
     svc._notify_apprise_upload = lambda *a, **k: None
-    monkeypatch.setattr("web.service.filetransfer.borrow_mqtt", lambda idx=None: _Borrow())
+    monkeypatch.setattr("web.runtime.borrow_mqtt", lambda idx=None: _Borrow())
     monkeypatch.setattr("web.service.filetransfer.cli.pppp.pppp_open", lambda *a, **k: api)
     monkeypatch.setattr("web.service.filetransfer.cli.pppp.pppp_send_file", fake_send)
     monkeypatch.setitem(app.config, "config", _NullCfg())
@@ -144,6 +145,7 @@ def test_send_bytes_closes_the_pppp_socket(monkeypatch, fail):
 
 
 # -- cli.pppp.pppp_open --------------------------------------------------------
+
 
 def test_pppp_open_closes_socket_when_lan_search_cannot_be_sent(monkeypatch):
     import cli.pppp
@@ -167,9 +169,9 @@ def test_pppp_open_closes_socket_when_lan_search_cannot_be_sent(monkeypatch):
 
 # -- PPPPService.worker_start --------------------------------------------------
 
+
 @pytest.mark.parametrize("failure", [ConnectionResetError(), OSError("boom")])
 def test_pppp_service_closes_socket_when_handshake_fails(monkeypatch, failure):
-    import web
     from web import app
     from web.lib.service import ServiceRestartSignal
     from web.service import pppp as pppp_mod
@@ -186,9 +188,7 @@ def test_pppp_service_closes_socket_when_handshake_fails(monkeypatch, failure):
     monkeypatch.setitem(app.config, "config", _Cfg())
     monkeypatch.setitem(app.config, "pppp_dump", None)
     monkeypatch.setattr(pppp_mod.cli.pppp, "pppp_resolve_printer_ip", lambda *a, **k: PEER[0])
-    monkeypatch.setattr(
-        pppp_mod.AnkerPPPPAsyncApi, "open_lan", classmethod(lambda cls, duid, host: api)
-    )
+    monkeypatch.setattr(pppp_mod.AnkerPPPPAsyncApi, "open_lan", classmethod(lambda cls, duid, host: api))
     svc = pppp_mod.PPPPService(printer_index=0)
     with pytest.raises((ServiceRestartSignal, OSError)):
         svc.worker_start()
@@ -197,6 +197,7 @@ def test_pppp_service_closes_socket_when_handshake_fails(monkeypatch, failure):
 
 
 # -- MqttQueue.worker_stop -----------------------------------------------------
+
 
 def test_mqtt_worker_stop_disconnects_client():
     from web.service.mqtt import MqttQueue

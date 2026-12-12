@@ -18,6 +18,9 @@ resolves it again, so a DNS-rebinding host could answer differently in between.
 import ipaddress
 import socket
 import urllib.request
+from collections.abc import Callable, Collection
+from http.client import HTTPMessage
+from typing import IO, Any, cast
 from urllib.parse import SplitResult, urlsplit
 
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # includes Tailscale addresses
@@ -58,7 +61,7 @@ def _split(url: str, schemes) -> SplitResult:
     return parts
 
 
-def check_untrusted_url(url: str, *, schemes=frozenset({"http", "https"})) -> str:
+def check_untrusted_url(url: str, *, schemes: Collection[str] = frozenset({"http", "https"})) -> str:
     """Return ``url`` if every address it resolves to is public; raise BlockedURL otherwise."""
     parts = _split(url, schemes)
     try:
@@ -68,7 +71,7 @@ def check_untrusted_url(url: str, *, schemes=frozenset({"http", "https"})) -> st
     if not infos:
         raise BlockedURL(f"cannot resolve {parts.hostname!r}")
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        ip: Any = ipaddress.ip_address(cast(str, info[4][0]).split("%", 1)[0])
         if getattr(ip, "ipv4_mapped", None):
             ip = ip.ipv4_mapped
         if _always_blocked(ip) or ip.is_private or ip.is_loopback or ip in _CGNAT or not ip.is_global:
@@ -76,10 +79,10 @@ def check_untrusted_url(url: str, *, schemes=frozenset({"http", "https"})) -> st
     return url
 
 
-def check_configured_url(url: str, *, schemes) -> str:
+def check_configured_url(url: str, *, schemes: Collection[str]) -> str:
     """Return ``url`` if its scheme is allowed and a literal host is not a dangerous address."""
     parts = _split(url, {s.lower() for s in schemes})
-    ip = _literal_address(parts.hostname)
+    ip: Any = _literal_address(cast(str, parts.hostname))  # _split() rejects a URL without a host
     if ip is None:
         return url  # a host name: not resolved here (the device may be offline)
     if getattr(ip, "ipv4_mapped", None):
@@ -92,11 +95,19 @@ def check_configured_url(url: str, *, schemes) -> str:
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Re-check every redirect target with ``check`` before following it."""
 
-    def __init__(self, check):
+    def __init__(self, check: Callable[[str], object]) -> None:
         super().__init__()
         self._check = check
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         self._check(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -104,5 +115,13 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Never follow redirects (headers such as Authorization would follow them)."""
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
         raise BlockedURL(f"refusing to follow a redirect to {newurl!r}")

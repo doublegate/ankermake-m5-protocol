@@ -5,11 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from cli.model import Account, Config, Printer
 import web as web_module
+from cli.model import Account, Config, Printer
 from web import app
 from web.service.filament import FilamentStore
-
 
 API_KEY = "secret-key-123456"
 
@@ -405,12 +404,12 @@ def test_filament_swap_routes_cover_legacy_start_confirm_and_cancel(tmp_path, mo
         assert should_continue is None or should_continue()
         return target_temp_c
 
-    monkeypatch.setattr(web_module, "_filament_swap_start_background", fake_start_background)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_home", fake_home_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_motion", fake_motion_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_z_lift", fake_z_lift_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_service_nozzle_target", fake_target_wait)
-    monkeypatch.setattr(web_module, "FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S", 0)
+    monkeypatch.setattr(web_module.filament_swap, "_filament_swap_start_background", fake_start_background)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_home", fake_home_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_motion", fake_motion_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_z_lift", fake_z_lift_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_service_nozzle_target", fake_target_wait)
+    monkeypatch.setattr(web_module.filament_swap, "FILAMENT_SERVICE_SWAP_COOLDOWN_DELAY_S", 0)
 
     try:
         unload = app.filaments.create({"name": "PLA Black", "nozzle_temp_other_layer": 220, "retract_speed": 40})
@@ -518,12 +517,12 @@ def test_legacy_swap_sends_heat_before_homing_when_nozzle_is_cold(tmp_path, monk
         assert should_continue is None or should_continue()
         return target_temp_c
 
-    monkeypatch.setattr(web_module, "_filament_swap_start_background", fake_start_background)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_home", fake_home_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_motion", fake_motion_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_z_lift", fake_z_lift_wait)
-    monkeypatch.setattr(web_module, "_wait_for_filament_service_nozzle", fake_wait_for_nozzle)
-    monkeypatch.setattr(web_module, "_wait_for_filament_service_nozzle_target", fake_target_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_filament_swap_start_background", fake_start_background)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_home", fake_home_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_motion", fake_motion_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_z_lift", fake_z_lift_wait)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_service_nozzle", fake_wait_for_nozzle)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_service_nozzle_target", fake_target_wait)
 
     try:
         unload = app.filaments.create({"name": "PLA Cold", "nozzle_temp_other_layer": 220})
@@ -570,8 +569,8 @@ def test_filament_swap_command_config_overrides_templates(tmp_path):
     )
 
     try:
-        nozzle_command = web_module._format_filament_swap_command("set_nozzle_temp", temp_c=220)
-        lift_command = web_module._format_filament_swap_command(
+        nozzle_command = web_module.filament_swap._format_filament_swap_command("set_nozzle_temp", temp_c=220)
+        lift_command = web_module.filament_swap._format_filament_swap_command(
             "z_lift",
             z_lift_mm="50",
             z_feedrate=600,
@@ -599,7 +598,7 @@ def test_legacy_swap_cancel_is_allowed_while_stage_is_running(tmp_path, monkeypa
         background_calls.append((target, token))
         return SimpleNamespace()
 
-    monkeypatch.setattr(web_module, "_filament_swap_start_background", fake_start_background)
+    monkeypatch.setattr(web_module.filament_swap, "_filament_swap_start_background", fake_start_background)
 
     try:
         unload = app.filaments.create({"name": "PLA Running", "nozzle_temp_other_layer": 220})
@@ -642,13 +641,12 @@ def test_filament_service_preheat_clamps_absurd_profile_temp(tmp_path):
 
     try:
         # Simulate a legacy database row that predates store-level validation.
-        with app.filaments._lock:
-            with app.filaments._connect() as conn:
-                cur = conn.execute(
-                    "INSERT INTO filaments (name, nozzle_temp_other_layer) VALUES (?, ?)",
-                    ("Absurd", 999999),
-                )
-                profile_id = cur.lastrowid
+        with app.filaments._lock, app.filaments._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO filaments (name, nozzle_temp_other_layer) VALUES (?, ?)",
+                ("Absurd", 999999),
+            )
+            profile_id = cur.lastrowid
         preheat = client.post(
             "/api/filaments/service/preheat",
             json={"profile_id": profile_id},
@@ -668,9 +666,9 @@ def test_filament_service_temp_clamps_to_printer_hotend_ceiling(tmp_path):
 
     try:
         profile = {"nozzle_temp_other_layer": 290}
-        standard = web_module._filament_service_temp(profile, printer_index=0)
+        standard = web_module.filament_swap._filament_service_temp(profile, printer_index=0)
         app.config["config"].cfg.filament_service["per_printer"]["SN1"] = {"all_metal_hotend": True}
-        all_metal = web_module._filament_service_temp(profile, printer_index=0)
+        all_metal = web_module.filament_swap._filament_service_temp(profile, printer_index=0)
     finally:
         _restore_state(old_values, old_svc, old_filaments, old_swap)
 
@@ -686,13 +684,12 @@ def test_filaments_apply_route_uses_per_printer_nozzle_ceiling(tmp_path):
 
     try:
         # Simulate a legacy database row that predates store-level validation.
-        with app.filaments._lock:
-            with app.filaments._connect() as conn:
-                cur = conn.execute(
-                    "INSERT INTO filaments (name, nozzle_temp_first_layer, bed_temp_first_layer) VALUES (?, ?, ?)",
-                    ("High Temp", 290, 130),
-                )
-                profile_id = cur.lastrowid
+        with app.filaments._lock, app.filaments._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO filaments (name, nozzle_temp_first_layer, bed_temp_first_layer) VALUES (?, ?, ?)",
+                ("High Temp", 290, 130),
+            )
+            profile_id = cur.lastrowid
         standard = client.post(
             f"/api/filaments/{profile_id}/apply",
             headers={"X-Api-Key": API_KEY},
@@ -723,8 +720,8 @@ def test_filament_swap_start_rejected_while_previous_thread_still_running(tmp_pa
     def fake_unload_worker(token):
         release.wait(timeout=10)
 
-    monkeypatch.setattr(web_module, "_run_legacy_swap_unload", fake_unload_worker)
-    monkeypatch.setattr(web_module, "FILAMENT_SWAP_CANCEL_JOIN_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(web_module.filament_swap, "_run_legacy_swap_unload", fake_unload_worker)
+    monkeypatch.setattr(web_module.filament_swap, "FILAMENT_SWAP_CANCEL_JOIN_TIMEOUT_S", 0.05)
 
     try:
         unload = app.filaments.create({"name": "PLA Stale", "nozzle_temp_other_layer": 220})
@@ -780,7 +777,7 @@ def test_legacy_swap_worker_unexpected_error_sets_error_phase_and_cools_nozzle(t
         background_calls.append((target, token))
         return SimpleNamespace()
 
-    monkeypatch.setattr(web_module, "_filament_swap_start_background", fake_start_background)
+    monkeypatch.setattr(web_module.filament_swap, "_filament_swap_start_background", fake_start_background)
 
     try:
         unload = app.filaments.create({"name": "PLA Crash", "nozzle_temp_other_layer": 220})
@@ -797,7 +794,7 @@ def test_legacy_swap_worker_unexpected_error_sets_error_phase_and_cools_nozzle(t
             # clauses and not swallowed by borrow_mqtt's candidate loop.
             raise TypeError("mqtt object is malformed")
 
-        monkeypatch.setattr(web_module, "_assert_filament_service_ready", boom)
+        monkeypatch.setattr(web_module.filament_swap, "_assert_filament_service_ready", boom)
         target(token)
         state = client.get(
             "/api/filaments/service/swap",
@@ -838,18 +835,20 @@ def _legacy_swap_harness(tmp_path, monkeypatch, sent):
         background_calls.append((target, token))
         return SimpleNamespace()
 
-    monkeypatch.setattr(web_module, "_filament_swap_start_background", fake_start_background)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_home", lambda should_continue=None, pause_s=None: None)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_motion", lambda *a, **k: None)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_z_lift", lambda *a, **k: None)
-    monkeypatch.setattr(web_module, "_wait_for_filament_swap_delay", lambda *a, **k: None)
+    monkeypatch.setattr(web_module.filament_swap, "_filament_swap_start_background", fake_start_background)
     monkeypatch.setattr(
-        web_module,
+        web_module.filament_swap, "_wait_for_filament_swap_home", lambda should_continue=None, pause_s=None: None
+    )
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_motion", lambda *a, **k: None)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_z_lift", lambda *a, **k: None)
+    monkeypatch.setattr(web_module.filament_swap, "_wait_for_filament_swap_delay", lambda *a, **k: None)
+    monkeypatch.setattr(
+        web_module.filament_swap,
         "_wait_for_filament_service_nozzle_target",
         lambda mqtt, target_temp_c, should_continue=None: target_temp_c,
     )
     monkeypatch.setattr(
-        web_module,
+        web_module.filament_swap,
         "_wait_for_filament_service_nozzle",
         lambda *a, **k: waits["nozzle"](*a, **k),
     )
@@ -874,7 +873,6 @@ def _swap_phase(client):
     state = client.get("/api/filaments/service/swap", headers={"X-Api-Key": API_KEY})
     swap = state.get_json()["swap"]
     return None if swap is None else swap["phase"]
-
 
 
 @pytest.mark.parametrize("exc_type", [TimeoutError, RuntimeError, ConnectionError])
@@ -942,9 +940,9 @@ def test_legacy_swap_worker_cancelled_mid_stage_cools_nozzle_last(tmp_path, monk
 
     def cancel_during_wait(mqtt, target_temp_c, should_continue=None, tolerance_c=5):
         # The user cancels while the worker is waiting for heat.
-        web_module._filament_swap_state_clear(printer_index=0)
+        web_module.filament_swap._filament_swap_state_clear(printer_index=0)
         assert should_continue is not None and not should_continue()
-        raise web_module._FilamentSwapCancelled()
+        raise web_module.filament_swap._FilamentSwapCancelled()
 
     waits["nozzle"] = cancel_during_wait
     try:
@@ -962,7 +960,7 @@ def test_legacy_swap_worker_cancelled_mid_stage_cools_nozzle_last(tmp_path, monk
 def test_legacy_swap_unload_success_keeps_heat_for_manual_swap(tmp_path, monkeypatch):
     """The successful unload hands over to the manual swap step still hot."""
     sent = []
-    client, restore, background_calls, waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
+    client, restore, background_calls, _waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
     try:
         _start_legacy_swap(client)
         target, token = background_calls[0]
@@ -978,9 +976,9 @@ def test_legacy_swap_unload_success_keeps_heat_for_manual_swap(tmp_path, monkeyp
 def test_legacy_swap_confirm_cannot_spawn_two_load_workers(tmp_path, monkeypatch):
     """Two concurrent confirms must start exactly one load worker."""
     sent = []
-    client, restore, background_calls, waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
+    client, restore, background_calls, _waits = _legacy_swap_harness(tmp_path, monkeypatch, sent)
     barrier = threading.Barrier(2, timeout=5)
-    real_get = web_module._filament_swap_state_get
+    real_get = web_module.filament_swap._filament_swap_state_get
     lock = threading.Lock()
     racing = {"remaining": 0}
 
@@ -1010,7 +1008,7 @@ def test_legacy_swap_confirm_cannot_spawn_two_load_workers(tmp_path, monkeypatch
         unload_target, token = background_calls[0]
         unload_target(token)
         assert _swap_phase(client) == "await_manual_swap"
-        monkeypatch.setattr(web_module, "_filament_swap_state_get", racing_get)
+        monkeypatch.setattr(web_module.filament_swap, "_filament_swap_state_get", racing_get)
         racing["remaining"] = 2
         threads = [threading.Thread(target=confirm) for _ in range(2)]
         for thread in threads:
@@ -1020,6 +1018,6 @@ def test_legacy_swap_confirm_cannot_spawn_two_load_workers(tmp_path, monkeypatch
     finally:
         restore()
 
-    load_starts = [call for call in background_calls if call[0] is web_module._run_legacy_swap_load]
+    load_starts = [call for call in background_calls if call[0] is web_module.filament_swap._run_legacy_swap_load]
     assert sorted(results) == [200, 409]
     assert len(load_starts) == 1

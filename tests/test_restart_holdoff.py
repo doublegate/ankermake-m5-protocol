@@ -209,9 +209,15 @@ def test_mqttqueue_abandon_stops_a_kept_home_assistant_bridge():
 class SlowStopService(AbandoningService):
     """worker_stop() takes a while, like MqttQueue disconnecting from the broker."""
 
+    def __init__(self, *args, **kwargs):
+        # The disconnect lasts until the test opens the gate (or 0.4 s, as before, if it never
+        # does): a stop() can then be sent while it is still running, without a fixed sleep.
+        self.disconnect_done = threading.Event()
+        super().__init__(*args, **kwargs)
+
     def worker_stop(self):
         self._record("stop-begin")
-        time.sleep(0.4)
+        self.disconnect_done.wait(0.4)
         super().worker_stop()
 
 
@@ -223,9 +229,11 @@ def test_a_stop_during_the_restarts_disconnect_still_cleans_up():
         s.restart_with = 5.0
         assert _wait(lambda: len(s.times("stop-begin")) == 1)
         s.stop()  # arrives while the restart is still disconnecting (state Stopping)
+        s.disconnect_done.set()
         assert _wait(lambda: s.state == RunState.Stopped and s.abandoned == 1)
-        time.sleep(0.2)
-        assert s.abandoned == 1  # once only
+        s.shutdown()
+        s.join(2.0)
+        assert s.abandoned == 1  # once only: the thread has ended, nothing can follow
     finally:
         s.shutdown()
         s.join(2.0)

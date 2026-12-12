@@ -1,6 +1,8 @@
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from libflagship.amtypes import IPv4, String, u16le
 from libflagship.mqtt import MqttMsgType
 from web.service.mqtt import MqttQueue
@@ -21,6 +23,29 @@ def test_amtypes_round_trip():
     assert parsed_int == 32108
 
 
+@pytest.mark.parametrize("value", [float("nan"), "nan", "NaN", float("inf"), "-inf", "Infinity"])
+def test_non_finite_progress_is_unknown(value):
+    # A NaN or infinite progress from the printer must not crash message handling (int(nan)
+    # raised ValueError, int(inf) OverflowError); like any other unusable value it is unknown.
+    assert MqttQueue._normalize_progress(value) is None
+    assert MqttQueue._normalize_progress(value, max_value=200) is None
+    queue = object.__new__(MqttQueue)
+    queue._notifier = SimpleNamespace(progress_max=lambda: 0)
+    assert queue._extract_progress({"progress": value}) is None
+    assert queue._extract_progress({"job_progress": value}) is None
+
+
+@pytest.mark.parametrize("max_value", [float("nan"), float("inf"), "nan"])
+def test_non_finite_progress_max_is_ignored(max_value):
+    assert MqttQueue._normalize_progress(42, max_value=max_value) == 42
+
+
+@pytest.mark.parametrize("value", [float("nan"), "inf", float("-inf")])
+def test_safe_int_non_finite_is_none(value):
+    assert MqttQueue._safe_int(value) is None
+    assert MqttQueue._normalize_temp(value) is None
+
+
 def test_mqtt_queue_progress_and_extractors():
     queue = object.__new__(MqttQueue)
     queue._notifier = SimpleNamespace(progress_max=lambda: 200)
@@ -32,7 +57,10 @@ def test_mqtt_queue_progress_and_extractors():
     assert MqttQueue._normalize_progress(150, max_value=200) == 75
     assert queue._extract_progress({"nested": {"progress": 80}}) == 40
     assert MqttQueue._extract_filename({"fileName": " cube.gcode "}) == "cube.gcode"
-    assert MqttQueue._extract_preview_url({"previewUrl": "https://example.test/preview.jpg"}) == "https://example.test/preview.jpg"
+    assert (
+        MqttQueue._extract_preview_url({"previewUrl": "https://example.test/preview.jpg"})
+        == "https://example.test/preview.jpg"
+    )
     assert MqttQueue._extract_failure_reason({"status": "Print Failed"}) == "Print Failed"
     assert MqttQueue._extract_task_id({"taskId": " task-1 "}) == "task-1"
     assert MqttQueue._extract_status_text({"printStatus": " FINISHED "}) == "finished"
@@ -45,10 +73,12 @@ def test_mqtt_queue_z_offset_update_and_state():
     queue._z_offset_seq = 0
     queue._z_offset_cond = threading.Condition()
 
-    queue._handle_z_offset_update({
-        "commandType": MqttMsgType.ZZ_MQTT_CMD_Z_AXIS_RECOUP.value,
-        "value": 37,
-    })
+    queue._handle_z_offset_update(
+        {
+            "commandType": MqttMsgType.ZZ_MQTT_CMD_Z_AXIS_RECOUP.value,
+            "value": 37,
+        }
+    )
     state = queue.get_z_offset_state()
 
     assert state["available"] is True

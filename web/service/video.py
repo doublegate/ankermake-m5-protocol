@@ -1,9 +1,13 @@
-import json
 import logging
 import threading
 import time
+from typing import Any
 
-from queue import Empty
+from libflagship.pppp import P2PCmdType, P2PSubCmdType, Xzyh
+from web import runtime
+
+from ..lib.service import RunState, Service, ServiceRestartSignal, ServiceStoppedError
+from .pppp import PPPPService
 
 _STALL_TIMEOUT = 5.0  # seconds without a frame after video is flowing before soft restart
 _INITIAL_FRAME_TIMEOUT = 8.0  # give a fresh START_LIVE longer to deliver its first frame
@@ -12,13 +16,6 @@ _LIVE_REFRESH_COOLDOWN = 4.0
 _EXTERNAL_RECOVERY_COOLDOWN = 3.0
 
 log = logging.getLogger(__name__)
-
-from ..lib.service import Service, ServiceRestartSignal, ServiceStoppedError, RunState
-from .. import app
-from .pppp import PPPPService
-
-from libflagship.pppp import P2PSubCmdType, P2PCmdType, Xzyh
-
 
 VIDEO_PROFILES = [
     {
@@ -52,15 +49,16 @@ VIDEO_PROFILES = [
 
 VIDEO_PROFILES_BY_ID = {profile["id"]: profile for profile in VIDEO_PROFILES}
 VIDEO_PROFILES_BY_MODE = {
-    profile["live_mode"]: profile
-    for profile in VIDEO_PROFILES
-    if profile.get("live_mode") is not None
+    profile["live_mode"]: profile for profile in VIDEO_PROFILES if profile.get("live_mode") is not None
 }
 VIDEO_PROFILE_DEFAULT_ID = "hd" if "hd" in VIDEO_PROFILES_BY_ID else VIDEO_PROFILES[0]["id"]
 
 
 class VideoQueue(Service):
-    def __init__(self, printer_index=0):
+    # Set by worker_init(); None until a value was requested.
+    saved_light_state: bool | None
+
+    def __init__(self, printer_index: int | None = 0) -> None:
         self.printer_index = 0 if printer_index is None else int(printer_index)
         self.video_enabled = False
         self.timelapse_enabled = False
@@ -76,7 +74,7 @@ class VideoQueue(Service):
         self._in_place_recovery = False
         self._pppp_recycle_requested_at = None
         self._manual_recovery_requested = False
-        self._manual_recovery_reason = None
+        self._manual_recovery_reason: str | None = None
         self._manual_recovery_force_pppp = False
         self._manual_recovery_requested_at = 0.0
         self._frame_event = threading.Event()
@@ -88,16 +86,15 @@ class VideoQueue(Service):
         return self._frame_event.wait(timeout)
 
     @property
-    def name(self):
+    def name(self) -> str:  # type: ignore[override]  # read-only here; Thread.name is writable
         return f"VideoQueue[{getattr(self, 'printer_index', 0)}]"
 
     def _service_printer_index(self):
-        return int(getattr(self, "printer_index", app.config.get("printer_index", 0) or 0))
+        return int(getattr(self, "printer_index", runtime.app.config.get("printer_index", 0) or 0))
 
     def _pppp_service_name(self):
-        import web
 
-        return web.resolve_pppp_service_name(self._service_printer_index())
+        return runtime.resolve_pppp_service_name(self._service_printer_index())
 
     def _video_requested(self):
         return bool(
@@ -110,7 +107,7 @@ class VideoQueue(Service):
     def _sync_persistent_state(self):
         self.persistent = self._video_requested()
 
-    def set_light_control_enabled(self, enabled):
+    def set_light_control_enabled(self, enabled: bool) -> None:
         with self._lock:
             self.light_control_enabled = bool(enabled)
             self._sync_persistent_state()
@@ -131,7 +128,7 @@ class VideoQueue(Service):
 
     def _recovery_state_details(self, pppp=None):
         pppp = pppp if pppp is not None else getattr(self, "pppp", None)
-        pppp_service = getattr(getattr(app, "svc", None), "svcs", {}).get(self._pppp_service_name())
+        pppp_service = getattr(getattr(runtime.app, "svc", None), "svcs", {}).get(self._pppp_service_name())
         pppp_service_state = getattr(pppp_service, "state", None)
         return (
             f"printer_index={self._service_printer_index()}, "
@@ -177,23 +174,26 @@ class VideoQueue(Service):
             self.wanted = False
         return True
 
-    def api_start_live(self):
+    def api_start_live(self) -> bool:
         if not self.pppp or not getattr(self.pppp, "connected", False):
             return False
         live_auth = self._live_auth_data()
         if not live_auth:
             log.warning("%s: cannot start live view because live auth data is missing", self.name)
             return False
-        self.pppp.api_command(P2PSubCmdType.START_LIVE, data={
-            "encryptkey": live_auth["encryptkey"],
-            "accountId": live_auth["accountId"],
-        })
+        self.pppp.api_command(
+            P2PSubCmdType.START_LIVE,
+            data={
+                "encryptkey": live_auth["encryptkey"],
+                "accountId": live_auth["accountId"],
+            },
+        )
         return True
 
     def _live_auth_data(self):
         """Return the live-view auth payload without logging sensitive values."""
         try:
-            with app.config["config"].open() as cfg:
+            with runtime.app.config["config"].open() as cfg:
                 if not cfg:
                     return None
                 printer_index = self._service_printer_index()
@@ -206,11 +206,14 @@ class VideoQueue(Service):
                 if not account_id:
                     log.warning(
                         "%s: live video needs the account user ID, which this configuration lacks; "
-                        "add it with 'config manual' or Setup -> Offline / manual", self.name)
+                        "add it with 'config manual' or Setup -> Offline / manual",
+                        self.name,
+                    )
                     return None
                 if not encryptkey:
-                    log.warning("%s: live video needs the printer's PPPP key, which this configuration lacks",
-                                self.name)
+                    log.warning(
+                        "%s: live video needs the printer's PPPP key, which this configuration lacks", self.name
+                    )
                     return None
                 return {
                     "encryptkey": encryptkey,
@@ -220,23 +223,26 @@ class VideoQueue(Service):
             log.warning("%s: failed to load live auth data: %s", self.name, exc)
             return None
 
-    def api_stop_live(self):
+    def api_stop_live(self) -> bool:
         if not self.pppp or not getattr(self.pppp, "connected", False):
             return False
         self.pppp.api_command(P2PSubCmdType.CLOSE_LIVE)
         return True
 
-    def api_light_state(self, light):
+    def api_light_state(self, light: bool) -> bool:
         self.saved_light_state = light  # Track desired state regardless of connection
         if not self.pppp:
             return False
-        self.pppp.api_command(P2PSubCmdType.LIGHT_STATE_SWITCH, data={
-            "open": light,
-        })
+        self.pppp.api_command(
+            P2PSubCmdType.LIGHT_STATE_SWITCH,
+            data={
+                "open": light,
+            },
+        )
         log.info("%s: light %s", self.name, "on" if light else "off")
         return True
 
-    def api_video_mode(self, mode):
+    def api_video_mode(self, mode: Any) -> bool:
         try:
             mode = int(mode)
         except (TypeError, ValueError):
@@ -251,7 +257,7 @@ class VideoQueue(Service):
         self.pppp.api_command(P2PSubCmdType.LIVE_MODE_SET, data={"mode": mode})
         return True
 
-    def api_video_profile(self, profile_id):
+    def api_video_profile(self, profile_id: object) -> bool:
         if profile_id is None:
             return False
         profile_key = str(profile_id).lower()
@@ -335,16 +341,16 @@ class VideoQueue(Service):
                 self.pppp.await_ready()
             except ServiceStoppedError:
                 try:
-                    app.svc.put(self._pppp_service_name(), self.pppp)
-                except Exception:
-                    pass
+                    runtime.app.svc.put(self._pppp_service_name(), self.pppp)
+                except Exception as exc:
+                    log.debug("%s: returning the stopped PPPP service failed: %s", self.name, exc)
                 self._pppp_ref_held = False
                 self.pppp = None
             else:
                 return self.pppp
 
         pppp_name = self._pppp_service_name()
-        pppp_svc = getattr(app.svc, "svcs", {}).get(pppp_name)
+        pppp_svc = getattr(runtime.app.svc, "svcs", {}).get(pppp_name)
         if self._awaiting_pppp_recycle and pppp_svc is not None:
             effectively_stopped = (
                 not getattr(pppp_svc, "wanted", False)
@@ -370,8 +376,8 @@ class VideoQueue(Service):
                 # Replace the managed PPPP service with a fresh instance so a
                 # new connection attempt is guaranteed to start from a clean
                 # thread/service object instead of reusing stale state.
-                app.svc.replace_service(pppp_name, PPPPService(printer_index=self._service_printer_index()))
-                pppp_svc = app.svc.svcs.get(pppp_name)
+                runtime.app.svc.replace_service(pppp_name, PPPPService(printer_index=self._service_printer_index()))
+                pppp_svc = runtime.app.svc.svcs.get(pppp_name)
 
             self._awaiting_pppp_recycle = False
             self._pppp_recycle_requested_at = None
@@ -380,11 +386,11 @@ class VideoQueue(Service):
         # Important: during a recycle handoff, do not block waiting for PPPP to
         # become ready. Borrow it in non-ready mode and let worker_start/
         # worker_run observe the connection state naturally.
-        self.pppp = app.svc.get(pppp_name, ready=False)
+        self.pppp = runtime.app.svc.get(pppp_name, ready=False)
         self._pppp_ref_held = True
         return self.pppp
 
-    def worker_init(self):
+    def worker_init(self) -> None:
         self.saved_light_state = None
         self.saved_video_mode = None
         self.saved_video_profile_id = None
@@ -409,7 +415,7 @@ class VideoQueue(Service):
         self._manual_recovery_force_pppp = False
         self._manual_recovery_requested_at = 0.0
 
-    def request_live_recovery(self, reason="manual recovery", force_pppp_recycle=False):
+    def request_live_recovery(self, reason: str = "manual recovery", force_pppp_recycle: bool = False) -> bool:
         """Ask the worker thread to refresh the live stream for a stalled client."""
         if not self._video_requested():
             log.debug(
@@ -502,8 +508,8 @@ class VideoQueue(Service):
         try:
             try:
                 self.api_stop_live()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("%s: stopping the live stream before recovery failed: %s", self.name, exc)
 
             old_pppp = self.pppp
             if old_pppp is not None:
@@ -522,7 +528,7 @@ class VideoQueue(Service):
                 )
                 self._awaiting_pppp_recycle = True
                 self._pppp_recycle_requested_at = time.monotonic()
-                app.svc.put(self._pppp_service_name(), self.pppp)
+                runtime.app.svc.put(self._pppp_service_name(), self.pppp)
                 self._pppp_ref_held = False
 
             self.pppp = None
@@ -542,7 +548,7 @@ class VideoQueue(Service):
         finally:
             self._in_place_recovery = False
 
-    def worker_start(self):
+    def worker_start(self) -> None:
         self._stall_retry_count = 0
         if not self._video_requested():
             return
@@ -578,7 +584,9 @@ class VideoQueue(Service):
         elif self.saved_video_mode is not None:
             self.api_video_mode(self.saved_video_mode)
 
-    def worker_run(self, timeout):
+    def worker_run(self, timeout: float) -> None:
+        """One pass of the video worker: attach PPPP, start the live view once the PPPP API is
+        ready, then watch for stalls (QUAL-03: split into the steps below)."""
         if not self._video_requested():
             return
         self.idle(timeout=timeout)
@@ -589,15 +597,8 @@ class VideoQueue(Service):
             self.idle(0.1)
             return
 
-        if not self.pppp:
-            self.pppp = self._ensure_pppp_ready()
-            if self._handle_requested_recovery(self.pppp):
-                self.idle(0.1)
-                return
-            if not self.pppp:
-                log.debug("%s: PPPP not available yet", self.name)
-                self.idle(0.5)
-                return
+        if not self.pppp and not self._attach_pppp():
+            return
 
         # Snapshot the PPPP reference to avoid TOCTOU races if the service
         # restarts between checks.  All subsequent accesses use this local.
@@ -615,33 +616,7 @@ class VideoQueue(Service):
             return
 
         if getattr(self, "api_id", None) is None:
-            if getattr(pppp, "_api", None) is None:
-                log.debug("%s: PPPP connected but API not ready yet", self.name)
-                self.idle(0.5)
-                return
-
-            self.api_id = self._pppp_api_token(pppp)
-            with pppp._handler_lock:
-                if self._handler not in pppp.xzyh_handlers:
-                    pppp.xzyh_handlers.append(self._handler)
-
-            started = self._start_live_if_needed(force=False)
-            if not started:
-                log.info("%s: failed to start live view during late init", self.name)
-                self.idle(0.5)
-                return
-
-            if self.saved_light_state is not None:
-                self.api_light_state(self.saved_light_state)
-
-            if self.saved_video_profile_id is not None:
-                applied = self.api_video_profile(self.saved_video_profile_id)
-                if not applied and self.saved_video_mode is not None:
-                    self.api_video_mode(self.saved_video_mode)
-            elif self.saved_video_mode is not None:
-                self.api_video_mode(self.saved_video_mode)
-
-            log.info("%s: live video started after PPPP became ready", self.name)
+            self._start_live_view_late(pppp)
             return
 
         if getattr(pppp, "_api", None) is None:
@@ -651,34 +626,79 @@ class VideoQueue(Service):
             raise ServiceRestartSignal("New pppp connection detected, restarting video feed", delay=0)
 
         if self.handlers or self.timelapse_enabled:
-            now = time.monotonic()
-            if self.last_frame_at is not None:
-                gap = now - self.last_frame_at
-                if gap > _STALL_TIMEOUT:
-                    if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
-                        self._attempt_stall_recovery(
-                            pppp,
-                            f"{self.name}: No video frames for {gap:.1f}s; restarting live stream",
-                            f"{self.name}: Failed to restart live stream",
-                            f"{self.name}: Video stall recovery exhausted",
-                        )
-                    self.idle(0.5)
-                    return
-            elif self._live_started_at is not None:
-                since_start = now - self._live_started_at
-                if since_start > _INITIAL_FRAME_TIMEOUT:
-                    if now - self._last_no_frame_log_at >= 10.0:
-                        log.info("%s: no initial frame yet after %.1fs; waiting", self.name, since_start)
-                        self._last_no_frame_log_at = now
-                    if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
-                        self._attempt_stall_recovery(
-                            pppp,
-                            f"{self.name}: Re-requesting live stream (no initial frame)",
-                            f"{self.name}: Failed to restart live stream for initial-frame recovery",
-                            f"{self.name}: Video stall recovery exhausted (no initial frame)",
-                        )
-                    self.idle(0.5)
-                    return
+            self._watch_for_stall(pppp)
+
+    def _attach_pppp(self):
+        """Take the PPPP service; False when this pass should end (recovery or not available)."""
+        self.pppp = self._ensure_pppp_ready()
+        if self._handle_requested_recovery(self.pppp):
+            self.idle(0.1)
+            return False
+        if not self.pppp:
+            log.debug("%s: PPPP not available yet", self.name)
+            self.idle(0.5)
+            return False
+        return True
+
+    def _start_live_view_late(self, pppp):
+        """PPPP connected after video was requested: register the frame handler, start the
+        live view and restore the saved light and video settings."""
+        if getattr(pppp, "_api", None) is None:
+            log.debug("%s: PPPP connected but API not ready yet", self.name)
+            self.idle(0.5)
+            return
+
+        self.api_id = self._pppp_api_token(pppp)
+        with pppp._handler_lock:
+            if self._handler not in pppp.xzyh_handlers:
+                pppp.xzyh_handlers.append(self._handler)
+
+        started = self._start_live_if_needed(force=False)
+        if not started:
+            log.info("%s: failed to start live view during late init", self.name)
+            self.idle(0.5)
+            return
+
+        if self.saved_light_state is not None:
+            self.api_light_state(self.saved_light_state)
+
+        if self.saved_video_profile_id is not None:
+            applied = self.api_video_profile(self.saved_video_profile_id)
+            if not applied and self.saved_video_mode is not None:
+                self.api_video_mode(self.saved_video_mode)
+        elif self.saved_video_mode is not None:
+            self.api_video_mode(self.saved_video_mode)
+
+        log.info("%s: live video started after PPPP became ready", self.name)
+
+    def _watch_for_stall(self, pppp):
+        """Restart the live stream when frames stop, or the first frame never comes."""
+        now = time.monotonic()
+        if self.last_frame_at is not None:
+            gap = now - self.last_frame_at
+            if gap > _STALL_TIMEOUT:
+                if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
+                    self._attempt_stall_recovery(
+                        pppp,
+                        f"{self.name}: No video frames for {gap:.1f}s; restarting live stream",
+                        f"{self.name}: Failed to restart live stream",
+                        f"{self.name}: Video stall recovery exhausted",
+                    )
+                self.idle(0.5)
+        elif self._live_started_at is not None:
+            since_start = now - self._live_started_at
+            if since_start > _INITIAL_FRAME_TIMEOUT:
+                if now - self._last_no_frame_log_at >= 10.0:
+                    log.info("%s: no initial frame yet after %.1fs; waiting", self.name, since_start)
+                    self._last_no_frame_log_at = now
+                if now - self._last_live_refresh_at >= _LIVE_REFRESH_COOLDOWN:
+                    self._attempt_stall_recovery(
+                        pppp,
+                        f"{self.name}: Re-requesting live stream (no initial frame)",
+                        f"{self.name}: Failed to restart live stream for initial-frame recovery",
+                        f"{self.name}: Video stall recovery exhausted (no initial frame)",
+                    )
+                self.idle(0.5)
 
     def _attempt_stall_recovery(self, pppp, warn_msg, retry_fail_msg, exhaust_msg):
         """Stop and restart the live stream after a stall.
@@ -715,7 +735,7 @@ class VideoQueue(Service):
         except Exception as exc:
             log.warning("%s: failed to refresh live stream (%s)", self.name, exc)
 
-    def worker_stop(self):
+    def worker_stop(self) -> None:
         try:
             self.api_stop_live()
         except Exception as E:
@@ -726,12 +746,17 @@ class VideoQueue(Service):
                 if self._handler in self.pppp.xzyh_handlers:
                     self.pppp.xzyh_handlers.remove(self._handler)
 
-        release_pppp = (not self.wanted) or (not self._video_requested()) or getattr(app.svc, "shutting_down", False) or self._recycle_pppp_on_restart
+        release_pppp = (
+            (not self.wanted)
+            or (not self._video_requested())
+            or getattr(runtime.app.svc, "shutting_down", False)
+            or self._recycle_pppp_on_restart
+        )
         if self.pppp and self._pppp_ref_held and release_pppp:
             if self._recycle_pppp_on_restart:
                 log.info("%s: releasing PPPP so it can be recycled for video recovery", self.name)
                 self._awaiting_pppp_recycle = True
-            app.svc.put(self._pppp_service_name(), self.pppp)
+            runtime.app.svc.put(self._pppp_service_name(), self.pppp)
             self._pppp_ref_held = False
             self.pppp = None
         elif self.pppp and self._pppp_ref_held:
@@ -745,14 +770,13 @@ class VideoQueue(Service):
             log.info("%s: PPPP will be reacquired on the next worker start", self.name)
         self._recycle_pppp_on_restart = False
 
-
-    def viewer_connected(self):
+    def viewer_connected(self) -> int:
         with self._lock:
             self._viewer_count += 1
             viewer_count = self._viewer_count
         return viewer_count
 
-    def viewer_disconnected(self):
+    def viewer_disconnected(self) -> int:
         stop_requested = False
         with self._lock:
             if self._viewer_count > 0:
@@ -773,7 +797,7 @@ class VideoQueue(Service):
             self.stop()
         return viewer_count
 
-    def set_video_enabled(self, enabled):
+    def set_video_enabled(self, enabled: bool) -> bool:
         enabled = bool(enabled)
         should_start = False
         should_stop_if_unrequested = False
@@ -807,7 +831,7 @@ class VideoQueue(Service):
             return self._stop_if_unrequested()
         return True
 
-    def set_timelapse_enabled(self, enabled):
+    def set_timelapse_enabled(self, enabled: bool) -> bool:
         enabled = bool(enabled)
         with self._lock:
             was_enabled = bool(getattr(self, "timelapse_enabled", False))
@@ -817,9 +841,7 @@ class VideoQueue(Service):
             pending_disable = self._pending_disable
 
         if enabled:
-            if self.state == RunState.Stopped:
-                self.start()
-            elif not self.wanted:
+            if self.state == RunState.Stopped or not self.wanted:
                 self.start()
             return True
 
@@ -829,5 +851,5 @@ class VideoQueue(Service):
             return True
         return self._stop_if_unrequested()
 
-    def owns_video_for_timelapse(self):
+    def owns_video_for_timelapse(self) -> bool:
         return bool(getattr(self, "timelapse_enabled", False))

@@ -71,7 +71,7 @@
                         aria-labelledby="setup-account-tab">
                         <div class="row g-3">
                             <div class="col-xl-7">
-                                <form action="{{ url_for('app_api_ankerctl_config_login') }}" method="POST" class="mb-3"
+                                <form action="{{ url_for('config.app_api_ankerctl_config_login') }}" method="POST" class="mb-3"
                                     id="config-login-form">
                                     <div class="card">
                                         <div class="card-header fs-4">
@@ -157,7 +157,7 @@
                                             cloud. The account user ID and email are optional: Anker's MQTT broker needs
                                             both, and live video needs the user ID.
                                         </div>
-                                        <form action="{{ url_for('app_api_ankerctl_config_manual') }}" method="POST"
+                                        <form action="{{ url_for('config.app_api_ankerctl_config_manual') }}" method="POST"
                                             id="config-manual-form" autocomplete="off">
                                             <div class="input-group mb-2">
                                                 <div class="input-group-text">Serial number</div>
@@ -239,7 +239,7 @@
                                             from it. A successful import shows a green confirmation banner with the
                                             account email and printer count.
                                         </div>
-                                        <form action="{{ url_for('app_api_ankerctl_config_import_slicer') }}"
+                                        <form action="{{ url_for('config.app_api_ankerctl_config_import_slicer') }}"
                                             method="POST" class="mb-3">
                                             <button class="btn btn-primary submit" type="submit" id="importFromSlicer">
                                                 {{ macro.bi_icon("magic", "Import From eufyMake Studio") }}
@@ -251,7 +251,7 @@
                                         <div class="small text-body-secondary mb-2">
                                             Manual fallback:
                                         </div>
-                                        <form action="{{ url_for('app_api_ankerctl_config_upload') }}" method="POST"
+                                        <form action="{{ url_for('config.app_api_ankerctl_config_upload') }}" method="POST"
                                             enctype="multipart/form-data" id="config-upload-form">
                                             <div class="input-group">
                                                 <input class="form-control" type="file" id="loginFile" name="login_file"
@@ -287,7 +287,7 @@
                                             cloud. It is always encrypted with the passphrase you choose here: keep both
                                             somewhere other than this machine.
                                         </div>
-                                        <form action="{{ url_for('app_api_ankerctl_config_export') }}" method="POST"
+                                        <form action="{{ url_for('config.app_api_ankerctl_config_export') }}" method="POST"
                                             class="mb-3" id="config-export-form">
                                             <div class="input-group">
                                                 <div class="input-group-text">Passphrase</div>
@@ -302,7 +302,7 @@
 
                                         <hr>
 
-                                        <form action="{{ url_for('app_api_ankerctl_config_import') }}" method="POST"
+                                        <form action="{{ url_for('config.app_api_ankerctl_config_import') }}" method="POST"
                                             enctype="multipart/form-data" id="config-import-form">
                                             <div class="input-group mb-2">
                                                 <input class="form-control" type="file" id="backupFile"

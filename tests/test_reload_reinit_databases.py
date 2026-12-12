@@ -44,7 +44,7 @@ def test_reinit_migrates_a_restored_older_history_schema(tmp_path):
     app.filaments = None
     app.svc = SimpleNamespace(svcs={"mqttqueue": SimpleNamespace(_history=history)})
     try:
-        web._reinit_databases()
+        web.lifecycle._reinit_databases()
     finally:
         _restore_security_state(*state)
     assert "task_id" in _columns(live, "print_history")
@@ -66,7 +66,7 @@ def test_reinit_seeds_a_restored_empty_filament_store(tmp_path):
     app.filaments = store
     app.svc = SimpleNamespace(svcs={})
     try:
-        web._reinit_databases()
+        web.lifecycle._reinit_databases()
     finally:
         _restore_security_state(*state)
     conn = sqlite3.connect(live)

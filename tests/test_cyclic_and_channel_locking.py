@@ -8,16 +8,21 @@ from libflagship.cyclic import CyclicU16 as C
 from libflagship.ppppapi import Channel, Wire
 
 
-@pytest.mark.parametrize("older,newer", [
-    (0xFFF0, 0x0100),   # 0x110 apart across the wrap (old window was 0x100)
-    (0xFFFE, 0x0110),
-    (0xF000, 0x0F00),
-    (0x7FFF, 0x8000),   # the case a 0x8000 "wrap" setting breaks
-    (0x0001, 0x0002),
-    (0x0090, 0x0120),
-    (0xFFFE, 0x0010),
-    (0x8000, 0xFFFF),
-])
+@pytest.mark.parametrize(
+    "older,newer",
+    [
+        (0xFFF0, 0x0100),  # 0x110 apart across the wrap (old window was 0x100)
+        (0xFFFE, 0x0110),
+        (0xF000, 0x0F00),
+        (0x7FFF, 0x8000),  # the case a 0x8000 "wrap" setting breaks
+        (0x0001, 0x0002),
+        (0x0090, 0x0120),
+        (0xFFFE, 0x0010),
+        (0x8000, 0xFFFF),
+        (0x0101, 0x0120),
+        (0xFFFE, 0xFFFF),
+    ],
+)
 def test_ordering_is_modular_within_half_the_space(older, newer):
     assert C(older) < C(newer)
     assert C(newer) > C(older)
@@ -30,6 +35,25 @@ def test_equal_values_are_neither_less_nor_greater():
     for v in (0, 0x7FFF, 0x8000, 0xFFFF):
         assert not C(v) < C(v) and not C(v) > C(v)
         assert C(v) <= C(v) and C(v) >= C(v)
+
+
+def test_arithmetic_and_equality_wrap_at_16_bits():
+    assert C(0xFFFF) + 1 == C(0) == 0x10000
+    assert C(0) - 1 == C(0xFFFF)
+    assert C(5) != C(6)
+    assert C(5) == 0x10005
+    assert {C(1), C(0x10001)} == {C(1)}  # equal values hash alike
+
+
+def test_in_place_increment_wraps_past_0xffff():
+    # Moved here from the unittest.TestCase that used to live in libflagship/cyclic.py (ARCH-10).
+    n = C(0xFFFE)
+    n += 1
+    assert n == 0xFFFF and isinstance(n, C)
+    n += 1
+    assert n == 0x0000
+    n += 1
+    assert n == 0x0001
 
 
 def test_rx_drw_accepts_new_packets_after_a_long_gap_across_the_wrap():

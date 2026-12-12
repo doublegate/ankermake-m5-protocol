@@ -94,13 +94,13 @@ def test_capture_live_snapshot_survives_light_restore_failure(monkeypatch, tmp_p
             fh.write(b"jpeg-data")
 
     monkeypatch.setattr(
-        web_module,
+        web_module.runtime,
         "_resolve_camera_settings",
         lambda printer_index=None: {"effective_source": web_camera.CAMERA_SOURCE_PRINTER},
     )
-    monkeypatch.setattr(web_module, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
-    monkeypatch.setattr(web_module, "get_video_service", lambda printer_index=None: vq)
-    monkeypatch.setattr(web_module, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
+    monkeypatch.setattr(web_module.runtime, "_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(web_module.runtime, "get_video_service", lambda printer_index=None: vq)
+    monkeypatch.setattr(web_module.runtime, "_local_web_host_port", lambda: ("127.0.0.1", 4470))
     monkeypatch.setattr(web_camera, "capture_camera_snapshot_to_file", fake_capture)
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
 

@@ -2,8 +2,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from types import SimpleNamespace
 
-from cli.model import Account, Config, Printer
 import web as web_module
+from cli.model import Account, Config, Printer
 from web import app
 
 
@@ -59,9 +59,13 @@ def _base_config():
 def _install_app_state(cfg=None, mqtt=None, config_root=None):
     cfg = cfg or _base_config()
     manager = FakeConfigManager(cfg, config_root=config_root)
-    mqtt = mqtt if mqtt is not None else SimpleNamespace(
-        timelapse=SimpleNamespace(reload_config=lambda config: None),
-        ha=SimpleNamespace(reload_config=lambda config: None),
+    mqtt = (
+        mqtt
+        if mqtt is not None
+        else SimpleNamespace(
+            timelapse=SimpleNamespace(reload_config=lambda config: None),
+            ha=SimpleNamespace(reload_config=lambda config: None),
+        )
     )
 
     old = {
@@ -139,14 +143,16 @@ def test_notifications_settings_get_update_and_test(monkeypatch):
     cleaned = []
     created_configs = []
     monkeypatch.setattr("web.notifications.AppriseNotifier", FakeNotifier)
-    monkeypatch.setattr("web.AppriseClient", FakeClient)
+    monkeypatch.setattr("web.routes.settings.AppriseClient", FakeClient)
 
     try:
         unauthorized = client.get("/api/notifications/settings")
         got = client.get("/api/notifications/settings", headers={"X-Api-Key": "secret-key-123456"})
         updated = client.post(
             "/api/notifications/settings",
-            json={"apprise": {"enabled": True, "server_url": "https://notify.example", "events": {"print_started": False}}},
+            json={
+                "apprise": {"enabled": True, "server_url": "https://notify.example", "events": {"print_started": False}}
+            },
             headers={"X-Api-Key": "secret-key-123456"},
         )
         tested = client.post(
@@ -175,7 +181,7 @@ def test_notifications_test_rejects_malformed_nested_fields(monkeypatch):
 
     posts = []
     monkeypatch.setattr(
-        "web.AppriseClient._post",
+        "web.routes.settings.AppriseClient._post",
         lambda self, title, body, attachments=None: posts.append((title, body)) or (True, "sent"),
     )
 
@@ -512,7 +518,7 @@ def test_filament_service_advanced_command_config_creates_and_opens(tmp_path, mo
     client = app.test_client()
     opened_paths = []
     monkeypatch.setattr(
-        web_module,
+        web_module.filament_swap,
         "_open_file_with_default_app",
         lambda path: opened_paths.append(path) or True,
     )
@@ -569,7 +575,7 @@ def test_notifications_test_cleans_up_attachments_when_post_raises(monkeypatch):
             raise ValueError("transport exploded")
 
     monkeypatch.setattr("web.notifications.AppriseNotifier", FakeNotifier)
-    monkeypatch.setattr("web.AppriseClient", FakeClient)
+    monkeypatch.setattr("web.routes.settings.AppriseClient", FakeClient)
 
     try:
         tested = client.post(
@@ -596,8 +602,8 @@ def test_nozzle_limit_follows_printer_model_and_all_metal_setting():
     headers = {"X-Api-Key": "secret-key-123456"}
 
     try:
-        m5_limit = web_module._hotend_nozzle_max_c(cfg, printer_index=0)
-        m5c_limit = web_module._hotend_nozzle_max_c(cfg, printer_index=1)
+        m5_limit = web_module.filament_swap._hotend_nozzle_max_c(cfg, printer_index=0)
+        m5c_limit = web_module.filament_swap._hotend_nozzle_max_c(cfg, printer_index=1)
         m5 = client.get("/api/settings/filament-service?printer_index=0", headers=headers)
         m5c = client.get("/api/settings/filament-service?printer_index=1", headers=headers)
         page_m5 = client.get("/", headers=headers)

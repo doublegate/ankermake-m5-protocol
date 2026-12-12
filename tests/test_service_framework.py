@@ -1,8 +1,8 @@
 import time
+import time as _time
 from contextlib import contextmanager
 from queue import Queue
 from threading import Event, Thread, Timer
-from types import SimpleNamespace
 
 import pytest
 
@@ -190,9 +190,6 @@ def test_service_stream_bounded_queue_drops_oldest_items():
     assert q.get_nowait() == "three"
 
 
-import time as _time
-
-
 def test_attempt_run_floor_prevents_busy_loop():
     """_attempt_run must not complete in less than 10 ms even if worker_run is instant."""
 
@@ -209,12 +206,11 @@ def test_attempt_run_floor_prevents_busy_loop():
     elapsed = _time.monotonic() - t0
 
     svc.shutdown()
-    assert elapsed >= 0.009, f"_attempt_run returned in {elapsed*1000:.1f} ms, expected >= 10 ms"
+    assert elapsed >= 0.009, f"_attempt_run returned in {elapsed * 1000:.1f} ms, expected >= 10 ms"
 
 
 def test_service_wake_cancels_holdoff():
     """wake() must expire the holdoff so the service thread doesn't wait."""
-    from datetime import datetime, timedelta
 
     svc = DummyService()
     # Set a long holdoff
@@ -258,7 +254,8 @@ def test_service_start_failure_logging_suppresses_duplicate_tracebacks(monkeypat
     )
     assert records[1] == (
         "warning",
-        "DummyService: Start failure is repeating (No printer IP found). Suppressing duplicate start-failure logs while retrying",
+        "DummyService: Start failure is repeating (No printer IP found). "
+        "Suppressing duplicate start-failure logs while retrying",
     )
     assert records[2] == (
         "warning",
@@ -316,11 +313,13 @@ def test_concurrent_restart_leaves_service_running():
 
 def test_service_restart_signal_default_delay():
     from web.lib.service import ServiceRestartSignal
+
     sig = ServiceRestartSignal("test")
     assert sig.delay == 1.0
 
 
 def test_service_restart_signal_custom_delay():
     from web.lib.service import ServiceRestartSignal
+
     sig = ServiceRestartSignal("test", delay=120.0)
     assert sig.delay == 120.0

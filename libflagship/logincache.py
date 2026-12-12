@@ -2,10 +2,11 @@ import base64
 import json
 import re
 import urllib.parse
+from typing import Any
 
 import Cryptodome.Cipher.AES
 
-from libflagship.util import unhex, b64d
+from libflagship.util import b64d, unhex
 
 cachekey = unhex("1b55f97793d58864571e1055838cac97")
 
@@ -15,7 +16,7 @@ _WEBVIEW_USERINFO_KEYS = (
 )
 _WEBVIEW_FRAGMENT_RE = re.compile(rb"[A-Za-z0-9+/=]{20,}")
 _WEBVIEW_TOKEN_RE = re.compile(r"([0-9a-f]{47,48})%")
-_WEBVIEW_REGION_RE = re.compile(r'%22ab_code%22%3A%22([A-Z]{2})%22')
+_WEBVIEW_REGION_RE = re.compile(r"%22ab_code%22%3A%22([A-Z]{2})%22")
 _WEBVIEW_JSON_TOKEN_RE = re.compile(r'"auth_token"\s*:\s*"([0-9a-f]{47,48})"')
 _WEBVIEW_JSON_REGION_RE = re.compile(r'"ab_code"\s*:\s*"([A-Z]{2})"')
 _WEBVIEW_JSON_USER_ID_RE = re.compile(r'"user_id"\s*:\s*"([^"]+)"')
@@ -23,7 +24,7 @@ _WEBVIEW_JSON_EMAIL_RE = re.compile(r'"email"\s*:\s*"([^"]+)"')
 _WEBVIEW_WINDOW_BYTES = 8192
 
 
-def guess_region(cc):
+def guess_region(cc: str | None) -> str:
     us_regions = {"US", "CA", "MX", "BR", "AR", "CU", "BS", "AU", "NZ"}
     if cc in us_regions:
         return "us"
@@ -31,7 +32,7 @@ def guess_region(cc):
         return "eu"
 
 
-def decrypt(data, key=cachekey):
+def decrypt(data: str | bytes, key: bytes = cachekey) -> str:
     raw = b64d(data)
 
     aes = Cryptodome.Cipher.AES.new(key=key, mode=Cryptodome.Cipher.AES.MODE_ECB)
@@ -49,7 +50,7 @@ def _to_bytes(data):
     return bytes(data)
 
 
-def has_webview_session_marker(data):
+def has_webview_session_marker(data: str | bytes | bytearray) -> bool:
     blob = _to_bytes(data)
     return any(key in blob for key in _WEBVIEW_USERINFO_KEYS)
 
@@ -66,7 +67,7 @@ def _iter_webview_windows(data):
                 break
             if idx not in seen:
                 seen.add(idx)
-                yield blob[idx:idx + _WEBVIEW_WINDOW_BYTES]
+                yield blob[idx : idx + _WEBVIEW_WINDOW_BYTES]
             start = idx + len(key)
 
 
@@ -98,7 +99,7 @@ def _iter_webview_decoded_fragments(data):
                 padded = candidate + (b"=" * (-len(candidate) % 4))
                 try:
                     decoded = base64.b64decode(padded, validate=False).decode("utf-8", "ignore")
-                except Exception:
+                except ValueError:  # binascii.Error: not base64 after all
                     continue
                 if not decoded or decoded in seen:
                     continue
@@ -109,7 +110,7 @@ def _iter_webview_decoded_fragments(data):
 def _session_from_json_payload(payload):
     try:
         obj = json.loads(payload)
-    except Exception:
+    except (TypeError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
 
     if not isinstance(obj, dict):
@@ -210,10 +211,12 @@ def _load_webview_session(data):
     return {"data": merged}
 
 
-def load(data, key=cachekey):
+def load(data: str | bytes, key: bytes = cachekey) -> Any:
+    raw: str | bytes
     try:
         raw = decrypt(data, key)
-    except Exception:
+    except (TypeError, ValueError):
+        # Not base64, not a whole number of AES blocks, or not UTF-8 once decrypted:
         # older versions of AnkerMake Slicer (now eufyMake Studio) saved unencrypted login
         # credentials in login, so attempt to decode the file contents as-is
         raw = data

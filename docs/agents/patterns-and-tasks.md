@@ -12,6 +12,7 @@ Idioms (Click, env object, MQTT, PPPP, WebSocket, logging), protocol quick refer
 def groupname(env):
     env.load_config()
 
+
 @groupname.command("subcommand")
 @click.argument("arg", required=True)
 @click.option("--flag", "-f", is_flag=True, help="Description")
@@ -26,10 +27,10 @@ def groupname_subcommand(env, arg, flag):
 Commands use `@pass_env` decorator to access shared state:
 
 ```python
-env.config        # Configuration manager
-env.printer_index # Selected printer (0-based)
-env.insecure      # TLS verification flag
-env.pppp_dump     # PPPP debug log path
+env.config  # Configuration manager
+env.printer_index  # Selected printer (0-based)
+env.insecure  # TLS verification flag
+env.pppp_dump  # PPPP debug log path
 env.mqtt_ca_cert  # CA cert path for local MQTT TLS verification (--mqtt-ca-cert / ANKERCTL_MQTT_CA_CERT)
 ```
 
@@ -67,9 +68,9 @@ api.stop()
 ### WebSocket Stream Pattern
 
 ```python
-# Frontend: AutoWebSocket class with auto-reconnect in ankersrv.js
+# Frontend: AutoWebSocket class with auto-reconnect in static/js/core/websocket.js
 # Backend: service.notify() → ServiceManager.stream() → WebSocket
-@sock.route("/ws/mqtt")
+@sock.route("/ws/mqtt", bp=bp)  # web/routes/ws.py: routes live on blueprint `ws`
 def mqtt_ws(sock):
     for data in app.svc.stream("mqttqueue"):
         sock.send(json.dumps(data))
@@ -84,8 +85,14 @@ items with a 1-second timeout to avoid blocking when the service stops.
 2. `MqttQueue.worker_run()` → `client.fetch()` decrypts and returns payload dicts.
 3. For ct=1052, `total_layer` is overridden with `_gcode_layer_count` if set.
 4. `self.notify(obj)` sends raw dict to all handlers → WebSocket stream → frontend.
-5. `self._forward_to_ha(obj)` processes same payload for Home Assistant updates.
-6. `self._handle_notification(obj)` processes for Apprise, print history, and timelapse.
+5. `self._forward_to_ha(obj)` processes same payload for Home Assistant updates: one reader per
+   `commandType` (`_HA_READERS`: `_ha_nozzle_temp`, `_ha_bed_temp`, `_ha_fan_speed`, `_ha_print_speed`,
+   `_ha_layer`, `_ha_print_schedule`).
+6. `self._handle_notification(obj)` processes for Apprise, print history, and timelapse. It dispatches by
+   `commandType`: `_handle_preview_update` (1044), `_handle_stop_confirmation` (1057 reply 0 after a stop),
+   `_handle_printer_state` (1000; one `_on_state_*` method per value) and `_handle_print_schedule` (1001).
+   A completed print always goes through `_record_completed_print()`. Its behaviour is pinned by the golden
+   trace in `tests/test_mqtt_notification_trace.py` (`tests/data/mqtt_notification_trace.json`).
 
 **Frontend** receives raw JSON and dispatches by `commandType`. No normalization of the
 0-1000 `progress` scale is done server-side for WebSocket; the frontend handles display.
@@ -94,13 +101,18 @@ items with a 1-second timeout to avoid blocking when the service stops.
 
 ```python
 import logging
+
 log = logging.getLogger(__name__)  # preferred
 # Named loggers with explicit names are also acceptable:
-log = logging.getLogger("mqtt")    # produces mqtt.log when ANKERCTL_LOG_DIR is set
+log = logging.getLogger("mqtt")  # produces mqtt.log when ANKERCTL_LOG_DIR is set
 ```
 
-Named loggers that write to separate files: `mqtt`, `web`, `history`, `timelapse`, `homeassistant`.
-Root logger output goes to `ankerctl.log` and stdout simultaneously.
+Named loggers that write to separate files: `mqtt`, `web`, `history`, `timelapse`, `homeassistant`
+(and their children: `web.lib.service` also reaches `web.log`).
+Every record propagates to the root logger's handlers: `ankerctl.log`, stdout and the web console
+buffer (`web/logbuffers.py`), at the root logger's level (`-q`/`-v`). Never log through the root
+logger itself (`import logging as log`, `logging.info(...)`): ruff `LOG015` and
+`tests/test_module_loggers.py` reject it. Do not set a level on a module logger.
 
 `cli/logfmt.py` is the single source of truth for logging setup. Call `setup_logging(level, log_dir)`.
 
@@ -128,26 +140,35 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 ### Adding a New MQTT Command Type
 
 1. Check if type exists in `libflagship/mqtt.py` (MqttMsgType enum)
-2. If new type needed, add to `specification/mqtt.stf` and run `make update`
-3. Implement handler following existing patterns
+2. If new type needed, add to `specification/mqtt.stf` and run `make update` (regenerates
+   `libflagship/mqtt.py` and `static/js/core/mqtt-msg-type.js`)
+3. Implement handler following existing patterns, comparing `commandType` against the enum name
+   (`MqttMsgType.ZZ_MQTT_CMD_...`), never against a bare number
 
 ### Adding a New Web Route
 
-1. Add Flask route function in `web/__init__.py`
+1. Add the route to the blueprint for its area in `web/routes/` (`@bp.get(...)`, `@bp.post(...)`);
+   a new area gets a new module there, registered in `web/__init__.py`
 2. If it modifies state, make it POST/PUT/DELETE (auth enforced automatically)
-3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS`
-4. If it's a debug-only route, add inside the `ANKERCTL_DEV_MODE` block at the bottom
+3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS` (`web/auth.py`)
+4. If it's a debug-only route, add it inside the `ANKERCTL_DEV_MODE` branch of
+   `create_blueprint()` in `web/routes/debug.py`
+5. Do not open MQTT connections in a handler: use the per-printer `MqttQueue`
+   (`runtime.borrow_mqtt()`) or a one-shot query in `web/printer_ops.py`
+   (`tests/test_service_layer_boundary.py` enforces this)
+6. Regenerate `tests/data/route_inventory.json` (see `docs/agents/development.md`)
 
 ### Adding a New Web Service
 
 1. Create `web/service/<name>.py` inheriting from `Service` (from `web/lib/service.py`)
 2. Implement `worker_init()`, `worker_start()`, `worker_run(timeout)`, `worker_stop()`
-3. Register via `app.svc.register("<name>", MyService())` in `register_services()` in `web/__init__.py`
+3. Register via `app.svc.register("<name>", MyService())` in `register_services()` in `web/lifecycle.py`
 4. Access from Flask routes using `with app.svc.borrow("<name>") as svc:`
 
 ### Adding a Debug API Endpoint
 
-Add inside the `if os.getenv("ANKERCTL_DEV_MODE", ...) == "true":` block at the bottom of `web/__init__.py`.
+Add it inside the `if os.getenv("ANKERCTL_DEV_MODE", ...) == "true":` branch of `create_blueprint()` in
+`web/routes/debug.py` (endpoint names get the `debug.` prefix).
 Add the path (or prefix) to `_PROTECTED_GET_PATHS` or rely on the `is_debug_path` prefix check already present in `_check_api_key()`.
 
 ### Modifying Protocol Definitions

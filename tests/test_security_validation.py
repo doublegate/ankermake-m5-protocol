@@ -1,26 +1,42 @@
 """
 Test suite for security validation
 Tests SQL injection, XSS, path traversal, input validation
+
+This file used to hold 15 skipped placeholders. Three became real tests below (oversized
+upload, upload rate, filament temperatures); the other twelve were deleted because the
+behaviour is tested elsewhere or is not a feature of ankerctl:
+
+- timelapse download path traversal: test_printer_media_history_api.py
+  (test_timelapse_routes_list_download_delete_and_reject_traversal).
+- G-code filename and printer name escaping in the UI: test_xss_hardening.py (escapeHtml,
+  sanitising, and the CSP that forbids inline scripts).
+- maximum filament name length: no limit exists; names are sanitised (test_filament_store.py)
+  and escaped on output.
+- multi-line raw G-code: several lines per request are intended; every line passes the
+  while-printing guard and the line-count cap (test_printer_media_history_api.py).
+- printer names in MQTT: topics carry the serial number, never the name.
+- CSRF: test_csrf_origin.py. Rate limiting of failed API keys: test_proxy_and_sessions.py.
+- shell metacharacters in environment values: no value reaches a shell (test_review_round1.py,
+  test_launcher_bat.py).
+- config file permissions: test_secret_files.py. Log directory permissions follow the
+  process umask, which the systemd unit or container sets; ankerctl has no policy of its own.
+- timelapse temporary files on failure: test_timelapse_encoding.py
+  (test_a_timeout_is_reported_and_cleans_up).
 """
 
+import io
 from contextlib import contextmanager
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import pytest
 
-from cli.model import Account, Config, Printer
 import web as web_module
+from cli.model import Account, Config, Printer
 from web import app
 from web.service.filament import FilamentStore
 
-
 API_KEY = "secret-key-123456"
-
-
-def _pending_security_coverage(reason):
-    pytest.skip(f"Pending security coverage: {reason}")
 
 
 def _printer(sn="SN1", name="Printer", model="V8111"):
@@ -106,29 +122,18 @@ def _auth_headers():
 class TestSQLInjectionProtection:
     """Test SQL injection prevention in database operations"""
 
-    @patch('web.service.filament.FilamentStore')
-    def test_filament_profile_name_sql_injection(self, mock_store):
-        """Filament profile with SQL in name doesn't corrupt DB"""
-        # Malicious name attempting SQL injection
+    def test_filament_profile_name_sql_injection(self, tmp_path):
+        """A profile name holding SQL is stored and read back as text; the table survives."""
+        store = FilamentStore(str(tmp_path / "filaments.db"))
         malicious_name = "'; DROP TABLE filaments; --"
 
-        mock_store_instance = Mock()
-        mock_store.return_value = mock_store_instance
-        mock_store_instance.create.return_value = {"id": 1, "name": malicious_name}
+        created = store.create({"name": malicious_name, "material": "PLA", "nozzle_temp_first_layer": 210})
+        renamed = store.update(created["id"], {"brand": "x' OR '1'='1"})
 
-        # Attempt to create profile with malicious name
-        result = mock_store_instance.create(
-            name=malicious_name,
-            material="PLA",
-            nozzle_temp_first_layer=210,
-            nozzle_temp_other_layer=200,
-            bed_temp_first_layer=60,
-            bed_temp_other_layer=60,
-        )
-
-        # Should succeed without executing SQL
-        assert result["name"] == malicious_name
-        mock_store_instance.create.assert_called_once()
+        assert store.get(created["id"])["name"] == malicious_name
+        assert renamed["brand"] == "x' OR '1'='1"
+        assert malicious_name in [p["name"] for p in store.list_all()]
+        assert store.create({"name": "after", "material": "PLA"})["id"] > created["id"]
 
     def test_history_db_sql_injection_in_filename(self):
         """Print history with SQL in filename is safely escaped"""
@@ -139,7 +144,7 @@ class TestSQLInjectionProtection:
         malicious_filename = "test.gcode'; DROP TABLE history; --"
 
         # Record start with malicious filename
-        task_id = history.record_start(malicious_filename)
+        history.record_start(malicious_filename)
 
         # Verify entry exists and DB is intact
         entries = history.get_history(limit=10)
@@ -154,52 +159,6 @@ class TestSQLInjectionProtection:
 class TestPathTraversalProtection:
     """Test path traversal attack prevention"""
 
-    def test_log_viewer_path_traversal_blocked(self, monkeypatch, tmp_path):
-        """GET /api/debug/logs/<filename> rejects path traversal attempts"""
-        import importlib
-        import web as web_module
-
-        # reload() replaces the module-global `app`; view functions of app
-        # instances bound by other test modules resolve `app` through the
-        # module dict, so the original instance must be restored afterwards.
-        original_app = web_module.app
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-        importlib.reload(web_module)
-
-        try:
-            flask_app = web_module.app
-            client = flask_app.test_client()
-            flask_app.config["api_key"] = API_KEY
-            flask_app.config["login"] = True
-            flask_app.config["config"] = FakeConfigManager(_base_config())
-            flask_app.config["printer_index"] = 0
-            monkeypatch.setattr(web_module, "_log_dir", str(tmp_path))
-            (tmp_path / "web.log").write_text("hello\n")
-
-            dotdot = client.get(
-                "/api/debug/logs/..web.log", headers=_auth_headers()
-            )
-            encoded = client.get(
-                "/api/debug/logs/..%2F..%2Fetc%2Fpasswd", headers=_auth_headers()
-            )
-            legit = client.get("/api/debug/logs/web.log", headers=_auth_headers())
-        finally:
-            monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-            importlib.reload(web_module)
-            web_module.app = original_app
-
-        assert dotdot.status_code == 400
-        assert dotdot.get_json()["error"] == "Invalid filename"
-        # encoded slashes must never reach the file system: either the guard
-        # rejects the decoded filename (400) or routing refuses the path (404)
-        assert encoded.status_code != 200
-        assert legit.status_code == 200
-        assert legit.get_json()["content"] == "hello\n"
-
-    def test_timelapse_filename_path_traversal(self):
-        """Timelapse download with ../ in filename is blocked"""
-        _pending_security_coverage("timelapse download path traversal")
-
     def test_file_upload_path_sanitization(self):
         """File upload with path separators is sanitized"""
         from libflagship.ppppapi import FileUploadInfo
@@ -213,24 +172,27 @@ class TestPathTraversalProtection:
         assert ".." not in sanitized or sanitized == "..passwd"  # Dots removed or converted
 
 
-class TestXSSProtection:
-    """Test XSS attack prevention"""
-
-    def test_gcode_filename_xss_escaped_in_response(self):
-        """GCode filename with XSS payload is escaped in API response"""
-        _pending_security_coverage("G-code filename escaping in rendered UI")
-
-    def test_printer_name_xss_escaped(self):
-        """Printer name with HTML tags is escaped"""
-        _pending_security_coverage("printer name escaping in rendered UI")
-
-
 class TestInputValidation:
     """Test input validation and sanitization"""
 
-    def test_oversized_file_upload_rejected(self):
-        """File upload exceeding UPLOAD_MAX_MB returns 413"""
-        _pending_security_coverage("oversized G-code upload request")
+    def test_oversized_file_upload_rejected(self, tmp_path):
+        """A G-code upload above UPLOAD_MAX_MB (MAX_CONTENT_LENGTH) is refused with 413."""
+        client = app.test_client()
+        old_values, old_svc, old_filaments = _install_security_state(tmp_path)
+        old_limit = app.config.get("MAX_CONTENT_LENGTH")
+        app.config["MAX_CONTENT_LENGTH"] = 1024
+        try:
+            response = client.post(
+                "/api/files/local",
+                data={"file": (io.BytesIO(b"G28\n" * 1024), "big.gcode")},
+                content_type="multipart/form-data",
+                headers=_auth_headers(),
+            )
+        finally:
+            app.config["MAX_CONTENT_LENGTH"] = old_limit
+            _restore_security_state(old_values, old_svc, old_filaments)
+
+        assert response.status_code == 413
 
     def test_invalid_api_key_format_rejected(self, tmp_path):
         """Malformed API key in X-Api-Key header is rejected"""
@@ -243,9 +205,20 @@ class TestInputValidation:
         finally:
             _restore_security_state(old_values, old_svc, old_filaments)
 
-    def test_invalid_upload_rate_rejected(self):
-        """Upload rate outside valid range (5,10,25,50,100) is rejected"""
-        _pending_security_coverage("upload rate validation in settings/update routes")
+    @pytest.mark.parametrize("form", [{}, {"upload_rate_mbps": "abc"}, {"upload_rate_mbps": "7"}])
+    def test_invalid_upload_rate_rejected(self, tmp_path, form):
+        """An upload rate that is missing, not a number or not one of the choices is refused."""
+        client = app.test_client()
+        old_values, old_svc, old_filaments = _install_security_state(tmp_path)
+        cfg = app.config["config"].cfg
+        cfg.upload_rate_mbps = 10
+        try:
+            response = client.post("/api/ankerctl/config/upload-rate", data=form, headers=_auth_headers())
+        finally:
+            _restore_security_state(old_values, old_svc, old_filaments)
+
+        assert response.status_code == 400
+        assert cfg.upload_rate_mbps == 10
 
     def test_negative_printer_index_rejected(self, tmp_path):
         """Negative printer index in POST /api/printers/active is rejected"""
@@ -293,25 +266,28 @@ class TestInputValidation:
 
         assert response.status_code == 400
 
-    def test_excessively_long_filament_name(self):
-        """Filament name > reasonable length is rejected or truncated"""
-        _pending_security_coverage("maximum filament profile name length")
+    @pytest.mark.parametrize(
+        "field, value",
+        [("nozzle_temp_first_layer", -5), ("nozzle_temp_other_layer", 9999), ("bed_temp_first_layer", 500)],
+    )
+    def test_invalid_temperature_values(self, tmp_path, field, value):
+        """A profile with a negative or impossible temperature is refused and not stored."""
+        client = app.test_client()
+        old_values, old_svc, old_filaments = _install_security_state(tmp_path)
+        try:
+            before = len(app.filaments.list_all())
+            response = client.post(
+                "/api/filaments",
+                json={"name": "Hot PLA", "material": "PLA", field: value},
+                headers=_auth_headers(),
+            )
+            after = len(app.filaments.list_all())
+        finally:
+            _restore_security_state(old_values, old_svc, old_filaments)
 
-    def test_invalid_temperature_values(self):
-        """Negative or extremely high temperatures are validated"""
-        _pending_security_coverage("filament temperature bounds validation")
-
-
-class TestMQTTCommandInjection:
-    """Test MQTT command injection prevention"""
-
-    def test_gcode_command_newline_injection(self):
-        """GCode with embedded newlines doesn't inject multiple commands"""
-        _pending_security_coverage("multi-command raw G-code policy")
-
-    def test_printer_name_mqtt_injection(self):
-        """Printer name with MQTT control chars is sanitized"""
-        _pending_security_coverage("printer name control-character sanitization")
+        assert response.status_code == 400
+        assert field in response.get_json()["error"]
+        assert after == before
 
 
 class TestAuthenticationBypass:
@@ -372,7 +348,7 @@ class TestAuthenticationBypass:
         try:
             with client.session_transaction() as session:
                 session["authenticated"] = True
-                session["api_key_fp"] = web_module._api_key_fingerprint(API_KEY)
+                session["api_key_fp"] = web_module.auth._api_key_fingerprint(API_KEY)
             response = client.get("/api/filaments")
         finally:
             _restore_security_state(old_values, old_svc, old_filaments)
@@ -422,47 +398,8 @@ class TestAuthenticationBypass:
         assert API_KEY not in str(stored)
 
 
-class TestCSRFProtection:
-    """Test CSRF protection on state-changing endpoints"""
-
-    def test_post_without_csrf_token(self):
-        """POST request without CSRF token (if implemented) is rejected"""
-        _pending_security_coverage("CSRF enforcement when that feature exists")
-
-
-class TestRateLimiting:
-    """Test rate limiting (if implemented)"""
-
-    def test_excessive_api_requests_rate_limited(self):
-        """Excessive API calls are rate-limited"""
-        _pending_security_coverage("rate limiting when that feature exists")
-
-
-class TestEnvironmentVariableInjection:
-    """Test environment variable injection attacks"""
-
-    def test_env_var_with_shell_metacharacters(self):
-        """Environment variables with shell metacharacters are safe"""
-        _pending_security_coverage("environment value shell-metacharacter handling")
-
-
-class TestFileSystemSecurity:
-    """Test file system security"""
-
-    def test_log_directory_creation_safe_permissions(self):
-        """Log directory created with safe permissions (not world-writable)"""
-        _pending_security_coverage("log directory permissions across platforms")
-
-    def test_config_file_permissions(self):
-        """Config file (default.json) has restricted permissions"""
-        _pending_security_coverage("config file permissions across platforms")
-
-    def test_timelapse_temp_files_cleaned_up(self):
-        """Temporary timelapse files are cleaned up on error"""
-        _pending_security_coverage("timelapse temp-file cleanup on failure")
-
-
 # Integration test: Full security audit
+
 
 class TestSecurityIntegration:
     """Integration tests combining multiple attack vectors"""
@@ -553,7 +490,7 @@ class TestSecurityIntegration:
         protected endpoint. before_request auth checks run ahead of route
         matching, so this holds even for dev-mode-only paths like
         /api/debug/state when ANKERCTL_DEV_MODE is off."""
-        from web import _PROTECTED_GET_PATHS
+        from web.auth import _PROTECTED_GET_PATHS
 
         assert _PROTECTED_GET_PATHS, "protected GET path set must not be empty"
 

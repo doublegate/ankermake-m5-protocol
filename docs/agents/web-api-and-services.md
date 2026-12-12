@@ -4,10 +4,10 @@ Web API auth rules, per-printer service instances, per-service notes and the ser
 
 ## Web API Reference
 
-All endpoints are served by `web/__init__.py` (HTTP routes plus a handful of WebSocket routes —
-re-grep `web/__init__.py` for `@app\.(get|post|put|delete)` / `@sock\.route` rather
-than trusting a hardcoded count, since this list changes often). Authentication is enforced by
-the `_check_api_key()` before-request middleware when `ANKERCTL_API_KEY` (or a config-file key)
+Endpoints are served by the Flask blueprints in `web/routes/` (one module per area, registered
+in `web/__init__.py`; WebSockets in `web/routes/ws.py`) — re-grep for `@(app|bp)\.(get|post|put|delete)` / `@sock\.route` rather than
+trusting a hardcoded count, or read `tests/data/route_inventory.json`, which lists every rule. Authentication is enforced by
+the `_check_api_key()` before-request middleware (`web/auth.py`) when `ANKERCTL_API_KEY` (or a config-file key)
 is set.
 
 **Multi-printer routing:** almost every endpoint below accepts an optional `?printer_index=N`
@@ -20,7 +20,7 @@ came from endpoints silently falling back to the global active index instead of 
 
 - **GET/HEAD/OPTIONS requests** are unauthenticated by default (read-only).
 - **POST / PUT / DELETE requests** always require auth (session cookie, `X-Api-Key` header, or `?apikey=` param) once a key is configured. There is no setup-time exemption anymore — if a key is already configured, even the setup endpoints (`/api/ankerctl/config/upload`, `/api/ankerctl/config/login`) require it. If no key is configured at all, everything is open (backwards compatible).
-- **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/__init__.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
+- **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/auth.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
 - **All `/api/debug/*` paths** require auth (prefix match), regardless of method.
 - **All `/api/timelapse/*` and `/api/timelapse-snapshot/*` paths** require auth (prefix match) **for every method, including GET** — downloading a timelapse video or snapshot is not anonymous when a key is configured.
 - **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
@@ -59,12 +59,12 @@ came from endpoints silently falling back to the global active index instead of 
 The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:
 
 ```bash
-grep -nE '@app\.(get|post|put|delete)|@sock\.route' web/__init__.py   # routes; protected GET paths: _PROTECTED_GET_PATHS in the same file
+grep -rnE '@bp\.(get|post|put|delete)|@sock\.route' web/routes/   # routes; protected GET paths: _PROTECTED_GET_PATHS in web/auth.py
 ```
 
 ## Web Services Reference
 
-All services are registered in `register_services()` in `web/__init__.py` and managed by
+All services are registered in `register_services()` in `web/lifecycle.py` and managed by
 `ServiceManager` (in `web/lib/service.py`). Always access services via `app.svc.borrow("name")`.
 Per-service methods and attributes are in the source files named in each subsection below.
 
@@ -83,8 +83,13 @@ one instance per index, named with an index suffix:
 A handful of unqualified legacy names (`"mqttqueue"`, `"pppp"`, `"videoqueue"`) are still
 recognized as fallback aliases for printer index 0 in a few lookup helpers, but new code should
 resolve the indexed name via `mqtt_service_name(idx)` / `pppp_service_name(idx)` /
-`video_service_name(idx)` (all defined near the top of `web/__init__.py`) rather than hardcoding
-the bare name. Route handlers resolve `printer_index` per-request via `_requested_printer_index()`
+`video_service_name(idx)` (all in `web/runtime.py`, with `borrow_mqtt()`, `get_mqtt_service()`,
+`set_printer_light_state()` and the other service accessors) rather than hardcoding the bare
+name. Services and route modules import `from web import runtime` and call `runtime.<name>`, so
+a test patches `web.runtime.<name>` once for every caller. `runtime.app` is the Flask app
+(`web/__init__.py` binds it when it creates it); `web/runtime.py` imports nothing from
+`web/__init__.py`, which is what keeps the services free of import cycles.
+Route handlers resolve `printer_index` per-request via `_requested_printer_index()`
 (honors `?printer_index=`, falls back to the globally active printer) — see "Multi-printer
 routing" in the Web API Reference.
 
@@ -133,7 +138,7 @@ for messages every 100ms.
 
 **Layer count:** ct=1052 provides `real_print_layer` and `total_layer`. If `_gcode_layer_count` is set (from GCode header), `total_layer` is overridden before forwarding to WebSocket.
 
-**Nozzle temperature ceiling:** `_hotend_nozzle_max_c()` (module-level helper in `web/__init__.py`,
+**Nozzle temperature ceiling:** `_hotend_nozzle_max_c()` (module-level helper in `web/filament_swap.py`,
 not on `MqttQueue` itself) resolves the effective max nozzle temperature per printer — see the
 All-Metal Hotend note under Filament Profiles below. All server-side code paths that set a nozzle
 target (GCode send, filament-profile apply, Filament Service preheat/manual-swap) clamp through
@@ -169,7 +174,8 @@ is the same pipeline used by History's "reprint" action.
 ### PrintHistory (`web/service/history.py`)
 
 SQLite print log (`~/.config/ankerctl/history.db`, one shared file across all printers). Not a
-`Service` — accessed via `mqtt.history`.
+`Service` — accessed via `mqtt.history`. Connection, locking, WAL, recovery and degraded mode
+come from `SqliteStore` (`web/lib/sqlite_store.py`), shared with `FilamentStore`.
 Schema: `id, filename, printer_index, status, started_at, finished_at, duration_sec, progress,
 failure_reason, task_id, archive_relpath, archive_size, preview_url`.
 Status values: `started`, `finished`, `failed`, `interrupted`.
@@ -182,6 +188,9 @@ Because all configured printers share one history DB, most read/write methods ac
 ### TimelapseService (`web/service/timelapse.py`)
 
 Periodic JPEG snapshots assembled into MP4. Not a `Service` — accessed via `mqtt.timelapse`.
+Each frame is captured through `web/snapshot.py` (`capture_local_snapshot()`), the same path as
+the snapshot route and the Apprise notifier: the local `/video` route on `runtime._local_web_host_port()`
+with a fresh single-use internal token per ffmpeg run.
 FPS formula: `max(1, min(30, ceil(frame_count / 30)))` (targets ~30-second videos).
 Resume window: 60 min after `finish_capture(final=False)` — same filename restarts reuse frames.
 Persistent frames: `TIMELAPSE_CAPTURES_DIR/in_progress/<name>_<ts>/` with `.meta` sidecar (survives restarts).
@@ -200,6 +209,7 @@ Pre-seeded with 4 defaults (PLA, PETG, ABS, TPU). Schema includes: name, brand, 
 nozzle/bed temps (first-layer and other-layer), flow rate, diameter, pressure advance, speeds,
 cooling, seam, scarf, retract, wipe settings, and notes.
 Schema auto-migrates on startup (`ALTER TABLE`). Supports: `list_all()`, `get()`, `create()`, `update()`, `delete()`, `duplicate()`.
+Connection plumbing: `SqliteStore` (`web/lib/sqlite_store.py`), as for `PrintHistory`.
 
 ## Service Framework (`web/lib/service.py`)
 
