@@ -5,7 +5,8 @@ FROM python:3.13-trixie@sha256:80f8a540be36b8fb1251fea043e42ce01539c45232e5d7b03
 COPY .docker-os-detect /tmp/docker-os-detect
 RUN sh /tmp/docker-os-detect
 
-# Copy the lock file: every runtime package at the version CI tested
+# Copy the lock file: every runtime package at the version CI tested, with the sha256 of each
+# file it may install; pip refuses anything else (--require-hashes, SEC-15)
 COPY requirements.lock .
 
 # Disable warning about running as "root"
@@ -17,7 +18,7 @@ ENV PIP_NO_CACHE_DIR=1
 # Install the dependencies into a clean virtualenv: the runtime image then gets exactly the
 # locked packages, without the base image's own pip/setuptools left beside them.
 RUN python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install -r requirements.lock && \
+    /opt/venv/bin/pip install --require-hashes -r requirements.lock && \
     /opt/venv/bin/python -m pip uninstall -y -q setuptools pip
 # pip and setuptools are install-time tools (pinned in the lock for CI and the Pi); ankerctl never
 # imports them, so the runtime image ships without them and without the code they vendor.

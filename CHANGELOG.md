@@ -39,6 +39,16 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- Setting the Z-offset (`POST /api/printer/z-offset`, `.../nudge`) asks the printer for its
+  status as soon as it starts waiting for the confirmation, not after a first half-second wait,
+  so a printer that has already applied the offset is confirmed without that delay
+  (T-07.6-03).
+- `POST /api/files/local` refuses an upload without a usable file name with
+  `400 {"error": "The upload has no file name"}` (an empty name, or one such as `..` that is
+  empty once sanitized) and a request without a `file` part with
+  `400 {"error": "The upload has no file"}`. Before, the first was sent to the printer as a
+  file with an empty name, and the second got werkzeug's HTML error page (T-07.6-05).
+
 - **The container starts as the `ankerctl` user** (T-07.3-06, SEC-15 residual): the image has
   `USER ankerctl` and creates its data directories owned by it, and the compose files drop every
   capability. Root is only a fallback for volumes owned by another UID: started as root, the
@@ -60,6 +70,12 @@ point at that repository. 1.11.2 is the first release of this fork
 - The app's Dockerfile pins its default `BUILD_FROM` to the released version (not `:latest`)
   and sets the `io.hass.*` labels the retired Home Assistant builder used to add (SEC-15
   residual, part of T-07.3-05). CI builds the app image and smoke-tests both images.
+- **Hash-verified installs** (T-07.3-05, SEC-15 residual): `requirements.lock` now carries the
+  sha256 of every file PyPI has for each locked version plus the piwheels wheels a 32-bit
+  Raspberry Pi installs (`scripts/lock_hashes.py`, run by `make lock` and `make lock-check`), and
+  CI, the release workflow, the armv7 job and the Docker build install it with
+  `pip install --require-hashes`. Install from a checkout the same way:
+  `pip install --require-hashes -r requirements.lock`.
 - Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
   version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
   gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the
@@ -78,9 +94,23 @@ point at that repository. 1.11.2 is the first release of this fork
 - `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.
+- **Every boolean environment variable accepts the same words** (T-07.2-03, OPS-20):
+  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, any case. `on` used to read as false for
+  `TIMELAPSE_ENABLED`, `TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` (as a
+  default), `FILAMENT_ALLOW_LEGACY_SWAP` and `ANKERCTL_ENV_OVERRIDES_CONFIG`, and
+  `ANKERCTL_DEV_MODE` accepted only `true`: `ANKERCTL_DEV_MODE=1`, `yes` or `on` now enables the
+  Debug tab. An unknown word still reads as false for these flags and is logged.
+- The documentation of `APPRISE_SNAPSHOT_QUALITY` no longer offers `sd`, which was never
+  accepted (it used `hd`); the values are `hd` and `fhd`.
 
 ### Changed (internal)
 
+- Pinned: a clean shutdown (`ServiceManager.atexit()`, which the server runs on SIGTERM/SIGINT)
+  closes the MQTT service's print history (`history.db`) before it returns, and a service restart
+  keeps it open (`tests/test_mqtt_shutdown_closes_history.py`). The close itself already happened
+  when the service thread ends (`MqttQueue._release_worker_resources()`); a service still stopping
+  at the shutdown deadline is left to the process exit, as before, because closing the database
+  under a running worker would be unsafe (T-07.1-01).
 - `PPPPService.worker_run()`, the PPPP hot path tuned in 1.15.0, is split into steps
   (`_connected_api`, `_poll`, `_drain_socket`, `_dispatch_drw`, `_read_stream_head`,
   `_read_aabb_reply`): cyclomatic complexity 31 (radon) to 9, pinned first by

@@ -302,10 +302,10 @@ The ones most people touch:
 | `PRINTER_INDEX` | `0` | Which configured printer is active. When set, it also locks the web UI's printer selector (`POST /api/printers/active` answers 403). |
 | `UPLOAD_RATE_MBPS` | `10` | Transfer rate to the printer in Mbit/s: one of 5, 10, 25, 50, 100. Overrides the per-printer setting. |
 | `ANKERCTL_LOG_DIR` | /logs if that directory exists, else unset | Directory for the log files (`ankerctl.log`, `mqtt.log`, `web.log`, ...). Set but empty: no file logging. |
-| `ANKERCTL_DEV_MODE` | `false` | Only `true` enables the Debug tab and `/api/debug/*` (development). |
+| `ANKERCTL_DEV_MODE` | `false` | `1`/`true`/`yes`/`on` enables the Debug tab and `/api/debug/*` (development only). |
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
-| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). `true`/`1`/`yes`. |
+| `TIMELAPSE_ENABLED` | `false` | Automatic timelapse capture (needs `ffmpeg`). |
 
 <!-- env-registry:end -->
 

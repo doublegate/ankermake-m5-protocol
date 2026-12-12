@@ -118,7 +118,7 @@ class FileTransferService(Service):
             _store_gcode_metadata(layer_count, filament_info, printer_index)
         user_id = _upload_user_id()
         file_uuid = uuid.uuid4().hex.upper()
-        fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # an upload without a file name fails here, as before
+        fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # the upload route refuses a missing file name (T-07.6-05)
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")
         upload_name = fui.name
         if start_print_flag and archive_info is None:

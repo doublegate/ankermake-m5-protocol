@@ -58,8 +58,12 @@ docker compose up
 ### Dependencies
 
 ```bash
-# Install Python dependencies
-pip install -r requirements.lock   # exact versions CI tests; requirements.txt holds the direct pins
+# Install Python dependencies: the exact versions CI tests, each file checked against its sha256
+# (requirements.txt holds the direct pins). On a Pi, piwheels' wheels are hashed in the lock too.
+pip install --require-hashes -r requirements.lock
+
+# After editing requirements.txt: regenerate the lock (uv, then the piwheels hashes) and commit it
+make lock        # CI's `make lock-check` fails when the lock is stale
 
 # For development (includes additional tools)
 pip install -r requirements-dev.txt
