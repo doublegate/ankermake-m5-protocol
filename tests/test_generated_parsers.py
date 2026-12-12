@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from libflagship.amtypes import IPv4, Bytes, String, Zeroes, i32le, u8, u16le, u32be
+from libflagship.amtypes import Bytes, IPv4, String, Zeroes, i32le, u8, u16le, u32be
 from libflagship.mqtt import MqttMsg, MqttMsgType, MqttPktType
 from libflagship.pppp import (
     Aabb,

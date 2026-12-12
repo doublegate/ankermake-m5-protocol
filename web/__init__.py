@@ -158,7 +158,7 @@ class _ConsoleLogFormatter(logging.Formatter):
         message = cli.redact.redact(message)  # the console is shared; redact whatever got here
         mark = self._MARKS.get(record.levelno, "*")
         lines = str(message or "").splitlines() or [""]
-        return "\n".join(([f"[{mark}] {lines[0]}"] + lines[1:]))
+        return "\n".join([f"[{mark}] {lines[0]}"] + lines[1:])
 
 
 class _ConsoleLogBufferHandler(logging.Handler):
@@ -6757,7 +6757,7 @@ if os.getenv("ANKERCTL_DEV_MODE", "false").lower() == "true":
         lines_count = max(1, min(request.args.get("lines", 500, type=int), 10000))
 
         try:
-            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+            with open(filepath, encoding="utf-8", errors="replace") as f:
                 # Use collections.deque to keep only last N lines efficiently
                 lines = list(collections.deque(f, lines_count))
                 content = "".join(lines)

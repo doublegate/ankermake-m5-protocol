@@ -1,9 +1,9 @@
 import io
+import subprocess
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-import subprocess
-import time
 from types import SimpleNamespace
 
 import pytest
@@ -42,7 +42,6 @@ def _close_test_responses(monkeypatch):
 
 from web.camera import CameraCaptureError
 from web.service.history import PrintHistory
-
 
 API_KEY = "secret-key-123456"
 

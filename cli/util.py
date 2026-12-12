@@ -1,11 +1,12 @@
 import base64
-import re
-import sys
-import os
-import time
-import click
 import json
 import logging as log
+import os
+import re
+import sys
+import time
+
+import click
 
 from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
 

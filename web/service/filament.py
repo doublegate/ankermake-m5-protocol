@@ -774,17 +774,15 @@ class FilamentStore:
 
     def list_all(self):
         """Return all filament profiles as list of dicts, ordered by id."""
-        with self._lock:
-            with self._connect() as conn:
-                rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
-                return [dict(r) for r in rows]
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM filaments ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
 
     def get(self, profile_id):
         """Return a single profile dict or None."""
-        with self._lock:
-            with self._connect() as conn:
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
-                return dict(row) if row else None
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+            return dict(row) if row else None
 
     def create(self, data):
         """Insert a new profile. Returns the new profile dict."""
@@ -797,20 +795,19 @@ class FilamentStore:
         _validate_temps(safe)
         cols = ", ".join(safe.keys())
         placeholders = ", ".join("?" for _ in safe)
-        with self._lock:
-            with self._connect() as conn:
-                if sqlite3.sqlite_version_info >= (3, 35, 0):
-                    row = conn.execute(
-                        f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",
-                        list(safe.values()),
-                    ).fetchone()
-                    return dict(row)
-                cur = conn.execute(
-                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+        with self._lock, self._connect() as conn:
+            if sqlite3.sqlite_version_info >= (3, 35, 0):
+                row = conn.execute(
+                    f"INSERT INTO filaments ({cols}) VALUES ({placeholders}) RETURNING *",
                     list(safe.values()),
-                )
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
+                ).fetchone()
                 return dict(row)
+            cur = conn.execute(
+                f"INSERT INTO filaments ({cols}) VALUES ({placeholders})",
+                list(safe.values()),
+            )
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
 
     def update(self, profile_id, data):
         """Update an existing profile. Returns the updated profile dict or None."""
@@ -825,27 +822,25 @@ class FilamentStore:
         if not safe:
             return self.get(profile_id)
         assignments = ", ".join(f"{k} = ?" for k in safe)
-        with self._lock:
-            with self._connect() as conn:
-                if sqlite3.sqlite_version_info >= (3, 35, 0):
-                    row = conn.execute(
-                        f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",
-                        list(safe.values()) + [profile_id],
-                    ).fetchone()
-                    return dict(row) if row else None
-                conn.execute(
-                    f"UPDATE filaments SET {assignments} WHERE id = ?",
+        with self._lock, self._connect() as conn:
+            if sqlite3.sqlite_version_info >= (3, 35, 0):
+                row = conn.execute(
+                    f"UPDATE filaments SET {assignments} WHERE id = ? RETURNING *",
                     list(safe.values()) + [profile_id],
-                )
-                row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+                ).fetchone()
                 return dict(row) if row else None
+            conn.execute(
+                f"UPDATE filaments SET {assignments} WHERE id = ?",
+                list(safe.values()) + [profile_id],
+            )
+            row = conn.execute("SELECT * FROM filaments WHERE id = ?", (profile_id,)).fetchone()
+            return dict(row) if row else None
 
     def delete(self, profile_id):
         """Delete a profile. Returns True if deleted, False if not found."""
-        with self._lock:
-            with self._connect() as conn:
-                cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
-                return cur.rowcount > 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM filaments WHERE id = ?", (profile_id,))
+            return cur.rowcount > 0
 
     def duplicate(self, profile_id):
         """Duplicate a profile (copies all fields, appends ' (copy)' to name).

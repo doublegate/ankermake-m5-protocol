@@ -1,6 +1,5 @@
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -10,17 +9,14 @@ log = logging.getLogger(__name__)
 
 import web
 import web.camera
-
-from libflagship.notifications import AppriseClient
-
-from web import app
-from web.lib.service import RunState, ServiceStoppedError
-
 from cli.model import (
-    default_notifications_config,
     default_apprise_config,
+    default_notifications_config,
     merge_dict_defaults,
 )
+from libflagship.notifications import AppriseClient
+from web import app
+from web.lib.service import RunState, ServiceStoppedError
 
 _SNAPSHOT_SIZES = {
     "hd": (1280, 720),

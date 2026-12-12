@@ -5,11 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from cli.model import Account, Config, Printer
 import web as web_module
+from cli.model import Account, Config, Printer
 from web import app
 from web.service.filament import FilamentStore
-
 
 API_KEY = "secret-key-123456"
 
@@ -642,13 +641,12 @@ def test_filament_service_preheat_clamps_absurd_profile_temp(tmp_path):
 
     try:
         # Simulate a legacy database row that predates store-level validation.
-        with app.filaments._lock:
-            with app.filaments._connect() as conn:
-                cur = conn.execute(
-                    "INSERT INTO filaments (name, nozzle_temp_other_layer) VALUES (?, ?)",
-                    ("Absurd", 999999),
-                )
-                profile_id = cur.lastrowid
+        with app.filaments._lock, app.filaments._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO filaments (name, nozzle_temp_other_layer) VALUES (?, ?)",
+                ("Absurd", 999999),
+            )
+            profile_id = cur.lastrowid
         preheat = client.post(
             "/api/filaments/service/preheat",
             json={"profile_id": profile_id},
@@ -686,13 +684,12 @@ def test_filaments_apply_route_uses_per_printer_nozzle_ceiling(tmp_path):
 
     try:
         # Simulate a legacy database row that predates store-level validation.
-        with app.filaments._lock:
-            with app.filaments._connect() as conn:
-                cur = conn.execute(
-                    "INSERT INTO filaments (name, nozzle_temp_first_layer, bed_temp_first_layer) VALUES (?, ?, ?)",
-                    ("High Temp", 290, 130),
-                )
-                profile_id = cur.lastrowid
+        with app.filaments._lock, app.filaments._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO filaments (name, nozzle_temp_first_layer, bed_temp_first_layer) VALUES (?, ?, ?)",
+                ("High Temp", 290, 130),
+            )
+            profile_id = cur.lastrowid
         standard = client.post(
             f"/api/filaments/{profile_id}/apply",
             headers={"X-Api-Key": API_KEY},

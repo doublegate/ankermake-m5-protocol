@@ -4,10 +4,10 @@ import sys  # nopep8
 
 sys.path.append("..")  # nopep8
 
+from rich import print
+
 import libflagship.pppp as pppp
 from libflagship.util import unhex
-
-from rich import print
 
 if len(sys.argv) < 2:
     print(f"usage: {sys.argv[0]} <hex string> ...")

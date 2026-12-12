@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 import json
-import sys
 import logging
+import sys
 from pathlib import Path
 
 # Add project root to sys.path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from libflagship.weblogin import login_email_password, WebLoginError
+from libflagship.weblogin import WebLoginError, login_email_password
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)

@@ -9,7 +9,7 @@ import pytest
 
 import web
 import web.service.timelapse as timelapse_module
-from web.service.timelapse import TimelapseService, _IN_PROGRESS_SUBDIR, _resolve_ffmpeg_path
+from web.service.timelapse import _IN_PROGRESS_SUBDIR, TimelapseService, _resolve_ffmpeg_path
 
 
 class FakeConfigManager:
@@ -636,7 +636,7 @@ def test_timelapse_take_snapshot_retries_and_restores_light(monkeypatch, tmp_pat
 
     light_calls = []
     videoqueue = SimpleNamespace(saved_light_state=False, api_light_state=lambda state: light_calls.append(state))
-    old_svc = getattr(__import__("web").app, "svc")
+    old_svc = __import__("web").app.svc
     old_api_key = __import__("web").app.config.get("api_key")
     __import__("web").app.svc = SimpleNamespace(svcs={"videoqueue": videoqueue})
     __import__("web").app.config["api_key"] = "secret-key"
@@ -1260,8 +1260,9 @@ def test_snapshot_timestamps_carry_a_utc_offset(tmp_path):
 
 def test_archive_does_not_overwrite_a_collection_with_the_same_timestamp(tmp_path, monkeypatch):
     """A repeated local time (DST fall-back) must not rmtree an earlier archive (BUG-20)."""
-    import web.service.timelapse as timelapse_mod
     from datetime import datetime as _dt
+
+    import web.service.timelapse as timelapse_mod
 
     class _FrozenDatetime(_dt):
         @classmethod

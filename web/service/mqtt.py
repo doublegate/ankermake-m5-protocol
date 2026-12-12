@@ -7,17 +7,17 @@ import threading
 import time
 from enum import Enum
 
-from ..lib.service import Service, ServiceRestartSignal
-from .. import app
-
-from libflagship.util import enhex
 from libflagship.mqtt import MqttMsgType
 from libflagship.notifications.events import (
-    EVENT_PRINT_STARTED,
-    EVENT_PRINT_FINISHED,
     EVENT_PRINT_FAILED,
+    EVENT_PRINT_FINISHED,
     EVENT_PRINT_PROGRESS,
+    EVENT_PRINT_STARTED,
 )
+from libflagship.util import enhex
+
+from .. import app
+from ..lib.service import Service, ServiceRestartSignal
 
 log = logging.getLogger("mqtt")
 
@@ -115,12 +115,13 @@ HOME_MOVE_ZERO_VALUE_BY_AXIS = {
 }
 
 
-import cli.mqtt
 import cli.model
+import cli.mqtt
+
 from ..notifications import AppriseNotifier, format_duration
 from .history import PrintHistory
-from .timelapse import TimelapseService
 from .homeassistant import HomeAssistantService
+from .timelapse import TimelapseService
 
 
 class MqttQueue(Service):

@@ -33,7 +33,7 @@ class AnkerMQTTBaseClient:
     def _on_connect(self, client, userdata, flags, reason_code, properties=None):
         # reason_code is a paho ReasonCode: 0 is success, str() names the failure.
         if reason_code != 0:
-            raise IOError(
+            raise OSError(
                 f"could not connect: {reason_code} (reason code {getattr(reason_code, 'value', reason_code)})"
             )
         mqtt = self._mqtt
@@ -125,7 +125,7 @@ class AnkerMQTTBaseClient:
             if self._connected:
                 return
 
-        raise IOError("Timeout while connecting to mqtt server")
+        raise OSError("Timeout while connecting to mqtt server")
 
     @property
     def sn(self):

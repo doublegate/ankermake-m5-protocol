@@ -172,7 +172,6 @@ def test_pppp_open_closes_socket_when_lan_search_cannot_be_sent(monkeypatch):
 
 @pytest.mark.parametrize("failure", [ConnectionResetError(), OSError("boom")])
 def test_pppp_service_closes_socket_when_handshake_fails(monkeypatch, failure):
-    import web
     from web import app
     from web.lib.service import ServiceRestartSignal
     from web.service import pppp as pppp_mod

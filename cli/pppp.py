@@ -1,15 +1,14 @@
 import json
+import logging as log
 import secrets
 import time
 import uuid
-import logging as log
 
 from tqdm import tqdm
 
 import cli.util
-
 from libflagship.pktdump import PacketWriter
-from libflagship.pppp import Duid, P2PCmdType, FileTransfer, PktClose, PktLanSearch, PktPunchPkt
+from libflagship.pppp import Duid, FileTransfer, P2PCmdType, PktLanSearch, PktPunchPkt
 from libflagship.ppppapi import AnkerPPPPApi, AnkerPPPPAsyncApi, PPPPState
 
 _PPPP_PROBE_ATTEMPTS = 2
