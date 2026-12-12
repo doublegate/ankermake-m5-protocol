@@ -112,6 +112,9 @@ class TimelapseService:
         # Serializes prune passes across concurrent finalize threads —
         # separate from self._lock so pruning never blocks capture start/stop.
         self._prune_lock = threading.Lock()
+        # Videos ffmpeg is still writing (recovery assemblies run concurrently): never pruned.
+        # Guarded by _prune_lock.
+        self._encoding: set[str] = set()
         self._capture_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._current_dir: str | None = None
@@ -1396,6 +1399,8 @@ class TimelapseService:
             return None
 
         preset, threads, timeout = _assembly_settings()
+        with self._prune_lock:
+            self._encoding.add(output_path)
         try:
             result = subprocess.run(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
                 [
@@ -1436,6 +1441,9 @@ class TimelapseService:
             log.warning(f"Timelapse: assembly failed: {err}")
             with contextlib.suppress(OSError):
                 os.remove(output_path)
+        finally:
+            with self._prune_lock:
+                self._encoding.discard(output_path)
         return None
 
     def _cleanup_temp(self):
@@ -1463,7 +1471,9 @@ class TimelapseService:
                     [
                         f
                         for f in os.listdir(self._captures_dir)
-                        if f.endswith(".mp4") and self._media_name_belongs_to_this_printer(f)
+                        if f.endswith(".mp4")
+                        and self._media_name_belongs_to_this_printer(f)
+                        and os.path.join(self._captures_dir, f) not in self._encoding
                     ],
                     key=lambda f: os.path.getmtime(os.path.join(self._captures_dir, f)),
                 )
@@ -1486,6 +1496,8 @@ class TimelapseService:
         items = []
         for name in os.listdir(self._captures_dir):
             path = os.path.join(self._captures_dir, name)
+            if path in self._encoding:
+                continue
             if name.endswith(".mp4") and os.path.isfile(path) and self._media_name_belongs_to_this_printer(name):
                 items.append((os.path.getmtime(path), storage.tree_size(path), path, "video", name))
         base = self._snapshot_archive_base()

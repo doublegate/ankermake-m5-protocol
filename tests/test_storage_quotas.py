@@ -475,3 +475,27 @@ def test_log_rotation_can_be_switched_off(monkeypatch, tmp_path):
         assert handlers
         for handler in handlers:
             assert getattr(handler, "maxBytes", 0) == 0
+
+
+def test_quota_never_removes_a_video_still_being_encoded(monkeypatch, tmp_path):
+    """Recovery assemblies run concurrently; a prune must not unlink an output ffmpeg is writing
+    (Codex on #96)."""
+    svc, _items = _media(tmp_path)
+    monkeypatch.setenv("TIMELAPSE_MAX_STORAGE_MB", "1")
+    monkeypatch.setenv("ANKERCTL_MIN_FREE_MB", "0")
+    monkeypatch.setattr(timelapse_module, "_resolve_ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    capture = _in_progress_capture(svc)
+
+    def encode(cmd, **kwargs):
+        output = cmd[-1]
+        with open(output, "wb") as fh:
+            fh.write(b"\0" * MB)
+        os.utime(output, (time.time() - 10_000, time.time() - 10_000))  # oldest media on disk
+        svc._prune_to_storage_quota()  # another assembly finishing meanwhile
+        svc._prune_old_videos()
+        assert os.path.exists(output), "the output was removed while it was being encoded"
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(timelapse_module.subprocess, "run", encode)
+    video = svc._assemble_video_from(capture, "cube.gcode", 2)
+    assert video and os.path.exists(os.path.join(svc._captures_dir, video))
