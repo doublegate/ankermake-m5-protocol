@@ -142,7 +142,7 @@ def _close_spools():
 
 
 def _spooled(data):
-    spool = tempfile.SpooledTemporaryFile(max_size=1024)  # on disk, like Werkzeug for big uploads
+    spool = tempfile.SpooledTemporaryFile(max_size=1024)  # noqa: SIM115 -- returned; _SPOOLS closes it. On disk, like Werkzeug
     _SPOOLS.append(spool)
     spool.write(data)
     spool.seek(0)

@@ -582,10 +582,8 @@ class FilamentStore:
         conn = getattr(self, "_failed_conn", None)
         self._failed_conn = None
         if conn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 conn.close()
-            except Exception:
-                pass
 
     @contextlib.contextmanager
     def _connect(self):
@@ -611,10 +609,8 @@ class FilamentStore:
         """Close the persistent connection. Call from worker_stop / teardown."""
         with self._lock:
             if self._conn is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._conn.close()
-                except Exception:
-                    pass
                 self._conn = None
 
     def _recreate_db_after_corruption(self, exc):
@@ -628,10 +624,8 @@ class FilamentStore:
             self._close_failed_connection()
             raise exc
         if self._conn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._conn.close()
-            except Exception:
-                pass
             self._conn = None
         quarantine_database(db_path, "Filament store")
         self._close_failed_connection()

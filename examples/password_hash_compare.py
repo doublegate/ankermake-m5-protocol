@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -36,10 +37,7 @@ def variants(password):
 
 
 def main():
-    if len(sys.argv) > 1:
-        trace_path = sys.argv[1]
-    else:
-        trace_path = "tmp/login_request.full.json"
+    trace_path = sys.argv[1] if len(sys.argv) > 1 else "tmp/login_request.full.json"
 
     try:
         with open(trace_path) as f:
@@ -157,16 +155,12 @@ def main():
         keys.extend([email, email.lower(), email.upper()])
     if share_key:
         keys.append(share_key)
-        try:
+        with contextlib.suppress(Exception):
             keys.append(bytes.fromhex(share_key))
-        except Exception:
-            pass
     if client_secret_key:
         keys.append(client_secret_key)
-        try:
+        with contextlib.suppress(Exception):
             keys.append(bytes.fromhex(client_secret_key))
-        except Exception:
-            pass
     for key in keys:
         for label, data in combos:
             if isinstance(key, bytes):
@@ -187,16 +181,12 @@ def main():
         pbk_salts.extend([email, email.lower()])
     if share_key:
         pbk_salts.append(share_key)
-        try:
+        with contextlib.suppress(Exception):
             pbk_salts.append(bytes.fromhex(share_key))
-        except Exception:
-            pass
     if client_secret_key:
         pbk_salts.append(client_secret_key)
-        try:
+        with contextlib.suppress(Exception):
             pbk_salts.append(bytes.fromhex(client_secret_key))
-        except Exception:
-            pass
     for salt in pbk_salts:
         for label, data in combos:
             for iters in pbk_iters:

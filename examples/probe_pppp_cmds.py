@@ -12,6 +12,8 @@ import time
 
 sys.path.insert(0, ".")
 
+import contextlib
+
 import cli.config
 import cli.pppp
 from libflagship.mqtt import MqttMsgType
@@ -72,10 +74,8 @@ def probe_one(cmd_name, payload):
         api.send_xzyh(tx, cmd=P2PCmdType.P2P_JSON_CMD, chan=0)
     except Exception as e:
         log.error(f"  Send failed: {e}")
-        try:
+        with contextlib.suppress(Exception):
             api.stop()
-        except Exception:
-            pass
         return {"cmd": cmd_name, "status": "send_fail", "data": str(e)}
 
     responses = []
@@ -97,10 +97,8 @@ def probe_one(cmd_name, payload):
         except Exception:
             break
 
-    try:
+    with contextlib.suppress(Exception):
         api.stop()
-    except Exception:
-        pass
 
     if not responses:
         log.info("  No response")

@@ -1,3 +1,4 @@
+import contextlib
 import logging as log
 import os
 import re
@@ -228,10 +229,7 @@ class AppriseClient:
         key = self._key()
         if not server_url or not key:
             return None
-        if server_url.endswith("/notify"):
-            base = server_url
-        else:
-            base = f"{server_url}/notify"
+        base = server_url if server_url.endswith("/notify") else f"{server_url}/notify"
         return f"{base}/{key}"
 
     def _post(self, title, body, attachments=None):
@@ -248,10 +246,7 @@ class AppriseClient:
         tag = self._settings.get("tag")
         if isinstance(tag, str):
             tag = tag.strip()
-        if tag:
-            tag_value = tag
-        else:
-            tag_value = None
+        tag_value = tag or None
 
         attach = _normalize_attachments(attachments)
         if attach:
@@ -301,7 +296,7 @@ class AppriseClient:
                         continue
 
                     suffix = os.path.splitext(urlparse(item).path)[1]
-                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+                    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)  # noqa: SIM115 -- closed in the finally below
                     temp_paths.append(temp_file.name)  # removed in finally, even if the download fails
                     written = 0
                     try:
@@ -319,7 +314,7 @@ class AppriseClient:
                         continue
 
                     filename = _attachment_name_from_url(item)
-                    fp = open(temp_file.name, "rb")
+                    fp = open(temp_file.name, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed in finally
                     file_handles.append(fp)
                     files[f"attach{attach_index}"] = (filename, fp)
                     attach_index += 1
@@ -328,7 +323,7 @@ class AppriseClient:
                     if not _allowed_local_attachment(path):
                         log.warning("Apprise attachment refused: only temporary files may be attached")
                         continue
-                    fp = open(path, "rb")
+                    fp = open(path, "rb")  # noqa: SIM115 -- must stay open for requests.post; closed in finally
                     file_handles.append(fp)
                     files[f"attach{attach_index}"] = (os.path.basename(path), fp)
                     attach_index += 1
@@ -347,15 +342,11 @@ class AppriseClient:
             return False, str(err)
         finally:
             for fp in file_handles:
-                try:
+                with contextlib.suppress(Exception):
                     fp.close()
-                except Exception:
-                    pass
             for path in temp_paths:
-                try:
+                with contextlib.suppress(OSError):
                     os.remove(path)
-                except OSError:
-                    pass
 
     def _parse_response(self, response):
         data = None

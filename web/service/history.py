@@ -141,10 +141,8 @@ class PrintHistory:
             self._close_failed_connection()
             raise exc
         if self._conn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._conn.close()
-            except Exception:
-                pass
             self._conn = None
         quarantine_database(db_path, "History")
         self._close_failed_connection()
@@ -179,10 +177,8 @@ class PrintHistory:
         conn = getattr(self, "_failed_conn", None)
         self._failed_conn = None
         if conn is not None:
-            try:
+            with contextlib.suppress(Exception):
                 conn.close()
-            except Exception:
-                pass
 
     def reinit_schema(self, migrate=True):
         """Re-run schema creation and migrations on a fresh connection, then swap it in.
@@ -286,10 +282,8 @@ class PrintHistory:
         """Close the persistent connection. Call from worker_stop / teardown."""
         with self._lock:
             if self._conn is not None:
-                try:
+                with contextlib.suppress(Exception):
                     self._conn.close()
-                except Exception:
-                    pass
                 self._conn = None
 
     def _migrate_schema(self, conn):
@@ -632,89 +626,88 @@ class PrintHistory:
             log.debug(f"History: skipping placeholder filename {filename!r}")
             return None
 
-        with self._lock:
-            with self._connect() as conn:
-                # 1. Reuse existing entry for the same task_id. The printer can emit
-                # late duplicate updates for an already-finished job; task_id is the
-                # safest stable identity we have for deduplicating those.
-                if task_id:
-                    existing = self._select_existing_task_row(conn, task_id)
-                    if existing:
-                        self._update_row_printer_scope(conn, existing["id"])
-                        if archive_relpath or archive_size is not None or preview_url:
-                            if self._printer_index is None:
-                                conn.execute(
-                                    "UPDATE print_history "
-                                    "SET archive_relpath=COALESCE(archive_relpath, ?), "
-                                    "    archive_size=COALESCE(archive_size, ?), "
-                                    "    preview_url=COALESCE(preview_url, ?) "
-                                    "WHERE id=?",
-                                    (archive_relpath, archive_size, preview_url, existing["id"]),
-                                )
-                            else:
-                                conn.execute(
-                                    "UPDATE print_history "
-                                    "SET archive_relpath=COALESCE(archive_relpath, ?), "
-                                    "    archive_size=COALESCE(archive_size, ?), "
-                                    "    preview_url=COALESCE(preview_url, ?), "
-                                    "    printer_index=COALESCE(printer_index, ?) "
-                                    "WHERE id=?",
-                                    (archive_relpath, archive_size, preview_url, self._printer_index, existing["id"]),
-                                )
-                        if existing["status"] == "started":
-                            log.info(f"History: resuming entry id={existing['id']} for task_id={task_id}")
-                        else:
-                            log.info(
-                                "History: ignoring duplicate start for completed task_id=%s (existing id=%s status=%s)",
-                                task_id,
-                                existing["id"],
-                                existing["status"],
+        with self._lock, self._connect() as conn:
+            # 1. Reuse existing entry for the same task_id. The printer can emit
+            # late duplicate updates for an already-finished job; task_id is the
+            # safest stable identity we have for deduplicating those.
+            if task_id:
+                existing = self._select_existing_task_row(conn, task_id)
+                if existing:
+                    self._update_row_printer_scope(conn, existing["id"])
+                    if archive_relpath or archive_size is not None or preview_url:
+                        if self._printer_index is None:
+                            conn.execute(
+                                "UPDATE print_history "
+                                "SET archive_relpath=COALESCE(archive_relpath, ?), "
+                                "    archive_size=COALESCE(archive_size, ?), "
+                                "    preview_url=COALESCE(preview_url, ?) "
+                                "WHERE id=?",
+                                (archive_relpath, archive_size, preview_url, existing["id"]),
                             )
-                        return existing["id"]
-
-                # Fallback: Resume via filename if no task_id or legacy (only if same filename)
-                # This is risky if job restarts, but we prefer task_id now.
-                # If we have task_id, we trust it above filename.
-
-                # 2. Close any *other* open entries (orphans)
-                # If we reached here, we are starting a NEW print session.
-                orp_sql = "SELECT id, started_at FROM print_history WHERE status='started'"
-                orp_params = ()
-                if self._printer_index is not None:
-                    orp_sql += " AND printer_index=?"
-                    orp_params = (self._printer_index,)
-                orphans = conn.execute(orp_sql, orp_params).fetchall()
-
-                if orphans:
-                    now = datetime.now(UTC).replace(tzinfo=None)
-                    for row in orphans:
-                        # Optional: If we match via filename here? No, let's strictly rely on task_id for resume if possible.
-                        # If task_id was NOT provided, maybe we fall back to filename matching?
-                        # But caller (mqtt) usually provides task_id now.
-
-                        duration = _elapsed_seconds(row["started_at"], now)
-                        conn.execute(
-                            "UPDATE print_history SET status='interrupted', finished_at=?, duration_sec=? WHERE id=?",
-                            (now.isoformat(), duration, row["id"]),
+                        else:
+                            conn.execute(
+                                "UPDATE print_history "
+                                "SET archive_relpath=COALESCE(archive_relpath, ?), "
+                                "    archive_size=COALESCE(archive_size, ?), "
+                                "    preview_url=COALESCE(preview_url, ?), "
+                                "    printer_index=COALESCE(printer_index, ?) "
+                                "WHERE id=?",
+                                (archive_relpath, archive_size, preview_url, self._printer_index, existing["id"]),
+                            )
+                    if existing["status"] == "started":
+                        log.info(f"History: resuming entry id={existing['id']} for task_id={task_id}")
+                    else:
+                        log.info(
+                            "History: ignoring duplicate start for completed task_id=%s (existing id=%s status=%s)",
+                            task_id,
+                            existing["id"],
+                            existing["status"],
                         )
-                    log.info(f"History: marked {len(orphans)} orphaned entries as 'interrupted' before new print")
+                    return existing["id"]
 
-                # 3. Create new entry
-                cur = conn.execute(
-                    "INSERT INTO print_history "
-                    "(filename, printer_index, status, started_at, task_id, archive_relpath, archive_size, preview_url) "
-                    "VALUES (?, ?, 'started', ?, ?, ?, ?, ?)",
-                    (
-                        filename,
-                        self._printer_index,
-                        datetime.now(UTC).replace(tzinfo=None).isoformat(),
-                        task_id,
-                        archive_relpath,
-                        archive_size,
-                        preview_url,
-                    ),
-                )
-                row_id = cur.lastrowid
+            # Fallback: Resume via filename if no task_id or legacy (only if same filename)
+            # This is risky if job restarts, but we prefer task_id now.
+            # If we have task_id, we trust it above filename.
+
+            # 2. Close any *other* open entries (orphans)
+            # If we reached here, we are starting a NEW print session.
+            orp_sql = "SELECT id, started_at FROM print_history WHERE status='started'"
+            orp_params = ()
+            if self._printer_index is not None:
+                orp_sql += " AND printer_index=?"
+                orp_params = (self._printer_index,)
+            orphans = conn.execute(orp_sql, orp_params).fetchall()
+
+            if orphans:
+                now = datetime.now(UTC).replace(tzinfo=None)
+                for row in orphans:
+                    # Optional: If we match via filename here? No, let's strictly rely on task_id for resume if possible.
+                    # If task_id was NOT provided, maybe we fall back to filename matching?
+                    # But caller (mqtt) usually provides task_id now.
+
+                    duration = _elapsed_seconds(row["started_at"], now)
+                    conn.execute(
+                        "UPDATE print_history SET status='interrupted', finished_at=?, duration_sec=? WHERE id=?",
+                        (now.isoformat(), duration, row["id"]),
+                    )
+                log.info(f"History: marked {len(orphans)} orphaned entries as 'interrupted' before new print")
+
+            # 3. Create new entry
+            cur = conn.execute(
+                "INSERT INTO print_history "
+                "(filename, printer_index, status, started_at, task_id, archive_relpath, archive_size, preview_url) "
+                "VALUES (?, ?, 'started', ?, ?, ?, ?, ?)",
+                (
+                    filename,
+                    self._printer_index,
+                    datetime.now(UTC).replace(tzinfo=None).isoformat(),
+                    task_id,
+                    archive_relpath,
+                    archive_size,
+                    preview_url,
+                ),
+            )
+            row_id = cur.lastrowid
         # M-4: start prune AFTER the transaction commits to avoid write-lock contention
         threading.Thread(target=self._prune, daemon=True, name="history-prune").start()
         return row_id
@@ -743,26 +736,25 @@ class PrintHistory:
 
     def record_fail(self, filename=None, reason=None, task_id=None):
         """Mark the most recent matching print as failed."""
-        with self._lock:
-            with self._connect() as conn:
-                row = self._find_active(conn, filename, task_id)
-                if not row:
-                    log.debug("No active print to fail")
-                    return
-                now = datetime.now(UTC).replace(tzinfo=None)
-                duration = _elapsed_seconds(row["started_at"], now)
-                if self._printer_index is None:
-                    conn.execute(
-                        "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? WHERE id=?",
-                        (now.isoformat(), duration, reason, row["id"]),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE print_history "
-                        "SET status='failed', finished_at=?, duration_sec=?, failure_reason=?, "
-                        "printer_index=COALESCE(printer_index, ?) WHERE id=?",
-                        (now.isoformat(), duration, reason, self._printer_index, row["id"]),
-                    )
+        with self._lock, self._connect() as conn:
+            row = self._find_active(conn, filename, task_id)
+            if not row:
+                log.debug("No active print to fail")
+                return
+            now = datetime.now(UTC).replace(tzinfo=None)
+            duration = _elapsed_seconds(row["started_at"], now)
+            if self._printer_index is None:
+                conn.execute(
+                    "UPDATE print_history SET status='failed', finished_at=?, duration_sec=?, failure_reason=? WHERE id=?",
+                    (now.isoformat(), duration, reason, row["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE print_history "
+                    "SET status='failed', finished_at=?, duration_sec=?, failure_reason=?, "
+                    "printer_index=COALESCE(printer_index, ?) WHERE id=?",
+                    (now.isoformat(), duration, reason, self._printer_index, row["id"]),
+                )
 
     def _find_active(self, conn, filename=None, task_id=None):
         """Find the most recent active print, optionally matching task_id or filename."""

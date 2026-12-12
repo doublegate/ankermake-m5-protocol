@@ -1,3 +1,4 @@
+import contextlib
 import os
 import queue
 import subprocess
@@ -232,10 +233,8 @@ def runtime_camera_state(camera_settings):
 
 
 def create_temp_snapshot_file():
-    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".jpg")
-    temp_path = temp_file.name
-    temp_file.close()
-    return temp_path
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as temp_file:
+        return temp_file.name
 
 
 def build_printer_video_url(host, port, *, for_timelapse=False, printer_index=None):
@@ -297,10 +296,8 @@ def _run_ffmpeg_snapshot(
             return
         last_stderr = result.stderr.decode("utf-8", errors="replace").strip()
 
-    try:
+    with contextlib.suppress(OSError):
         os.remove(output_path)
-    except OSError:
-        pass
     raise CameraCaptureError(_scrub_url_credentials(last_stderr) or "Snapshot capture failed")
 
 
@@ -431,15 +428,11 @@ def iter_mjpeg_frames(
                 if not chunk:
                     break
         except Exception as exc:
-            try:
+            with contextlib.suppress(queue.Full):
                 chunks.put(exc, timeout=0.5)
-            except queue.Full:
-                pass
         finally:
-            try:
+            with contextlib.suppress(queue.Full):
                 chunks.put(_MJPEG_READ_DONE, timeout=0.5)
-            except queue.Full:
-                pass
 
     threading.Thread(target=_reader, daemon=True, name="external-mjpeg-reader").start()
 
@@ -498,10 +491,8 @@ def stop_external_mjpeg_stream(proc):
     finally:
         stdout = getattr(proc, "stdout", None)
         if stdout is not None:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 stdout.close()
-            except (OSError, ValueError):
-                pass
 
 
 # Shared MJPEG streams (T-05.4-02): one ffmpeg transcode per camera stream configuration, fanned
@@ -655,10 +646,8 @@ def capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, *
     try:
         _capture_camera_snapshot_to_file(camera_settings, ffmpeg_path, output_path, **kwargs)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(output_path)
-        except OSError:
-            pass
         raise
 
 

@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import heapq
 import logging as log
@@ -92,16 +93,12 @@ def _configure_udp_socket(sock, *, broadcast=False, local_port=None):
         opt = getattr(socket, opt_name, None)
         if opt is None:
             continue
-        try:
+        with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, opt, value)
-        except OSError:
-            pass
 
     if broadcast:
-        try:
+        with contextlib.suppress(OSError):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        except OSError:
-            pass
 
     if local_port == 0:
         # Every LAN session/probe asks for its own OS-assigned port. With
@@ -600,10 +597,9 @@ class AnkerPPPPBaseApi(Thread):
             self.send(PktP2pRdyAck(duid=self.duid, host=self.host))
             self.state = PPPPState.Connected
 
-        elif msg.type == Type.PUNCH_PKT:
-            if self.state == PPPPState.Connecting:
-                self.send(PktClose())
-                self.send(PktP2pRdy(self.duid))
+        elif msg.type == Type.PUNCH_PKT and self.state == PPPPState.Connecting:
+            self.send(PktClose())
+            self.send(PktP2pRdy(self.duid))
 
     def recv(self, timeout=None):
         if self.state in {PPPPState.Idle, PPPPState.Disconnected}:

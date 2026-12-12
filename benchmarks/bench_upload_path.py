@@ -42,7 +42,7 @@ def make(mib):
 mode, mib = sys.argv[2], int(sys.argv[3])
 data = make(mib)
 size = len(data)
-spool = tempfile.SpooledTemporaryFile(max_size=500 * 1024)
+spool = tempfile.SpooledTemporaryFile(max_size=500 * 1024)  # noqa: SIM115 -- lives for the whole benchmark run
 spool.write(data)
 spool.seek(0)
 del data

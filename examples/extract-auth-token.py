@@ -51,11 +51,13 @@ def main():
 
     if args.auto:
         if useros == "Darwin":
-            print_login(open(darfileloc))
+            with open(darfileloc) as fd:
+                print_login(fd)
         elif useros == "Windows":
             for winfileloc in winfilelocs:
                 if path.isfile(winfileloc):
-                    print_login(open(winfileloc))
+                    with open(winfileloc) as fd:
+                        print_login(fd)
                     break
             else:
                 exit("Could not find login.json/user_info on Windows; specify -f <filename>")

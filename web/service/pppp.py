@@ -121,19 +121,15 @@ def _release_api_resources(api):
     """Best-effort close of an api's UDP socket and packet dump file."""
     try:
         if getattr(api, "sock", None):
-            try:
+            with contextlib.suppress(Exception):
                 api.sock.shutdown(2)
-            except Exception:
-                pass
             api.sock.close()
     except Exception:
         pass
     close_dumper = getattr(getattr(api, "dumper", None), "close", None)
     if close_dumper is not None:
-        try:
+        with contextlib.suppress(Exception):
             close_dumper()
-        except Exception:
-            pass
 
 
 class PPPPService(Service):
@@ -214,18 +210,14 @@ class PPPPService(Service):
                 api.send(PktClose())
         except Exception:
             pass
-        try:
+        with contextlib.suppress(Exception):
             api.state = PPPPState.Disconnected
-        except Exception:
-            pass
         _release_api_resources(api)
         try:
             del self._api
         except Exception:
-            try:
+            with contextlib.suppress(Exception):
                 self._api = None
-            except Exception:
-                pass
 
     def stop(self):
         was_wanted = self.wanted
@@ -489,9 +481,8 @@ class PPPPService(Service):
             return
 
         chans = getattr(api, "chans", [])
-        if len(chans) > 1 and hasattr(chans[1], "skip_rx_gap"):
-            if chans[1].skip_rx_gap(max_queued=8):
-                self._drain_xzyh(chan=1)
+        if len(chans) > 1 and hasattr(chans[1], "skip_rx_gap") and chans[1].skip_rx_gap(max_queued=8):
+            self._drain_xzyh(chan=1)
 
         if not msg or msg.type != Type.DRW:
             return
