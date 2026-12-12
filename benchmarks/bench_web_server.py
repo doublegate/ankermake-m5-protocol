@@ -98,6 +98,15 @@ def _wait(url, proc, limit=60.0):
     raise RuntimeError(f"no answer from {url}")
 
 
+def _ppid_from_stat(stat: bytes) -> int:
+    """The parent PID from a raw ``/proc/<n>/stat`` line.
+
+    The command name in parentheses may hold spaces, ``)`` or bytes that are not UTF-8, so the
+    line is split after its last ``)`` as bytes; the fields after it start with the state.
+    """
+    return int(stat.rsplit(b")", 1)[1].split()[1])
+
+
 def _children_from_stat(pid):
     """Child PIDs found by scanning every ``/proc/<n>/stat`` for the parent PID."""
     kids = []
@@ -105,11 +114,10 @@ def _children_from_stat(pid):
         if not entry.name.isdigit():
             continue
         try:
-            stat = (entry / "stat").read_text()
+            stat = (entry / "stat").read_bytes()
         except OSError:
             continue
-        # The command name in parentheses may hold spaces; fields after it start with the state.
-        if int(stat.rsplit(")", 1)[1].split()[1]) == pid:
+        if _ppid_from_stat(stat) == pid:
             kids.append(int(entry.name))
     return kids
 

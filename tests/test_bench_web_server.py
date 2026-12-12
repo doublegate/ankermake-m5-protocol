@@ -56,3 +56,12 @@ def test_the_tree_is_complete_without_the_children_file(two_level_tree, monkeypa
     monkeypatch.setattr(Path, "exists", no_children_file)
     assert len(bench._tree(two_level_tree.pid)) == 2
     assert bench._memory_mib(two_level_tree.pid)[2] == 2
+
+
+def test_a_non_utf8_command_name_does_not_stop_the_scan():
+    # /proc/<pid>/stat carries the raw command name; one unrelated process named b"\xff" (Codex on
+    # #105) must not abort the scan of every process.
+    stat = b"4242 (\xff) S 17 4242 4242 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0"
+    assert bench._ppid_from_stat(stat) == 17
+    stat = b"4243 (a ) b) S 9 1 1 0"
+    assert bench._ppid_from_stat(stat) == 9
