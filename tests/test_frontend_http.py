@@ -5,8 +5,9 @@ node runs the page's own module against a stubbed global fetch() that answers wi
 """
 
 import json
+import re
 
-from _frontend_js import module_url, run_module
+from _frontend_js import JS_DIR, module_url, modules, run_module
 
 HTTP = module_url("core/http.js")
 
@@ -151,3 +152,16 @@ def test_network_failures_reject_like_fetch():
     )
     assert out["result"] == "TypeError: Failed to fetch"
 
+
+def test_every_request_goes_through_api_fetch():
+    """T-06.1-04: no module calls fetch() itself; core/http.js is the only caller."""
+    offenders = []
+    for path in modules():
+        if path == JS_DIR / "core" / "http.js":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = line.split("//", 1)[0]
+            if re.search(r"(?<![\w.])fetch\(", code):
+                offenders.append(f"{path.relative_to(JS_DIR)}:{number}")
+    assert offenders == []
+    assert "apiFetch(" in (JS_DIR / "core" / "http.js").read_text(encoding="utf-8")

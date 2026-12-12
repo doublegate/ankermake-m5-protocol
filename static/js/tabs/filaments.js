@@ -1,4 +1,5 @@
 // Filaments tab: filament profiles, the filament service and filament swap.
+import { apiFetch } from "../core/http.js";
 import { withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatServiceTempValue } from "../core/util.js";
@@ -201,8 +202,7 @@ function filamentSetSwapStateMessage(message) {
 }
 
 async function filamentJsonRequest(url, options = {}, fallbackMessage = "Request failed") {
-    const resp = await fetch(url, options);
-    const data = await resp.json().catch(() => ({}));
+    const { resp, data } = await apiFetch(url, options);
     if (!resp.ok) {
         throw new Error(data.error || `${fallbackMessage} (HTTP ${resp.status})`);
     }
@@ -258,8 +258,9 @@ function filamentUpdateSwapModeUi() {
 
 async function filamentLoadSwapSettings() {
     try {
-        const resp = await fetch(withActivePrinterQuery("/api/settings/filament-service"));
-        const data = await resp.json();
+        const { resp, data } = await apiFetch(withActivePrinterQuery("/api/settings/filament-service"), {
+            strict: "always",
+        });
         if (!resp.ok) {
             filamentSetSwapSettingsStatus(
                 data.error || `Failed to load swap settings (HTTP ${resp.status})`,
