@@ -30,15 +30,15 @@ def _mqtt(count, calls):
 def clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(web.time, "monotonic", lambda: now[0])
-    web._VIEWER_BACKOFF_RESETS.clear()
+    web.routes.printer._VIEWER_BACKOFF_RESETS.clear()
     yield now
-    web._VIEWER_BACKOFF_RESETS.clear()
+    web.routes.printer._VIEWER_BACKOFF_RESETS.clear()
 
 
 def test_a_new_viewer_cancels_the_back_off_once(clock):
     calls = []
     svc = _mqtt(3, calls)
-    assert web._reset_backoff_for_new_viewer(svc) is True
+    assert web.routes.printer._reset_backoff_for_new_viewer(svc) is True
     assert calls == ["reset"]
 
 
@@ -47,20 +47,20 @@ def test_the_pages_own_reconnects_do_not_defeat_the_back_off(clock):
     must not reset the back-off again, or a silent printer is retried every 90 s forever."""
     calls = []
     svc = _mqtt(3, calls)
-    web._reset_backoff_for_new_viewer(svc)
+    web.routes.printer._reset_backoff_for_new_viewer(svc)
     for _ in range(5):
         clock[0] += 91
         svc._silent_reconnect_count = 3
-        assert web._reset_backoff_for_new_viewer(svc) is False
+        assert web.routes.printer._reset_backoff_for_new_viewer(svc) is False
     assert calls == ["reset"]
-    clock[0] += web._VIEWER_BACKOFF_RESET_INTERVAL_S
-    assert web._reset_backoff_for_new_viewer(svc) is True
+    clock[0] += web.routes.printer._VIEWER_BACKOFF_RESET_INTERVAL_S
+    assert web.routes.printer._reset_backoff_for_new_viewer(svc) is True
     assert calls == ["reset", "reset"]
 
 
 def test_no_reset_before_the_back_off_begins(clock):
     calls = []
-    assert web._reset_backoff_for_new_viewer(_mqtt(2, calls)) is False
+    assert web.routes.printer._reset_backoff_for_new_viewer(_mqtt(2, calls)) is False
     assert calls == []
 
 
