@@ -266,3 +266,62 @@ CI builds for: `linux/arm/v7`, `linux/arm64`, `linux/amd64`
 
 `GET /api/health` returns `{"status": "ok"}` with HTTP 200. No auth required.
 The `HEALTHCHECK` in `Dockerfile` resolves `FLASK_HOST` (`0.0.0.0`/`::` → `127.0.0.1`).
+
+### Monitoring: readiness details and Prometheus metrics
+
+Two read-only endpoints for monitoring (Uptime Kuma, Prometheus, a systemd or container
+check) that work without `ANKERCTL_DEV_MODE` (T-07.2-02, `web/health.py`). With an API key
+configured both need it, like every other non-public read: the `X-Api-Key` header, or
+`?apikey=` in the URL, which authorizes that one request and sets no cookie. A camera token
+does not open them. Without an API key they are open, like every other endpoint. They name
+printers by index and disks by role (`config`, `captures`), never by serial number, address,
+path or file name, and carry no print, account or network details.
+
+`GET /api/health/details` answers 200 when ankerctl is configured and running, and 503 with
+`"status": "not_configured"` or `"stopping"` otherwise. A printer that is off does not make it
+503: watch `printers.<index>.mqtt` and `last_message_age_sec` for that.
+
+```json
+{
+  "status": "ok", "ready": true, "version": "1.16.0", "uptime_sec": 5231.4,
+  "services": {"mqttqueue:0": {"state": "Running", "wanted": true},
+               "pppp:0": {"state": "Running", "wanted": true},
+               "videoqueue:0": {"state": "Stopped", "wanted": false}},
+  "printers": {"0": {"mqtt": "Running", "last_message_age_sec": 2.1, "printing": true,
+                     "progress": 42, "temperatures": {"nozzle": 210, "nozzle_target": 215,
+                                                      "bed": 60, "bed_target": 60}}},
+  "ffmpeg": true,
+  "disk": {"config": {"free_bytes": 21474836480, "total_bytes": 31254904832},
+           "captures": {"free_bytes": 21474836480, "total_bytes": 31254904832}},
+  "process": {"rss_bytes": 52428800, "threads": 24}
+}
+```
+
+A value that is not known (no MQTT message yet, no print, no temperature reading) is `null`
+(or left out of `temperatures`) rather than 0. `captures` is the filesystem of each printer's
+actual timelapse folder (a saved per-printer output folder wins over `TIMELAPSE_CAPTURES_DIR`);
+with several on different filesystems, the one with the least free space.
+
+`GET /metrics` serves the same figures in the Prometheus text format 0.0.4
+(`text/plain; version=0.0.4`): `ankerctl_up`, `ankerctl_ready`, `ankerctl_info{version}`,
+`ankerctl_uptime_seconds`, `ankerctl_process_resident_memory_bytes`, `ankerctl_threads`,
+`ankerctl_ffmpeg_available`, `ankerctl_service_running{service}`,
+`ankerctl_printer_mqtt_last_message_age_seconds{printer}`, `ankerctl_printer_printing{printer}`,
+`ankerctl_printer_print_progress_ratio{printer}` (0 to 1),
+`ankerctl_printer_temperature_celsius{printer,sensor}` and
+`ankerctl_printer_target_temperature_celsius{printer,sensor}` (`nozzle`, `bed`), and
+`ankerctl_disk_free_bytes{volume}` / `ankerctl_disk_size_bytes{volume}`. Unknown values are
+left out rather than reported as 0. A scrape job that sends the key as a header:
+
+```yaml
+scrape_configs:
+  - job_name: ankerctl
+    static_configs:
+      - targets: ["127.0.0.1:4470"]
+    http_headers:
+      X-Api-Key:
+        files: ["/etc/prometheus/ankerctl-api-key"]
+```
+
+Behind a reverse proxy that asks for its own credentials (Caddy's basic auth on the tailnet
+site), add `basic_auth` to the job as well, or scrape the host-local port directly.

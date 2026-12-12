@@ -153,6 +153,9 @@ make install-tools
   are wrong for a whole directory go in `[tool.ruff.lint.per-file-ignores]` with a comment. Use
   the ruff version pinned in `requirements-dev.txt`; bump it in its own change, since a new
   version can report new findings.
+- **Complexity ceiling:** ruff's `C901` fails any function with a McCabe complexity above 20
+  (`[tool.ruff.lint.mccabe]`). There are no per-function exemptions: split a function that
+  grows past it (characterization tests first, as in T-07.6-01/02) instead of adding a `noqa`.
 - **Types:** every public function and method in `cli/`, the hand-written `libflagship/` modules
   and `web/` (except `web/__init__.py`) is annotated (T-06.5-05), and so are the Flask views in
   `web/routes/` (they return `flask.typing.ResponseReturnValue`) and the CLI commands in

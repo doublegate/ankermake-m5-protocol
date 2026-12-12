@@ -231,6 +231,11 @@ class TimelapseService:
         log.debug(config_message)
 
     @property
+    def captures_dir(self) -> str:
+        """The folder this printer's frames, videos and snapshots go to (monitoring reads it)."""
+        return self._captures_dir
+
+    @property
     def enabled(self) -> bool:
         return self._enabled
 
@@ -572,18 +577,9 @@ class TimelapseService:
 
     def start_capture(self, filename: str | None = "unknown") -> None:
         """Begin periodic snapshot capture for a new print."""
-        if not self._enabled:
-            return
-        if not filename or filename.strip().lower() in {"unknown", "unknown.gcode", ""}:
-            log.debug(f"Timelapse: skipping placeholder filename {filename!r}")
-            return
-        if not _resolve_ffmpeg_path():
-            log.warning("Timelapse: ffmpeg not available, skipping")
+        if not self._capture_can_start(filename):
             return
 
-        stale_dir = None
-        stale_filename = None
-        stale_frame_count = 0
         with self._lock:
             self._capture_camera = self._resolve_capture_camera()
             if not self._capture_camera.get("effective_source"):
@@ -603,12 +599,7 @@ class TimelapseService:
             capture_thread_alive = bool(self._capture_thread and self._capture_thread.is_alive())
 
             if active_same_capture:
-                self._automatic_pause_reason = None
-                self._manual_pause_requested = False
-                self._capture_pause_reason = None
-                self._last_recovery_request_at = 0.0
-                self._recovery_active = False
-                self._recovery_reason = None
+                self._reset_capture_pause_locked()
                 self._prepare_capture_services()
                 if capture_thread_alive:
                     log.info(
@@ -617,86 +608,103 @@ class TimelapseService:
                     )
                     return
                 log.info(f"Timelapse: restarting capture thread for '{filename}' ({self._frame_count} existing frames)")
+                stale = None
             else:
                 # Normally already stopped above; never leave a second
                 # thread running if one appeared in between.
                 self._detach_capture_thread_locked()
-                self._automatic_pause_reason = None
-                self._manual_pause_requested = False
-                self._capture_pause_reason = None
-                self._last_recovery_request_at = 0.0
-                self._recovery_active = False
-                self._recovery_reason = None
+                self._reset_capture_pause_locked()
+                stale = self._open_capture_dir_locked(filename)
 
-            # Check if we can seamlessly resume a previous capture of the same print
-            can_resume = (
-                not active_same_capture
-                and self._resume_dir is not None
-                and self._resume_filename == filename
-                and filename
-                and filename != "unknown"
-            )
-
-            if active_same_capture:
-                pass
-            elif can_resume:
-                log.info(f"Timelapse: resuming capture for '{filename}' ({self._resume_frame_count} existing frames)")
-                self._cancel_finalize_timer()
-                self._current_dir = self._resume_dir
-                self._current_filename = self._resume_filename
-                self._frame_count = self._resume_frame_count
-                self._resume_dir = None
-                self._resume_filename = None
-                self._resume_frame_count = 0
-                self._prepare_capture_services()
-            else:
-                # New capture or different file — discard any pending resume
-                self._cancel_pending_resume()
-                if self._current_dir is not None:
-                    # A previous capture was never finalized (e.g. the finish/
-                    # abort event was missed across an MQTT reconnect) —
-                    # recover its frames instead of orphaning the directory.
-                    if self._frame_count > 0:
-                        stale_dir = self._current_dir
-                        stale_filename = self._current_filename
-                        stale_frame_count = self._frame_count
-                    else:
-                        self._cleanup_dir(self._current_dir)
-                self._prepare_capture_services()
-                self._current_filename = filename
-                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                safe_name = self._safe_media_name(filename)
-                self._current_dir = os.path.join(
-                    self._in_progress_base(),
-                    f"{self._printer_scope}_{safe_name}_{ts}",
-                )
-                os.makedirs(self._current_dir, exist_ok=True)
-                self._write_meta(self._current_dir, filename, 0)
-                self._frame_count = 0
-
-            # A fresh event per thread: a detached thread that is still
-            # finishing keeps its own (set) event and cannot be revived.
-            self._stop_event = threading.Event()
-
-            self._capture_thread = threading.Thread(
-                target=self._capture_loop,
-                args=(self._stop_event,),
-                daemon=True,
-                name="timelapse-capture",
-            )
-            self._capture_thread.start()
-            camera_source = self._capture_camera.get("effective_source") or "none"
-            log.info(
-                f"Timelapse: started capture for '{filename}' (interval={self._interval}s, source={camera_source})"
-            )
+            self._start_capture_thread_locked(filename)
 
         # Assemble outside the lock — ffmpeg can take up to 120 s
-        if stale_dir:
+        if stale:
+            stale_dir, stale_filename, stale_frame_count = stale
             log.warning(
                 f"Timelapse: previous capture for '{stale_filename}' was never "
                 f"finalized ({stale_frame_count} frames), recovering it"
             )
             self._spawn_finalize_thread(stale_dir, stale_filename, stale_frame_count, suffix="_recovered")
+
+    def _capture_can_start(self, filename: str | None) -> bool:
+        if not self._enabled:
+            return False
+        if not filename or filename.strip().lower() in {"unknown", "unknown.gcode", ""}:
+            log.debug(f"Timelapse: skipping placeholder filename {filename!r}")
+            return False
+        if not _resolve_ffmpeg_path():
+            log.warning("Timelapse: ffmpeg not available, skipping")
+            return False
+        return True
+
+    def _reset_capture_pause_locked(self) -> None:
+        self._automatic_pause_reason = None
+        self._manual_pause_requested = False
+        self._capture_pause_reason = None
+        self._last_recovery_request_at = 0.0
+        self._recovery_active = False
+        self._recovery_reason = None
+
+    def _open_capture_dir_locked(self, filename: str | None) -> tuple[str, str | None, int] | None:
+        """Resume a pending capture of ``filename`` or start a new directory for it. Returns
+        (dir, filename, frames) of an earlier capture that was never finalized, to assemble
+        outside the lock, or None."""
+        stale = None
+        # Check if we can seamlessly resume a previous capture of the same print
+        can_resume = (
+            self._resume_dir is not None and self._resume_filename == filename and filename and filename != "unknown"
+        )
+
+        if can_resume:
+            log.info(f"Timelapse: resuming capture for '{filename}' ({self._resume_frame_count} existing frames)")
+            self._cancel_finalize_timer()
+            self._current_dir = self._resume_dir
+            self._current_filename = self._resume_filename
+            self._frame_count = self._resume_frame_count
+            self._resume_dir = None
+            self._resume_filename = None
+            self._resume_frame_count = 0
+            self._prepare_capture_services()
+        else:
+            # New capture or different file — discard any pending resume
+            self._cancel_pending_resume()
+            if self._current_dir is not None:
+                # A previous capture was never finalized (e.g. the finish/
+                # abort event was missed across an MQTT reconnect) —
+                # recover its frames instead of orphaning the directory.
+                if self._frame_count > 0:
+                    stale = (self._current_dir, self._current_filename, self._frame_count)
+                else:
+                    self._cleanup_dir(self._current_dir)
+            self._prepare_capture_services()
+            self._current_filename = filename
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            safe_name = self._safe_media_name(filename)
+            self._current_dir = os.path.join(
+                self._in_progress_base(),
+                f"{self._printer_scope}_{safe_name}_{ts}",
+            )
+            os.makedirs(self._current_dir, exist_ok=True)
+            self._write_meta(self._current_dir, filename, 0)
+            self._frame_count = 0
+        return stale
+
+    def _start_capture_thread_locked(self, filename: str | None) -> None:
+        # A fresh event per thread: a detached thread that is still
+        # finishing keeps its own (set) event and cannot be revived.
+        self._stop_event = threading.Event()
+
+        self._capture_thread = threading.Thread(
+            target=self._capture_loop,
+            args=(self._stop_event,),
+            daemon=True,
+            name="timelapse-capture",
+        )
+        self._capture_thread.start()
+        # start_capture() resolved the camera under the same lock hold.
+        camera_source = (self._capture_camera or {}).get("effective_source") or "none"
+        log.info(f"Timelapse: started capture for '{filename}' (interval={self._interval}s, source={camera_source})")
 
     def finish_capture(self, final: bool = False) -> None:
         """Stop capture and assemble video.
