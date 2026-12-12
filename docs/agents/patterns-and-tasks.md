@@ -137,7 +137,7 @@ See `documentation/MQTT_COMMANDS.md` for the full MQTT command type reference, t
 
 1. Add Flask route function in `web/__init__.py`
 2. If it modifies state, make it POST/PUT/DELETE (auth enforced automatically)
-3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS`
+3. If it's a GET that should require auth, add path to `_PROTECTED_GET_PATHS` (`web/auth.py`)
 4. If it's a debug-only route, add inside the `ANKERCTL_DEV_MODE` block at the bottom
 
 ### Adding a New Web Service

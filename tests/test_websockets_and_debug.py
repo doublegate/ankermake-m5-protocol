@@ -608,7 +608,7 @@ def test_ws_ctrl_allows_with_session():
             from flask import session as flask_session
 
             flask_session["authenticated"] = True
-            flask_session["api_key_fp"] = web_module._api_key_fingerprint(API_KEY)
+            flask_session["api_key_fp"] = web_module.auth._api_key_fingerprint(API_KEY)
             _ws_handler(web_module, "ctrl")(sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
@@ -672,7 +672,7 @@ def test_validate_ws_auth_accepts_apikey_query_param():
     old_values, old_svc = _install_app_state(web_module, svc=services, api_key=API_KEY)
     try:
         with web_module.app.test_request_context("/ws/mqtt?apikey=" + API_KEY):
-            assert web_module._validate_ws_auth(FakeSock()) is True
+            assert web_module.auth._validate_ws_auth(FakeSock()) is True
     finally:
         _restore_app_state(web_module, old_values, old_svc)
 

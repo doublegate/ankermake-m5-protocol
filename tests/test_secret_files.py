@@ -86,7 +86,7 @@ def test_redirect_target_stays_on_site(target):
     from web import app
 
     with app.test_request_context():
-        out = web._safe_same_site_redirect_target(target)
+        out = web.auth._safe_same_site_redirect_target(target)
     from urllib.parse import urlsplit
 
     parts = urlsplit(out)

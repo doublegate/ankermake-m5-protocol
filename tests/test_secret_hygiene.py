@@ -101,7 +101,7 @@ def test_camera_settings_never_return_the_key(secured):
 
 def test_internal_token_is_not_the_api_key_and_only_opens_video(secured, monkeypatch):
     monkeypatch.setattr(web.runtime, "_printer_video_supported", lambda printer_index=None: False)
-    header = web._internal_video_header()
+    header = web.auth._internal_video_header()
     name, _, token = header.partition(": ")
     token = token.strip()
     assert API_KEY not in header and len(token) >= 32
@@ -133,7 +133,7 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
     assert seen, "ffmpeg was not invoked"
     assert API_KEY not in repr(seen)
     # A fresh single-use internal token, never the key (T-02.9-02: each reader gets its own).
-    prefix = f"{web._INTERNAL_VIDEO_HEADER}: "
+    prefix = f"{web.auth._INTERNAL_VIDEO_HEADER}: "
     assert any(isinstance(a, str) and a.startswith(prefix) for _url, args in seen for a in (args or []))
     import os
 
@@ -142,7 +142,7 @@ def test_snapshot_ffmpeg_argv_has_no_api_key(secured, monkeypatch):
 
 def test_no_code_puts_the_api_key_into_an_ffmpeg_header():
     """ffmpeg's -headers land in its argv, readable by any local user (SEC-08); internal readers
-    use web._internal_video_header(). A branch written before that fix reintroduced the
+    use web.auth._internal_video_header(). A branch written before that fix reintroduced the
     pattern in a merge, so it is guarded here."""
     import pathlib
     import re

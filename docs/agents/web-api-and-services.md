@@ -7,7 +7,7 @@ Web API auth rules, per-printer service instances, per-service notes and the ser
 All endpoints are served by `web/__init__.py` (HTTP routes plus a handful of WebSocket routes —
 re-grep `web/__init__.py` for `@app\.(get|post|put|delete)` / `@sock\.route` rather
 than trusting a hardcoded count, since this list changes often). Authentication is enforced by
-the `_check_api_key()` before-request middleware when `ANKERCTL_API_KEY` (or a config-file key)
+the `_check_api_key()` before-request middleware (`web/auth.py`) when `ANKERCTL_API_KEY` (or a config-file key)
 is set.
 
 **Multi-printer routing:** almost every endpoint below accepts an optional `?printer_index=N`
@@ -20,7 +20,7 @@ came from endpoints silently falling back to the global active index instead of 
 
 - **GET/HEAD/OPTIONS requests** are unauthenticated by default (read-only).
 - **POST / PUT / DELETE requests** always require auth (session cookie, `X-Api-Key` header, or `?apikey=` param) once a key is configured. There is no setup-time exemption anymore — if a key is already configured, even the setup endpoints (`/api/ankerctl/config/upload`, `/api/ankerctl/config/login`) require it. If no key is configured at all, everything is open (backwards compatible).
-- **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/__init__.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
+- **Protected GET paths** (exact-match set `_PROTECTED_GET_PATHS` in `web/auth.py`) also require auth. As of this writing that set includes: `/api/ankerctl/server/reload`, `/api/console/logs`, `/api/debug/state`, `/api/debug/logs`, `/api/debug/services`, `/api/camera/frame`, `/api/camera/stream`, `/api/snapshot`, `/api/settings/mqtt`, `/api/settings/filament-service`, `/api/settings/filament-service/advanced`, `/api/settings/timelapse`, `/api/notifications/settings`, `/api/printers`, `/api/settings/camera`, `/api/printer/bed-leveling`, `/api/printer/bed-leveling/last`, `/api/printer/settings-summary`, `/api/printer/z-offset`, `/api/filaments`, `/api/filaments/service/swap`, `/api/history`, `/api/timelapses`, `/api/timelapse-snapshots`, `/api/printer/runtime-state`, `/api/files/printer/thumbnail`. **This list changes often — grep `_PROTECTED_GET_PATHS` in `web/__init__.py` for the current set rather than trusting this snapshot.**
 - **All `/api/debug/*` paths** require auth (prefix match), regardless of method.
 - **All `/api/timelapse/*` and `/api/timelapse-snapshot/*` paths** require auth (prefix match) **for every method, including GET** — downloading a timelapse video or snapshot is not anonymous when a key is configured.
 - **`/api/history/<id>/thumbnail`** requires auth (suffix/prefix match) because it proxies the same outbound preview-image fetch as `/api/files/printer/thumbnail`.
@@ -59,7 +59,7 @@ came from endpoints silently falling back to the global active index instead of 
 The per-endpoint tables (General, Configuration, Printer, Files, Control, Camera, Notification, Settings, History, Filament, Timelapse, WebSocket, Debug, with the debug simulation event types) were removed from this file and kept verbatim in `docs/history/AGENTS-archive.md` (2026-10-07): they went stale as routes changed. Read the live list from the source:
 
 ```bash
-grep -nE '@app\.(get|post|put|delete)|@sock\.route' web/__init__.py   # routes; protected GET paths: _PROTECTED_GET_PATHS in the same file
+grep -nE '@app\.(get|post|put|delete)|@sock\.route' web/__init__.py   # routes; protected GET paths: _PROTECTED_GET_PATHS in web/auth.py
 ```
 
 ## Web Services Reference

@@ -14,7 +14,7 @@ from cli.model import (
     merge_dict_defaults,
 )
 from libflagship.notifications import AppriseClient
-from web import runtime
+from web import auth, runtime
 from web.lib.service import RunState, ServiceStoppedError
 
 log = logging.getLogger(__name__)
@@ -376,7 +376,7 @@ class AppriseNotifier:
                     host=host,
                     port=port,
                     timeout=_SNAPSHOT_TIMEOUT,
-                    extra_headers=web._internal_video_header,  # a fresh single-use token per ffmpeg run
+                    extra_headers=auth._internal_video_header,  # a fresh single-use token per ffmpeg run
                     scale=(width, height),
                 )
                 if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:

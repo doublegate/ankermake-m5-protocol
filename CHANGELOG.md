@@ -15,6 +15,12 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- `web/auth.py` (T-06.1-01) holds request authentication as blueprint `auth`: the API key,
+  browser sessions and the key-failure lockout, the internal video tokens and the camera token,
+  websocket authentication, the Host and Origin checks, the printer guards and the security
+  headers. The blueprint has no routes; it registers the same app-wide hooks, which
+  `web/__init__.py` orders exactly as before (origin check, API key, printer guards, Host check;
+  pinned by the route inventory). Pure move.
 - `web/runtime.py` (T-06.1-01, ARCH-03) holds the shared runtime state that services and routes
   need: the Flask app (bound by `web/__init__.py`), per-printer service names and accessors
   (`borrow_mqtt`, `get_video_service`, `set_printer_light_state`, ...), printer selection and the

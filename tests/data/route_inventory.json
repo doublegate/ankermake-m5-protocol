@@ -18,6 +18,9 @@
       "_default_template_ctx_processor",
       "_inject_reload_url",
       "_inject_ankerctl_version"
+    ],
+    "auth": [
+      "_default_template_ctx_processor"
     ]
   },
   "error_handlers": [
