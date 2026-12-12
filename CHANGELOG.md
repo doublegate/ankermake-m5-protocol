@@ -13,6 +13,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed
+
+- The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
+  is current when opened.
+
 ## [1.17.0] - 2026-12-12
 
 **1.17.0, the operations and deployment release** (OctoPrint-RPi phase 7). 1.16.0 cleaned up how
