@@ -1,22 +1,28 @@
 # Offline stack for ankerctl — replaces Anker's cloud MQTT broker with a local Mosquitto.
 #
-# Prerequisites:
-#   1. Generate TLS certs once:       bash offline/setup-certs.sh
-#   2. Add DNS rewrites in AdGuard/Pi-hole pointing to this host:
+# Prerequisites (documentation/local-mqtt-broker.md has the whole procedure):
+#   1. Broker certificate from a local CA:  bash offline/setup-certs.sh
+#   2. Broker accounts for ankerctl and the health check:  bash offline/setup-users.sh
+#   3. The printer's account: run scripts/mqtt_broker_tool.py probe once (the broker accepts no
+#      anonymous clients, so the printer needs an account made from what it sends).
+#   4. DNS rewrites (AdGuard, Pi-hole or similar) pointing Anker's MQTT names at this host:
 #        make-mqtt-eu.ankermake.com → <this-host-ip>
 #        make-mqtt.ankermake.com    → <this-host-ip>
-#   3. Copy .env.example to .env and fill in required values.
+#   5. Copy .env.example to .env and fill in required values.
 #
 # Usage:
 #   docker compose -f docker-compose_offline.yaml up -d
 #
 # Notes:
-#   - ankerctl uses ANKERCTL_MQTT_CA_CERT to pin the local CA (proper TLS, no -k needed).
-#   - The printer firmware accepts any cert without pinning (verified 2026-04-28, fw V8111).
+#   - ankerctl uses the local broker (ANKERCTL_MQTT_BROKER=local) on 127.0.0.1, verifies its
+#     certificate against the local CA (ANKERCTL_MQTT_LOCAL_CA_CERT; hostname checked, no -k)
+#     and signs in with its own broker account. ANKERCTL_MQTT_BROKER=cloud switches it back.
+#   - Certificates made before v1.18.0 lack 127.0.0.1: make a new one with
+#     bash offline/setup-certs.sh --renew.
+#   - One M5 firmware (V8111) accepted a certificate from a local CA; what other firmware
+#     versions verify is still open (sprint 8.1 of the OctoPrint-RPi roadmap).
 #   - Port 8789 must be free on the host. Check: ss -tlnp | grep 8789
 #   - network_mode: host is required for PPPP (asymmetric UDP to printer).
-#
-# Tested with: printer SN AK7ZRM2D20500427, firmware V8111, AdGuard Home DNS.
 
 services:
 
@@ -26,13 +32,16 @@ services:
     restart: unless-stopped
     network_mode: host
     volumes:
-      - ./offline/mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./offline/mosquitto/config:/mosquitto/config:ro
       - ./offline/mosquitto/certs:/mosquitto/certs:ro
-      - ./offline/mosquitto/log:/mosquitto/log
+      - ./offline/mosquitto/secrets/healthcheck.password:/mosquitto/secrets/healthcheck.password:ro
       - mosquitto_data:/mosquitto/data
+    # A real TLS check (FORK-03): the certificate is verified against the local CA, including
+    # the host name (localhost is in the certificate), and the account must sign in.
     healthcheck:
-      test: ["CMD", "mosquitto_sub", "-h", "127.0.0.1", "-p", "8789",
-             "--insecure", "--cafile", "/mosquitto/certs/ca-cert.pem", "-t", "$$SYS/broker/uptime", "-C", "1", "-W", "3"]
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 8789 --cafile /mosquitto/certs/ca-cert.pem
+             -u healthcheck -P \"$$(cat /mosquitto/secrets/healthcheck.password)\"
+             -t '$$SYS/broker/uptime' -C 1 -W 5 >/dev/null"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -65,13 +74,18 @@ services:
       - "make-mqtt.ankermake.com:127.0.0.1"
       - "make-mqtt-eu.ankermake.com:127.0.0.1"
     environment:
-      ANKERCTL_MQTT_CA_CERT: /mqtt-certs/ca-cert.pem
+      ANKERCTL_MQTT_BROKER: local
+      ANKERCTL_MQTT_LOCAL_HOST: 127.0.0.1
+      ANKERCTL_MQTT_LOCAL_CA_CERT: /mqtt-certs/ca-cert.pem
+      ANKERCTL_MQTT_LOCAL_USERNAME: ankerctl
+      ANKERCTL_MQTT_LOCAL_PASSWORD_FILE: /run/secrets/ankerctl-mqtt-password
     command: ["/app/ankerctl.py", "webserver", "run"]  # bind address from FLASK_HOST (OPS-12)
     volumes:
       - ankerctl_vol:/home/ankerctl/.config/ankerctl
       - captures_vol:/captures
       - logs_vol:/logs
-      - ./offline/mosquitto/certs:/mqtt-certs:ro
+      - ./offline/mosquitto/certs/ca-cert.pem:/mqtt-certs/ca-cert.pem:ro
+      - ./offline/mosquitto/secrets/ankerctl.password:/run/secrets/ankerctl-mqtt-password:ro
 
 volumes:
   ankerctl_vol:

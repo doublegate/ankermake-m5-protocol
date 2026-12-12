@@ -1,0 +1,13 @@
+# Topic access for the local broker (offline stack, OPS-19). Every account may use the printer
+# topic trees only; nothing else is published or read through this broker.
+#   /phone/maker/<sn>/...   printer -> ankerctl (notice, command/reply, query/reply)
+#   /device/maker/<sn>/...  ankerctl -> printer (command, query)
+#   /smart/maker/<sn>/...   /server/maker/<sn>/...  further command trees the printer subscribes to
+pattern readwrite /phone/maker/#
+pattern readwrite /device/maker/#
+pattern readwrite /smart/maker/#
+pattern readwrite /server/maker/#
+
+# The container health check reads the broker uptime.
+user healthcheck
+topic read $SYS/broker/uptime

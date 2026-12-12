@@ -120,7 +120,7 @@ make install-tools
 ./ankerctl.py -k ...                    # Disable TLS verification (insecure)
 ./ankerctl.py -v/-q ...                 # Increase/decrease verbosity
 ./ankerctl.py --pppp-dump FILE ...      # Enable PPPP packet capture
-./ankerctl.py --mqtt-ca-cert PATH ...   # CA cert for local MQTT broker TLS verification; env ANKERCTL_MQTT_CA_CERT
+./ankerctl.py --mqtt-ca-cert PATH ...   # CA cert for MQTT TLS verification; env ANKERCTL_MQTT_CA_CERT (local broker: documentation/local-mqtt-broker.md)
 ```
 
 ### Smoke Tests

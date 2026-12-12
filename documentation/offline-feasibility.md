@@ -102,6 +102,12 @@ via DNS. Config (`default.json`) was seeded from a legitimate one-time login.
 
 ### 2.1 ankerctl side — trivially solvable
 
+> **Since v1.18.0:** ankerctl has a local-broker mode (`ANKERCTL_MQTT_BROKER=local`) that verifies
+> the broker against a local CA with host-name checks and signs in with its own broker account;
+> `-k` is no longer needed or used for it, and the offline stack no longer admits anonymous
+> clients. See [local-mqtt-broker.md](local-mqtt-broker.md). The text below is the original
+> assessment.
+
 - Run ankerctl with `-k` (`--insecure`). This flag propagates through all code paths.
 - Mosquitto needs no special ACL — `allow_anonymous true` works, or configure it to accept
   `eufy_{user_id}` / email from `default.json`.
@@ -291,6 +297,9 @@ This is the most invasive path and the only one that cannot be solved in softwar
 ---
 
 ### T4 — Add `mqtt.ca_cert` config option to ankerctl
+
+**Done:** `--mqtt-ca-cert`/`ANKERCTL_MQTT_CA_CERT`, and since v1.18.0 the local-broker settings
+(`ANKERCTL_MQTT_LOCAL_CA_CERT` and the rest, [local-mqtt-broker.md](local-mqtt-broker.md)).
 **Priority: Medium — quality-of-life**
 **Owner: ankerctl codebase**
 **Files:** `cli/mqtt.py:26-44`, `web/service/mqtt.py:190-210`, `cli/model.py`
@@ -385,11 +394,11 @@ To validate Scenario A once a local broker is running:
 # 1. Verify DNS rewrite is active
 dig make-mqtt.ankermake.com          # should return your local broker IP
 
-# 2. Verify ankerctl connects to local broker
-./ankerctl.py -k mqtt monitor        # should receive printer messages on local broker
+# 2. Verify ankerctl connects to local broker (local-mqtt-broker.md: ANKERCTL_MQTT_BROKER=local)
+./ankerctl.py mqtt monitor           # should receive printer messages on local broker
 
 # 3. Verify printer connects to local broker
-mosquitto_sub -v -t '#'              # reboot printer; watch for /phone/maker/{SN}/notice
+docker logs -f mosquitto-anker       # reboot printer; watch for its "New client connected" line
 
 # 4. Verify full telemetry round-trip
 # Change printer bed temp on printer touchscreen -> observe ct=1004 in mqtt monitor output

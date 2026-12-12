@@ -13,6 +13,41 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Added
+
+- **An opt-in local MQTT broker** (OctoPrint-RPi phase 8, T-08.3-01). `ANKERCTL_MQTT_BROKER=local`
+  connects ankerctl to a broker you run instead of Anker's cloud broker; `cloud` (the default)
+  leaves the cloud path exactly as it was. The local broker's certificate is verified against a
+  CA you name (`ANKERCTL_MQTT_LOCAL_CA_CERT`, falling back to `--mqtt-ca-cert`), host name
+  included, never against the bundled Anker certificate and never skipped by `-k` (OPS-22,
+  T-08.2-03); the host is pinned to loopback unless `ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE=true`
+  (FORK-03, T-08.2-02); ankerctl signs in with its own broker account
+  (`ANKERCTL_MQTT_LOCAL_USERNAME`, `ANKERCTL_MQTT_LOCAL_PASSWORD_FILE`), not the Anker
+  credentials, and needs no Anker account for MQTT. On connect it logs the broker's certificate
+  and warns 30 days before it expires. See `documentation/local-mqtt-broker.md`.
+- **Setup -> Printer -> Printer MQTT Broker** shows the broker in use, whether ankerctl is
+  connected (or which setting is missing) and whether the printer is talking to it;
+  `GET /api/health/details` gains `mqtt_broker` and a per-printer `online` flag.
+- `scripts/mqtt_broker_tool.py`: `passwd` adds broker accounts to a Mosquitto password file
+  (passwords generated into 0600 files, never printed); `probe` reports what a connecting
+  printer presents (TLS handshake result, server name, TLS version, MQTT CONNECT fields) for the
+  printer session of sprint 8.1, and can store the printer's account.
+- `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts.
+
+### Changed
+
+- **The offline Mosquitto stack is hardened** (OPS-19): TLS 1.2 or later only, no anonymous
+  clients (accounts from a password file, including one for the printer made with the probe),
+  an ACL limiting every account to the printer topics, connection notices logged to stdout
+  only (no unrotated log file). `offline/setup-certs.sh` makes a CA with proper CA extensions
+  (10 years) and a broker certificate (825 days) naming Anker's MQTT hosts plus `localhost`,
+  `127.0.0.1` and `::1`, with `--san`, `--renew` (new broker certificate from the same CA) and
+  `--check` (expiry warning); keys are 0600 (CA) and 0640 (broker). The compose health check now
+  verifies the certificate and host name and signs in (FORK-03), and ankerctl runs there in
+  local mode with only the CA certificate mounted. **Upgrading the offline stack:** run
+  `offline/setup-certs.sh --renew`, `offline/setup-users.sh` and the printer probe
+  (documentation/local-mqtt-broker.md) before `docker compose up`.
+
 ## [1.17.0] - 2026-12-12
 
 **1.17.0, the operations and deployment release** (OctoPrint-RPi phase 7). 1.16.0 cleaned up how

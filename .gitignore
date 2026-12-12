@@ -61,6 +61,11 @@ ENV/
 # Offline MQTT broker — generated certs (run offline/setup-certs.sh to regenerate)
 offline/mosquitto/certs/*.pem
 offline/mosquitto/certs/*.srl
+offline/mosquitto/certs/*.new
+# Broker accounts (offline/setup-users.sh): password hashes and the generated passwords
+offline/mosquitto/config/passwd
+offline/mosquitto/config/passwd.tmp-*
+offline/mosquitto/secrets/
 
 # ankerctl's runtime data and secrets, should a config directory or a copy of one end up
 # in the working tree: printer keys and cloud token (default.json), the web API key
