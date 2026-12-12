@@ -40,7 +40,7 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 | **Run** | `./ankerctl.py webserver run` -> http://localhost:4470 · `./ankerctl.py --help` |
 | **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone; `make coverage` for the CI coverage floor |
 | **Regenerate** | `make diff` to preview, `make update` to write (see Build System below) |
-| **Lint** | No enforced formatter or linter. Keep diffs tight and match surrounding style |
+| **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI. Deliberate exceptions take `# noqa: CODE -- reason` |
 
 ### Fork lineage
 
