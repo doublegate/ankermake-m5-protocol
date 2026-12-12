@@ -1,5 +1,6 @@
 import logging
 import logging.handlers
+import os
 import threading
 
 import click
@@ -62,9 +63,58 @@ def log_rotation() -> tuple[int, int]:
     return max_mb * 1024 * 1024, backups
 
 
+class _SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Size rotation that follows a rotation done by another process.
+
+    Under gunicorn the handlers are set up before the fork, so the master and its worker each
+    hold a descriptor for the same file. When one rotates, the other would keep writing to the
+    renamed (and later deleted) file; like ``WatchedFileHandler``, this reopens the path when
+    it no longer names the file being written.
+    """
+
+    def __init__(self, filename: str, maxBytes: int, backupCount: int) -> None:
+        super().__init__(filename, maxBytes=maxBytes, backupCount=backupCount)
+        self._identity = self._stream_identity()
+
+    def _stream_identity(self) -> tuple[int, int] | None:
+        if self.stream is None:
+            return None
+        try:
+            st = os.fstat(self.stream.fileno())
+        except (OSError, ValueError):
+            return None
+        return st.st_dev, st.st_ino
+
+    def _reopen_if_rotated(self) -> None:
+        try:
+            st = os.stat(self.baseFilename)
+            current: tuple[int, int] | None = (st.st_dev, st.st_ino)
+        except FileNotFoundError:
+            current = None
+        if self.stream is not None and current == self._identity:
+            return
+        if self.stream is not None:
+            self.stream.flush()
+            self.stream.close()
+        self.stream = self._open()
+        self._identity = self._stream_identity()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._reopen_if_rotated()
+        except OSError:
+            self.handleError(record)
+            return
+        super().emit(record)
+
+    def doRollover(self) -> None:
+        super().doRollover()
+        self._identity = self._stream_identity()
+
+
 def _log_file_handler(path: str) -> logging.Handler:
     max_bytes, backups = log_rotation()
-    return logging.handlers.RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups)
+    return _SharedRotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups)
 
 
 def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logging.Logger:
@@ -72,8 +122,6 @@ def setup_logging(level: int = logging.INFO, log_dir: str | None = None) -> logg
     cli.redact.install()  # every record is redacted before any handler writes it (SEC-08)
 
     if log_dir:
-        import os
-
         os.makedirs(log_dir, exist_ok=True)
 
         # Root logger file handler (everything)

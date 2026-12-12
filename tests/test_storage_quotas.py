@@ -499,3 +499,33 @@ def test_quota_never_removes_a_video_still_being_encoded(monkeypatch, tmp_path):
     monkeypatch.setattr(timelapse_module.subprocess, "run", encode)
     video = svc._assemble_video_from(capture, "cube.gcode", 2)
     assert video and os.path.exists(os.path.join(svc._captures_dir, video))
+
+
+def test_rotation_by_one_process_does_not_strand_the_other(monkeypatch, tmp_path):
+    """Under gunicorn the master and its worker share the handlers across the fork; when one
+    rotates, the other must follow to the new file (Codex on #96)."""
+    from cli import logfmt
+
+    monkeypatch.setenv("ANKERCTL_LOG_MAX_MB", "1")
+    monkeypatch.setenv("ANKERCTL_LOG_BACKUPS", "2")
+    path = str(tmp_path / "web.log")
+    worker = logfmt._log_file_handler(path)
+    master = logfmt._log_file_handler(path)  # its own descriptor, as after fork
+    fmt = logging.Formatter("%(message)s")
+    worker.setFormatter(fmt)
+    master.setFormatter(fmt)
+
+    def record(msg):
+        return logging.LogRecord("web", logging.INFO, __file__, 1, msg, None, None)
+
+    try:
+        for _ in range(4 * 1100):  # the worker rotates several times
+            worker.emit(record("x" * 1000))
+        master.emit(record("from-the-master"))
+        worker.emit(record("from-the-worker"))
+    finally:
+        worker.close()
+        master.close()
+    current = (tmp_path / "web.log").read_text()
+    assert "from-the-master" in current
+    assert "from-the-worker" in current

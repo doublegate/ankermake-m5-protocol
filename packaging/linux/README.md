@@ -78,7 +78,7 @@ reboot; `/sys/fs/cgroup/cgroup.controllers` then lists `memory`, and
 By default ankerctl logs to stderr, which systemd keeps in the journal (`journalctl -u ankerctl`).
 With `ANKERCTL_LOG_DIR=/var/log/ankerctl` it also writes files there (the unit creates the
 directory) and rotates each one itself at `ANKERCTL_LOG_MAX_MB` (10 MB), keeping
-`ANKERCTL_LOG_BACKUPS` (four) old files. To let logrotate do it instead (by age, compressed), set
+`ANKERCTL_LOG_BACKUPS` (four) old files; gunicorn's master and worker share the files and each follows the other's rotation. To let logrotate do it instead (by age, compressed), set
 `ANKERCTL_LOG_MAX_MB=0` and install `ankerctl.logrotate` as `/etc/logrotate.d/ankerctl`; do not
 run both, or each file is rotated twice. On an SD card leave `ANKERCTL_LOG_DIR` unset.
 
