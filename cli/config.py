@@ -10,6 +10,7 @@ from pathlib import Path
 
 from platformdirs import PlatformDirs
 
+from cli.backup import ConfirmationRequired as ConfigExistsError
 from libflagship import logincache
 from libflagship.httpapi import (
     AnkerHTTPApi,
@@ -446,9 +447,6 @@ MANUAL_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 MANUAL_EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}$")
 MANUAL_NAME_MAX = 64
 MANUAL_MODELS = {"M5": "V8111", "M5C": "V8110", "V8111": "V8111", "V8110": "V8110"}
-
-
-from cli.backup import ConfirmationRequired as ConfigExistsError  # noqa: E402
 
 
 class ManualConfigError(ValueError):
