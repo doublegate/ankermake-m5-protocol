@@ -3,7 +3,6 @@ import { apiFetch } from "../core/http.js";
 import { getActivePrinterIndex } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, whenVisible } from "../core/util.js";
-import { bedLevelRenderGrid } from "./bedlevel.js";
 
 
 
@@ -625,54 +624,6 @@ export function init() {
                     if (dbgLogAutoRefresh) dbgLogAutoRefresh.checked = false;
                 }
             });
-        }
-
-        async function dbgRefreshBedLevel() {
-            const statusEl = document.getElementById("dbg-bedlevel-status");
-            const gridEl = document.getElementById("dbg-bedlevel-grid");
-            const statsEl = document.getElementById("dbg-bedlevel-stats");
-            const btn = document.getElementById("dbg-bedlevel-refresh");
-
-            if (!statusEl || !gridEl) return;
-
-            // Show loading state
-            statusEl.innerHTML =
-                '<div class="alert alert-info py-2 small mb-0">' +
-                '<span class="spinner-border spinner-border-sm me-2" role="status"></span>' +
-                "Sending M420 V — waiting for printer response (up to 15 s)...</div>";
-            gridEl.style.display = "none";
-            if (btn) btn.disabled = true;
-
-            try {
-                const { resp, data } = await apiFetch("/api/debug/bed-leveling", { strict: "always" });
-
-                if (!resp.ok) {
-                    statusEl.innerHTML =
-                        `<div class="alert alert-danger py-2 small mb-0">` +
-                        `Error ${resp.status}: ${escapeHtml(data.error || "Unknown error")}</div>`;
-                    return;
-                }
-
-                // Render stats bar
-                if (statsEl) {
-                    statsEl.innerHTML =
-                        `<span><strong>Min:</strong> ${data.min.toFixed(3)} mm</span>` +
-                        `<span><strong>Max:</strong> +${data.max.toFixed(3)} mm</span>` +
-                        `<span><strong>Range:</strong> ${(data.max - data.min).toFixed(3)} mm</span>` +
-                        `<span class="text-muted">(${data.rows}&times;${data.cols} grid)</span>`;
-                }
-
-                bedLevelRenderGrid(data.grid, data.min, data.max);
-
-                statusEl.innerHTML = "";
-                gridEl.style.display = "block";
-            } catch (err) {
-                statusEl.innerHTML =
-                    `<div class="alert alert-danger py-2 small mb-0">` +
-                    `Request failed: ${escapeHtml(String(err))}</div>`;
-            } finally {
-                if (btn) btn.disabled = false;
-            }
         }
 
         // ------------------------------------------------------------------

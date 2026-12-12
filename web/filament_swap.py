@@ -745,15 +745,6 @@ def _filament_swap_start_background(target, token, printer_index):
     return thread
 
 
-def _send_filament_service_gcode(gcode, printer_index=None):
-    with runtime.borrow_mqtt(printer_index) as mqtt:
-        if not mqtt:
-            raise ConnectionError("MQTT service unavailable")
-        if mqtt.is_printing:
-            raise RuntimeError("Filament service commands are blocked while a print is active")
-        mqtt.send_gcode(gcode)
-
-
 def _assert_filament_service_ready(mqtt):
     if not mqtt:
         raise ConnectionError("MQTT service unavailable")

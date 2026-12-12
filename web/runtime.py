@@ -143,11 +143,6 @@ def _resolve_camera_settings(cfg=None, printer_index=None):
     return web.camera.resolve_camera_settings(cfg, printer_index=printer_index)
 
 
-def _camera_feature_available(cfg=None, printer_index=None):
-    camera_settings = _resolve_camera_settings(cfg, printer_index=printer_index)
-    return bool(camera_settings.get("feature_available"))
-
-
 def _requested_printer_index(default=None):
     fallback = app.config.get("printer_index", 0) if default is None else default
     if not has_request_context():
@@ -639,32 +634,6 @@ def iter_mqtt_services():
     with borrow_mqtt() as mqtt:
         if mqtt is not None:
             yield _mqtt_service_candidates()[0], mqtt
-
-
-def _stop_switchable_services():
-    vq = get_video_service()
-    if vq:
-        vq.set_video_enabled(False)
-        vq.stop()
-        try:
-            vq.await_stopped()
-        except Exception as exc:
-            log.debug(f"VideoQueue stop wait failed: {exc}")
-
-    pppp = get_pppp_service()
-    if pppp:
-        pppp.stop()
-        try:
-            pppp.await_stopped()
-        except Exception as exc:
-            log.debug(f"PPPPService stop wait failed: {exc}")
-        try:
-            for name in _pppp_service_candidates():
-                if getattr(app.svc, "svcs", None) and name in app.svc.svcs:
-                    app.svc.unregister(name)
-                    break
-        except Exception as exc:
-            log.debug(f"PPPPService unregister failed: {exc}")
 
 
 def dev_mode_enabled():

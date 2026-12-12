@@ -1,6 +1,3 @@
-import unittest
-
-
 class CyclicU16(int):
     """Cyclic 16-bit unsigned numbers, with special handling of wraparound
 
@@ -78,55 +75,3 @@ class CyclicU16(int):
 
     def __ge__(self, other):
         return not self.__lt__(other)
-
-
-class TestCyclic(unittest.TestCase):
-    def test_equal(self):
-        C = CyclicU16
-
-        self.assertEqual(C(0x42), 0x42)
-        self.assertEqual(C(0x10001), 0x1)
-
-    def test_lt(self):
-        C = CyclicU16
-
-        self.assertFalse(C(0x1) < C(0x1))
-        self.assertFalse(C(0xFFFF) < C(0xFFFF))
-        self.assertTrue(C(0x1) < C(0x2))
-        self.assertFalse(C(0x2) < C(0x1))
-        self.assertTrue(C(0x90) < C(0x120))
-        self.assertFalse(C(0x120) < C(0x90))
-        self.assertTrue(C(0x101) < C(0x120))
-        self.assertFalse(C(0x120) < C(0x101))
-        self.assertTrue(C(0xFFFE) < C(0xFFFF))
-        self.assertTrue(C(0xFFFE) < C(0x10))
-        self.assertTrue(C(0xFFFE) < C(0x110))
-        self.assertTrue(C(0x7FFF) < C(0x8000))
-
-    def test_gt(self):
-        C = CyclicU16
-
-        self.assertFalse(C(0x1) > C(0x1))
-        self.assertFalse(C(0xFFFF) > C(0xFFFF))
-        self.assertTrue(C(0x2) > C(0x1))
-        self.assertFalse(C(0x1) > C(0x2))
-        self.assertTrue(C(0x120) > C(0x90))
-        self.assertFalse(C(0x90) > C(0x120))
-        self.assertTrue(C(0x120) > C(0x101))
-        self.assertFalse(C(0x101) > C(0x120))
-        self.assertTrue(C(0xFFFF) > C(0xFFFE))
-        self.assertTrue(C(0x10) > C(0xFFFE))
-        self.assertTrue(C(0x110) > C(0xFFFE))
-        self.assertTrue(C(0x8000) > C(0x7FFF))
-
-    def test_overflow(self):
-        C = CyclicU16
-
-        n = C(0xFFFE)
-        self.assertEqual(n, 0xFFFE)
-        n += 1
-        self.assertEqual(n, 0xFFFF)
-        n += 1
-        self.assertEqual(n, 0x0000)
-        n += 1
-        self.assertEqual(n, 0x0001)

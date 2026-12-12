@@ -28,7 +28,6 @@ from libflagship.pppp import (
     PktLanSearch,
     PktP2pRdy,
     PktP2pRdyAck,
-    PktSessionReady,
     Type,
     Xzyh,
 )
@@ -556,22 +555,10 @@ class AnkerPPPPBaseApi(Thread):
             raise ConnectionResetError
 
         elif msg.type == Type.REPORT_SESSION_READY:
-            pkt = PktSessionReady(  # noqa: F841 -- kept as the reference reply; sending it stays disabled
-                duid=self.duid,
-                handle=-3,
-                max_handles=5,
-                active_handles=1,
-                startup_ticks=0,
-                b1=1,
-                b2=0,
-                b3=1,
-                b4=0,
-                addr_local=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
-                addr_wan=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
-                addr_relay=Host(afam=AF_INET, addr="0.0.0.0", port=0),  # noqa: S104 -- address field of a packet, nothing binds
-            )
-
-            # self.send(pkt)
+            # Deliberately not answered. A PktSessionReady reply (duid=self.duid, handle=-3,
+            # max_handles=5, active_handles=1, startup_ticks=0, b1..b4 = 1, 0, 1, 0, all three
+            # addresses 0.0.0.0:0) used to be built here but was never sent (QUAL-13).
+            pass
 
         elif msg.type == Type.ALIVE:
             self.send(PktAliveAck())
