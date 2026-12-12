@@ -39,7 +39,7 @@ protocol library (PPPP, MQTT, HTTP) it is built on, in the same repository.
 | **Install** | `pip install -r requirements.txt` (clone with `--recursive`; `transwarp/` is a submodule) |
 | **Run** | `./ankerctl.py webserver run` -> http://localhost:4470 · `./ankerctl.py --help` |
 | **Test** | `make check` (compileall + pytest) — the gate CI runs. `python -m pytest -q` for tests alone; `make coverage` for the CI coverage floor |
-| **Regenerate** | `make diff` to preview, `make update` to write (see Build System below) |
+| **Regenerate** | `make diff` to preview, `make update` to write (see Build System below); `make env-docs` after changing `cli/env_registry.py` |
 | **Lint** | `make lint` (`ruff check .` + `ruff format --check .`, ruff pinned in `requirements-dev.txt`) — blocking in CI. Deliberate exceptions take `# noqa: CODE -- reason` |
 
 ### Fork lineage
@@ -91,7 +91,7 @@ The project follows a three-tier architecture:
 ## Reference docs (read when the task touches the topic; not imported)
 
 - `docs/agents/development.md` — Makefile/codegen commands, run and install commands, full CLI reference, smoke tests, coding style (Python/JS), testing guidelines and example scripts.
-- `docs/agents/configuration.md` — config storage paths, sensitive data, every environment variable (server, security, feature flags, Apprise, history, timelapse, Home Assistant, filament service), Docker build/networking/volumes/health check.
+- `docs/agents/configuration.md` — config storage paths, sensitive data, every environment variable (generated from `cli/env_registry.py`, the one list of them; a variable the code reads but the registry lacks fails `tests/test_env_registry.py`), Docker build/networking/volumes/health check.
 - `docs/agents/web-api-and-services.md` — Web API auth rules and protected GET paths, multi-printer routing, per-printer service instances, MqttQueue/PPPP/Video/FileTransfer/History/Timelapse/HA/Filament service notes, Service and ServiceManager framework.
 - `docs/agents/patterns-and-tasks.md` — Click/env/MQTT/GCode-dump/PPPP/WebSocket/logging idioms, MQTT message flow, protocol quick reference (topics, command and notification types), how to add CLI commands, MQTT types, web routes, services, debug endpoints, protocol definitions.
 - `docs/agents/cloud-issued-credentials.md` — every `default.json` field, which cloud call issues it, and which LAN features need it (MQTT key, PPPP DUID/key, IP, SN) versus cloud-only fields.
