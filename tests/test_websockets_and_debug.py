@@ -106,14 +106,16 @@ def _install_app_state(module, **values):
     ]
     old_values = {key: app.config.get(key) for key in keys}
     old_svc = app.svc
-    app.config.update({
-        "config": FakeConfigManager(_base_config()),
-        "api_key": None,
-        "login": True,
-        "printer_index": 0,
-        "video_supported": True,
-        "unsupported_device": False,
-    })
+    app.config.update(
+        {
+            "config": FakeConfigManager(_base_config()),
+            "api_key": None,
+            "login": True,
+            "printer_index": 0,
+            "video_supported": True,
+            "unsupported_device": False,
+        }
+    )
     for key, value in values.items():
         if key == "svc":
             app.svc = value
@@ -178,13 +180,15 @@ def test_video_websocket_toggles_streaming_and_ctrl_dispatches_commands():
         video_sock = FakeSock()
         _ws_handler(web_module, "video")(video_sock)
 
-        ctrl_sock = FakeSock(receives=[
-            json.dumps({"light": True}),
-            json.dumps({"video_profile": "smooth"}),
-            json.dumps({"quality": 2}),
-            json.dumps({"video_enabled": False}),
-            None,
-        ])
+        ctrl_sock = FakeSock(
+            receives=[
+                json.dumps({"light": True}),
+                json.dumps({"video_profile": "smooth"}),
+                json.dumps({"quality": 2}),
+                json.dumps({"video_enabled": False}),
+                None,
+            ]
+        )
         _ws_handler(web_module, "ctrl")(ctrl_sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
@@ -225,10 +229,12 @@ def test_ctrl_light_prefers_videoqueue_light_path_when_available():
     old_values, old_svc = _install_app_state(web_module, svc=services)
 
     try:
-        ctrl_sock = FakeSock(receives=[
-            json.dumps({"light": True}),
-            None,
-        ])
+        ctrl_sock = FakeSock(
+            receives=[
+                json.dumps({"light": True}),
+                None,
+            ]
+        )
         _ws_handler(web_module, "ctrl")(ctrl_sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
@@ -256,17 +262,17 @@ def test_ctrl_light_uses_active_pppp_without_videoqueue():
     old_values, old_svc = _install_app_state(web_module, svc=services)
 
     try:
-        ctrl_sock = FakeSock(receives=[
-            json.dumps({"light": True}),
-            None,
-        ])
+        ctrl_sock = FakeSock(
+            receives=[
+                json.dumps({"light": True}),
+                None,
+            ]
+        )
         _ws_handler(web_module, "ctrl")(ctrl_sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
 
-    assert light_calls == [
-        (web_module.P2PSubCmdType.LIGHT_STATE_SWITCH, {"data": {"open": True}})
-    ]
+    assert light_calls == [(web_module.P2PSubCmdType.LIGHT_STATE_SWITCH, {"data": {"open": True}})]
 
 
 def test_ctrl_survives_unexpected_error_and_keeps_processing():
@@ -282,11 +288,13 @@ def test_ctrl_survives_unexpected_error_and_keeps_processing():
     old_values, old_svc = _install_app_state(web_module, svc=services)
 
     try:
-        ctrl_sock = FakeSock(receives=[
-            RuntimeError("boom"),
-            json.dumps({"light": True}),
-            None,
-        ])
+        ctrl_sock = FakeSock(
+            receives=[
+                RuntimeError("boom"),
+                json.dumps({"light": True}),
+                None,
+            ]
+        )
         _ws_handler(web_module, "ctrl")(ctrl_sock)
     finally:
         _restore_app_state(web_module, old_values, old_svc)
@@ -374,8 +382,11 @@ def test_ws_video_uses_requested_printer_camera_support_not_active_printer():
         refs={web_module.video_service_name(1): 0},
     )
     old_values, old_svc = _install_app_state(
-        web_module, svc=services, config=FakeConfigManager(cfg),
-        printer_index=0, video_supported=False,
+        web_module,
+        svc=services,
+        config=FakeConfigManager(cfg),
+        printer_index=0,
+        video_supported=False,
     )
     try:
         with web_module.app.test_request_context("/ws/video?printer_index=1"):
@@ -401,8 +412,11 @@ def test_ws_mqtt_uses_requested_printer_unsupported_status_not_active_printer():
         svcs={web_module.mqtt_service_name(1): SimpleNamespace(name="mqtt-1")},
     )
     old_values, old_svc = _install_app_state(
-        web_module, svc=services, config=FakeConfigManager(cfg),
-        printer_index=0, unsupported_device=True,
+        web_module,
+        svc=services,
+        config=FakeConfigManager(cfg),
+        printer_index=0,
+        unsupported_device=True,
     )
     try:
         with web_module.app.test_request_context("/ws/mqtt?printer_index=1"):
@@ -555,24 +569,12 @@ def test_pppp_probe_helper_skips_when_services_are_already_recovering(monkeypatc
     assert calls == []
 
 
-
-
-
-
-
-
-
-
-
-
 def test_ws_ctrl_rejects_without_api_key():
     """WebSocket handlers must reject unauthenticated connections when
     an API key is configured, sending {"error": "unauthorized"} before closing."""
     sock = FakeSock()
     services = FakeServices()
-    old_values, old_svc = _install_app_state(
-        web_module, svc=services, api_key=API_KEY
-    )
+    old_values, old_svc = _install_app_state(web_module, svc=services, api_key=API_KEY)
 
     try:
         with web_module.app.test_request_context():
@@ -599,13 +601,12 @@ def test_ws_ctrl_allows_with_session():
         svcs={"videoqueue": vq},
         borrowed={"videoqueue": vq},
     )
-    old_values, old_svc = _install_app_state(
-        web_module, svc=services, api_key=API_KEY
-    )
+    old_values, old_svc = _install_app_state(web_module, svc=services, api_key=API_KEY)
 
     try:
         with web_module.app.test_request_context():
             from flask import session as flask_session
+
             flask_session["authenticated"] = True
             flask_session["api_key_fp"] = web_module._api_key_fingerprint(API_KEY)
             _ws_handler(web_module, "ctrl")(sock)
@@ -629,9 +630,7 @@ def test_all_ws_routes_reject_without_api_key():
     across all five ws routes, not just /ws/ctrl.
     """
     services = FakeServices()
-    old_values, old_svc = _install_app_state(
-        web_module, svc=services, api_key=API_KEY
-    )
+    old_values, old_svc = _install_app_state(web_module, svc=services, api_key=API_KEY)
 
     try:
         with web_module.app.test_request_context():
@@ -640,7 +639,9 @@ def test_all_ws_routes_reject_without_api_key():
                 _ws_handler(web_module, name)(sock)
                 assert len(sock.sent) == 1, f"ws route '{name}' sent {len(sock.sent)} messages, expected 1 rejection"
                 msg = json.loads(sock.sent[0])
-                assert msg == {"error": "unauthorized"}, f"ws route '{name}' did not reject an unauthenticated connection"
+                assert msg == {"error": "unauthorized"}, (
+                    f"ws route '{name}' did not reject an unauthenticated connection"
+                )
     finally:
         _restore_app_state(web_module, old_values, old_svc)
 
@@ -700,7 +701,7 @@ def test_pppp_probe_interval_steady_state():
 
 
 def test_pppp_probe_interval_exponential_backoff():
-    assert _pppp_probe_interval(13) == 120.0   # 1 doubling
-    assert _pppp_probe_interval(23) == 240.0   # 2 doublings
-    assert _pppp_probe_interval(33) == 300.0   # capped
+    assert _pppp_probe_interval(13) == 120.0  # 1 doubling
+    assert _pppp_probe_interval(23) == 240.0  # 2 doublings
+    assert _pppp_probe_interval(33) == 300.0  # capped
     assert _pppp_probe_interval(9999) == 300.0

@@ -17,15 +17,14 @@ def _is_type(obj, msgtype):
 
 
 class AnkerMQTTBaseClient:
-
     def __init__(self, printersn, mqtt, key, guid=None):
         self._mqtt = mqtt
         self._printersn = printersn
         self._key = key
-        self._mqtt.on_connect    = self._on_connect
+        self._mqtt.on_connect = self._on_connect
         self._mqtt.on_disconnect = self._on_disconnect
-        self._mqtt.on_message    = self._on_message
-        self._mqtt.on_publish    = self.on_publish
+        self._mqtt.on_message = self._on_message
+        self._mqtt.on_publish = self.on_publish
         self._queue = []
         self._guid = guid or str(uuid.uuid4())
         self._connected = False
@@ -34,7 +33,9 @@ class AnkerMQTTBaseClient:
     def _on_connect(self, client, userdata, flags, reason_code, properties=None):
         # reason_code is a paho ReasonCode: 0 is success, str() names the failure.
         if reason_code != 0:
-            raise IOError(f"could not connect: {reason_code} (reason code {getattr(reason_code, 'value', reason_code)})")
+            raise IOError(
+                f"could not connect: {reason_code} (reason code {getattr(reason_code, 'value', reason_code)})"
+            )
         mqtt = self._mqtt
         mqtt.subscribe(f"/phone/maker/{self.sn}/notice")
         mqtt.subscribe(f"/phone/maker/{self.sn}/command/reply")
@@ -59,7 +60,7 @@ class AnkerMQTTBaseClient:
         try:
             pkt, tail = MqttMsg.parse(msg.payload, key=self._key)
         except Exception as E:
-            hexStr =' '.join([f'0x{byte:02x}' for byte in msg.payload])
+            hexStr = " ".join([f"0x{byte:02x}" for byte in msg.payload])
             log.error(f"Failed to decode mqtt message\n Exception: {E}\n Message : {hexStr}")
             return
 
@@ -137,17 +138,17 @@ class AnkerMQTTBaseClient:
     @staticmethod
     def make_mqtt_pkt(guid, data, packet_type=MqttPktType.Single, packet_num=0):
         return MqttMsg(
-            size=0, # fixed by .pack()
+            size=0,  # fixed by .pack()
             m3=5,
             m4=1,
             m5=2,
             m6=5,
-            m7=ord('F'),
+            m7=ord("F"),
             packet_type=packet_type,
             packet_num=packet_num,
             time=0,
             device_guid=guid,
-            padding=b'\x00' * 11,
+            padding=b"\x00" * 11,
             data=data,
         )
 

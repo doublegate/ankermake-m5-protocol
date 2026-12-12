@@ -39,13 +39,26 @@ def test_generated_files_match_specification(tmp_path):
         out = tmp_path / out_dir
         out.mkdir()
         result = subprocess.run(
-            [sys.executable, "-m", "transwarp",
-             "-D", "specification", "-I", template_dir, "-L", "templates/lib",
-             "-O", str(out), "-u"],
-            cwd=ROOT, env=env, capture_output=True, text=True,
+            [
+                sys.executable,
+                "-m",
+                "transwarp",
+                "-D",
+                "specification",
+                "-I",
+                template_dir,
+                "-L",
+                "templates/lib",
+                "-O",
+                str(out),
+                "-u",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
         )
-        assert result.returncode == 0 and "[E]" not in result.stdout + result.stderr, \
-            result.stdout + result.stderr
+        assert result.returncode == 0 and "[E]" not in result.stdout + result.stderr, result.stdout + result.stderr
         for name in names:
             generated = (out / name).read_bytes()
             committed = (ROOT / out_dir / name).read_bytes()
