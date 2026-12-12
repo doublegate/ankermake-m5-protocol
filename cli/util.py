@@ -296,49 +296,66 @@ def _find_time_patch(lines):
     ``; total layer number: N``; ``;LAYER_COUNT:N`` is then added unless a ``;LAYER_COUNT:``
     line already appears before the first ``G28``.
     """
-    g28_offset = None
-    seconds = None
-    m73_seconds = None
-    in_header = True
-    layers = None
-    has_layer_count = False
+    scan = _TimePatchScan()
     for locator, line in lines:
         stripped = line.strip().upper()
         if stripped.startswith(";TIME:"):
             return None
-        if g28_offset is None:
-            if stripped.startswith(";LAYER_COUNT:"):
-                has_layer_count = True
-            if in_header and stripped and not stripped.startswith(";"):
-                in_header = False
-            if in_header and layers is None:
-                m = _LAYER_COUNT_PATTERNS[1].match(line.strip())
-                if m and int(m.group(1)) > 0:
-                    layers = int(m.group(1))
-            if stripped.startswith("G28"):
-                g28_offset = _line_offset(locator)
-        if seconds is None:
+        if scan.g28_offset is None:
+            scan.scan_before_g28(locator, line, stripped)
+        scan.scan_estimate(line, stripped)
+        if scan.g28_offset is not None and scan.seconds is not None:
+            break
+    return scan.patch()
+
+
+class _TimePatchScan:
+    """What ``_find_time_patch`` has seen so far (split out of it for T-07.6-02)."""
+
+    def __init__(self) -> None:
+        self.g28_offset: int | None = None
+        self.seconds: int | None = None
+        self.m73_seconds: int | None = None
+        self.in_header = True
+        self.layers: int | None = None
+        self.has_layer_count = False
+
+    def scan_before_g28(self, locator, line: str, stripped: str) -> None:
+        """A line before the first ``G28``: the header's layer count, an existing
+        ``;LAYER_COUNT:`` and the ``G28`` itself."""
+        if stripped.startswith(";LAYER_COUNT:"):
+            self.has_layer_count = True
+        if self.in_header and stripped and not stripped.startswith(";"):
+            self.in_header = False
+        if self.in_header and self.layers is None:
+            m = _LAYER_COUNT_PATTERNS[1].match(line.strip())
+            if m and int(m.group(1)) > 0:
+                self.layers = int(m.group(1))
+        if stripped.startswith("G28"):
+            self.g28_offset = _line_offset(locator)
+
+    def scan_estimate(self, line: str, stripped: str) -> None:
+        """The first slicer time estimate, and the first ``M73 P0 R<minutes>``."""
+        if self.seconds is None:
             m = _TIME_PATTERN.search(line)
             if m:
-                seconds = _parse_time_seconds(m.group(1))
-        if m73_seconds is None and stripped.startswith("M73"):
+                self.seconds = _parse_time_seconds(m.group(1))
+        if self.m73_seconds is None and stripped.startswith("M73"):
             m = _M73_START_PATTERN.match(stripped)
             if m and int(m.group(1)) > 0:
-                m73_seconds = int(m.group(1)) * 60
-        if g28_offset is not None and seconds is not None:
-            break
-    if seconds is None:
-        seconds = m73_seconds
-    if has_layer_count:
-        layers = None
-    if g28_offset is None or (seconds is None and layers is None):
-        return None
-    marker = ""
-    if seconds is not None:
-        marker += f";TIME:{seconds}\n"
-    if layers is not None:
-        marker += f";LAYER_COUNT:{layers}\n"
-    return g28_offset, marker.encode("utf-8")
+                self.m73_seconds = int(m.group(1)) * 60
+
+    def patch(self) -> tuple[int, bytes] | None:
+        seconds = self.seconds if self.seconds is not None else self.m73_seconds
+        layers = None if self.has_layer_count else self.layers
+        if self.g28_offset is None or (seconds is None and layers is None):
+            return None
+        marker = ""
+        if seconds is not None:
+            marker += f";TIME:{seconds}\n"
+        if layers is not None:
+            marker += f";LAYER_COUNT:{layers}\n"
+        return self.g28_offset, marker.encode("utf-8")
 
 
 def patch_gcode_time(data: bytes | bytearray) -> bytes | bytearray:
