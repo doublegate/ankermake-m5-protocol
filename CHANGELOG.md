@@ -13,13 +13,33 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-11
+
+**1.15.0, the performance release** (OctoPrint-RPi phase 5). It contains everything in
+1.15.0-rc.1 (below) and 1.14.0, plus the footer change in this section.
+
+- PPPP packet handling costs half the CPU, and a stalled transfer no longer sends a burst of
+  retransmissions when it recovers (on the Pi 3B: 510 → 250 µs of CPU per 720p packet; a 50 MiB
+  backlog drains in 3.7 s instead of 16.3 s, with 51,200 packets on the wire instead of 793,984).
+- Print history pages take constant time (schema version 3, migrated automatically; 64 → 6.3 ms
+  for page 3 of 5,000 rows on the Pi), and settings requests no longer read the configuration.
+- One camera transcode per stream for every viewer; timelapse assembly with x264 `veryfast` on
+  2 threads, configurable.
+- The page waits out a reconnect back-off (`Retry-After`), and a failed slicer upload releases
+  its memory at once.
+
+Released on the Pi 3B benchmarks and the 1.14.0 print day: the maintainer waived the printer-on
+staging run for this release, so the printer-on comparison with 1.14.0 (camera CPU, timelapse
+assembly, SD writes) is still to be measured.
+
 ### Changed
 
-- **The web footer shows the release.** It reads "ankerctl v1.15.0-rc.1 — Copyright ©2026 —
-  DoubleGate" (the version spelled as the release tag), with "ankerctl" linking to this
-  repository, above the credit to the original Ankermgmt team. The version lives in
-  `cli/version.py` as well as `pyproject.toml`, because the Docker image and the native bundles do
-  not ship `pyproject.toml`; a test fails if the two disagree.
+- **The web footer shows the release.** It reads "ankerctl v1.15.0 — Copyright ©2026 —
+  DoubleGate" (the version spelled as the release tag: a release candidate shows as
+  `v1.15.0-rc.1`), with "ankerctl" linking to this repository, above the credit to the original
+  Ankermgmt team. The version lives in `cli/version.py` as well as `pyproject.toml`, because the
+  Docker image and the native bundles do not ship `pyproject.toml`; a test fails if the two
+  disagree.
 
 ## [1.15.0-rc.1] - 2026-12-09
 
