@@ -1,7 +1,7 @@
 import functools
 import hashlib
 import json
-import logging as log
+import logging
 import socket
 import time
 from typing import ClassVar
@@ -9,6 +9,8 @@ from typing import ClassVar
 import requests
 
 from libflagship.megajank import ecdh_encrypt_login_password
+
+log = logging.getLogger(__name__)
 
 
 class APIError(Exception):
@@ -70,7 +72,7 @@ def unwrap_api(func):
                 raise APIError(f"API returned a non-JSON response: {exc}") from exc
             if not isinstance(jsn, dict) or "code" not in jsn:
                 raise APIError("API returned an unexpected response shape")
-            if log.getLogger().isEnabledFor(log.DEBUG):
+            if log.isEnabledFor(logging.DEBUG):
                 log.debug(f"JSON result: {json.dumps(_redact_sensitive(jsn), indent=4)}")
             if jsn["code"] == 0:
                 data = jsn.get("data")

@@ -1,5 +1,5 @@
 import json
-import logging as log
+import logging
 import os
 from dataclasses import MISSING, dataclass, field
 from datetime import datetime
@@ -8,6 +8,8 @@ from platformdirs import PlatformDirs
 
 from cli.env import env_float, env_int
 from libflagship.util import enhex, unhex
+
+log = logging.getLogger(__name__)
 
 DEFAULT_UPLOAD_RATE_MBPS = 10
 UPLOAD_RATE_MBPS_CHOICES = (5, 10, 25, 50, 100)

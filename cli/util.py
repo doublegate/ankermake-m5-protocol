@@ -1,7 +1,7 @@
 import base64
 import contextlib
 import json
-import logging as log
+import logging
 import os
 import re
 import sys
@@ -10,6 +10,8 @@ import time
 import click
 
 from cli.model import DEFAULT_UPLOAD_RATE_MBPS, UPLOAD_RATE_MBPS_CHOICES
+
+log = logging.getLogger(__name__)
 
 
 def require_python_version(major, minor):

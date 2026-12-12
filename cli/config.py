@@ -1,7 +1,7 @@
 import contextlib
 import copy
 import json
-import logging as log
+import logging
 import os
 import re
 import tempfile
@@ -34,6 +34,8 @@ from .model import (
     merge_dict_defaults,
     printer_model_name,
 )
+
+log = logging.getLogger(__name__)
 
 
 class BaseConfigManager:

@@ -29,7 +29,6 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "LOG", "BLE"]
 # Deliberate patterns in this code base, not defects:
 ignore = [
     "BLE001",  # service loops and request handlers catch everything so one failure cannot kill them
-    "LOG015",  # modules log through `import logging as log`; cli.logfmt configures the root logger
 ]
 
 [tool.ruff.lint.per-file-ignores]
