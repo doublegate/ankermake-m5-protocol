@@ -1,4 +1,5 @@
 // Timelapse and Snapshots tabs: videos, snapshot collections and timelapse controls.
+import { apiFetch } from "../core/http.js";
 import { withActivePrinterQuery } from "../core/printer.js";
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatSize, whenVisible } from "../core/util.js";
@@ -257,9 +258,8 @@ function renderTimelapseSnapshots() {
 }
 
 export function loadTimelapseSnapshots() {
-    return fetch(withActivePrinterQuery("/api/timelapse-snapshots"))
-        .then((r) => r.json())
-        .then((data) => {
+    return apiFetch(withActivePrinterQuery("/api/timelapse-snapshots"), { strict: "always" })
+        .then(({ data }) => {
             _timelapseSnapshotCollections = Array.isArray(data.collections) ? data.collections : [];
             renderTimelapseSnapshots();
         })
@@ -353,12 +353,11 @@ function updateTimelapseSelectionUi() {
 }
 
 async function deleteTimelapseFile(file) {
-    const resp = await fetch(withActivePrinterQuery(`/api/timelapse/${encodeURIComponent(file)}`), {
+    const { data, error } = await apiFetch(withActivePrinterQuery(`/api/timelapse/${encodeURIComponent(file)}`), {
         method: "DELETE",
     });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+    if (error) {
+        throw new Error(error);
     }
     selectedTimelapseFiles.delete(file);
     const videoEl = document.getElementById("timelapse-player");
@@ -369,9 +368,8 @@ async function deleteTimelapseFile(file) {
 }
 
 function loadTimelapses() {
-    fetch(withActivePrinterQuery("/api/timelapses"))
-        .then((r) => r.json())
-        .then((data) => {
+    apiFetch(withActivePrinterQuery("/api/timelapses"), { strict: "always" })
+        .then(({ data }) => {
             const banner = document.getElementById("timelapse-disabled-banner");
             const list = document.getElementById("timelapse-list");
             const videoEl = document.getElementById("timelapse-player");
@@ -623,10 +621,9 @@ export function init() {
         if (!confirm(confirmMessage)) return;
         btn.prop("disabled", true);
         try {
-            const resp = await fetch(requestUrl, { method: "DELETE" });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) {
-                throw new Error(data.error || `HTTP ${resp.status}`);
+            const { error } = await apiFetch(requestUrl, { method: "DELETE" });
+            if (error) {
+                throw new Error(error);
             }
             flash_message(successMessage, "success", 4000);
             await loadTimelapseSnapshots();

@@ -46,7 +46,12 @@ def test_ui_never_reports_http_errors_with_status_text():
     assert "resp.statusText" not in js
     assert "HTTP Error ${" not in js
     assert "function httpErrorMessage(resp, data)" in js
-    assert js.count("httpErrorMessage(") >= 11  # the definition plus every converted call site
+    # Every request goes through apiFetch() (T-06.1-04, tests/test_frontend_http.py), whose
+    # `error` is httpErrorMessage(); the converted call sites show that instead of rolling their own.
+    http = source("core/http.js")
+    assert "error: resp.ok ? null : httpErrorMessage(resp, data)" in http
+    assert js.count("throw new Error(error);") >= 15
+    assert "data.error || `HTTP ${resp.status}`" not in js
     for line in js.splitlines():
         if '"Unknown error"' in line:
             assert "resp.status" in line, line.strip()

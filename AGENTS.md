@@ -75,10 +75,10 @@ The project follows a three-tier architecture:
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
 | `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
 | `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
-| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `web/lib/service.py` the service framework |
+| `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
-| `static/js/` | Web UI JavaScript: ES modules, no build step — `main.js` (entry, loaded with `<script type="module">`), `core/` (shared helpers, `AutoWebSocket`, printer selection), `tabs/` (one module per tab) |
+| `static/js/` | Web UI JavaScript: ES modules, no build step — `main.js` (entry, loaded with `<script type="module">`), `core/` (shared helpers, `apiFetch()` in `http.js`, `AutoWebSocket`, printer selection), `tabs/` (one module per tab) |
 | `templates/` | transwarp codegen templates — nothing to do with Flask |
 | `specification/` | `.stf` protocol specs, the codegen input |
 | `tests/` | pytest suite, ~110 modules (see `docs/agents/development.md` for coverage) |
@@ -149,7 +149,9 @@ Things that have actually cost time here. Most are not visible from the code.
   ready. Keep it that way: the tests import the modules in node (`tests/_frontend_js.py`), and
   `script-src 'self'` forbids inline scripts. An imported binding is read-only, so state that
   another module changes needs a setter in its owning module (see
-  `setExternalCameraPreviewFlag`).
+  `setExternalCameraPreviewFlag`). Requests go through `apiFetch()` (`core/http.js`), not
+  `fetch()`: it encodes JSON bodies and returns `{ resp, data, error }` with the server's error
+  message; a test fails on any other `fetch(` call.
 
 - **Four files are generated, not hand-written:** `libflagship/pppp.py`, `libflagship/mqtt.py`,
   `libflagship/amtypes.py` and `static/libflagship.js`. Edit `specification/*.stf` or the
@@ -167,7 +169,9 @@ Things that have actually cost time here. Most are not visible from the code.
   `web/service/` are what actually touch printers. Websocket routes only pump their queues.
 
 - **`PrintHistory` and `FilamentStore` share one SQLite connection across threads; `_connect()` holds the lock.**
-  The connection is opened with `check_same_thread=False`, so two threads inside one implicit
+  Both inherit the connection plumbing (WAL, locked `_connect()`, `close()`, corruption
+  quarantine, `reinit_schema()`, degraded in-memory mode) from `SqliteStore` in
+  `web/lib/sqlite_store.py` (QUAL-04); change it there, never in one store only. The connection is opened with `check_same_thread=False`, so two threads inside one implicit
   transaction corrupt it (`cannot start a transaction within a transaction`,
   `cannot commit - no transaction is active`). This was the long-standing
   `tests/test_print_history.py` flake: tests called `_connect()` directly while the
