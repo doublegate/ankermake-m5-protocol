@@ -449,6 +449,13 @@ def read_archive(
         raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
     if is_encrypted(blob):
         blob = decrypt(blob, passphrase)
+    members = _unpack_members(blob)
+    _check_manifest(members, require_config)
+    return members
+
+
+def _unpack_members(blob: bytes) -> dict[str, bytes]:
+    """The archive's members, read by exact known name within MAX_UNPACKED_BYTES."""
     allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS}
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
@@ -477,7 +484,11 @@ def read_archive(
                 members[info.filename] = data
     except _ZIP_ERRORS as err:
         raise BackupError(f"Not an ankerctl backup or damaged ({type(err).__name__})") from None
+    return members
 
+
+def _check_manifest(members: dict[str, bytes], require_config: bool) -> None:
+    """Remove the manifest from ``members`` and check the rest against it."""
     try:
         manifest = json.loads(members.pop(MANIFEST_MEMBER))
         files = manifest["files"]
@@ -493,7 +504,6 @@ def read_archive(
     for name, data in members.items():
         if hashlib.sha256(data).hexdigest() != files[name]:
             raise BackupError(f"{name} in the backup is damaged (checksum mismatch)")
-    return members
 
 
 def _config_is_well_formed(cfg):
