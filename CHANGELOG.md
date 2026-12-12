@@ -13,6 +13,76 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-12
+
+**1.17.0, the operations and deployment release** (OctoPrint-RPi phase 7). 1.16.0 cleaned up how
+the code is built; this release is about how ankerctl runs, day after day, on a small machine
+such as the Raspberry Pi 3B it is deployed on:
+
+- **A production web server with a clean shutdown.** `webserver run` serves with gunicorn (one
+  process, one worker with 32 request threads) wherever gunicorn is installed, instead of Flask's
+  development server; websockets and camera streams work as before. `SIGTERM` (`systemctl stop`,
+  `docker stop`) now stops every service in order, the printer's PPPP session last, within 10 s,
+  where it used to kill the process outright. `--server werkzeug` keeps the old server.
+- **A shipped systemd unit** (`packaging/linux/`) with a graceful stop, memory and CPU limits
+  sized from Raspberry Pi 3B measurements (`MemoryHigh=448M`, `MemoryMax=640M`,
+  `CPUQuota=300%`, `TasksMax=256`), sandboxing and a logrotate configuration.
+- **Bounded disk use.** Log files rotate themselves by size, and optional quotas cap the G-code
+  archive and timelapse storage; a free-space floor (`ANKERCTL_MIN_FREE_MB`) now also stops
+  timelapse frames and snapshots. Quotas are off by default, so an upgrade deletes nothing.
+- **Health and metrics endpoints.** `GET /api/health/details` (JSON readiness) and `GET /metrics`
+  (Prometheus text format) report services, each printer's MQTT link, print progress,
+  temperatures, disk, memory and uptime, behind the API key, naming printers by index only.
+- **Hash-verified installs and a non-root container.** `requirements.lock` carries sha256 hashes
+  for PyPI and the piwheels wheels a 32-bit Pi installs, and every install path uses
+  `pip install --require-hashes`. The Docker image starts as the `ankerctl` user; root is only a
+  fallback for volumes owned by someone else (see the migration note under Security).
+- **A least-privilege Home Assistant app** for the Supervisor's 2026 apps platform: no
+  `full_access`, no extra capabilities, discovery on host networking without the deprecated
+  multicast plugin, and a Dockerfile that sets the labels the retired builder used to add.
+- **A release pipeline that checks itself.** A tag publishes only when it names
+  `pyproject.toml`'s version and is on `main`, and only after tests on Python 3.13-3.15, ruff,
+  mypy, the coverage floor and the lock check pass on it. Source archives hold exactly the
+  tracked files, a `linux-arm64` bundle joins the native bundles, and every bundle is
+  smoke-tested by starting its web server.
+- **The 1.16 follow-ups:** a cyclomatic-complexity ceiling (ruff `C901`, 20) with every grade-D
+  function split, type checking over all routes and the CLI, the PPPP worker split without a
+  measurable cost, and fixes for two crashes on a configuration without an account.
+
+A few defaults and answers change; they are listed under Changed and are worth reading before an
+upgrade: `webserver run` now picks gunicorn, boolean variables accept `1`/`yes`/`on`,
+`ANKERCTL_DEV_MODE=1` enables the Debug tab, an upload without a file name gets a 400, and the
+container starts as `ankerctl` (bind mounts owned by another user need a `chown` or one start as
+root).
+
+### Security
+
+- **The container starts as the `ankerctl` user** (T-07.3-06, SEC-15 residual): the image has
+  `USER ankerctl` and creates its data directories owned by it, and the compose files drop every
+  capability. Root is only a fallback for volumes owned by another UID: started as root, the
+  entrypoint gives them to `ankerctl` (only entries it does not own yet, no more `chown -R` on
+  every start) and drops to it with `gosu`; started as `ankerctl` on such a volume, it stops
+  with instructions. **Migration:** named volumes from the compose files need nothing; a bind
+  mount owned by another user needs `chown` on the host or one start with `user: "0:0"` (see
+  `documentation/install-from-docker.md`).
+- **Hash-verified installs** (T-07.3-05, SEC-15 residual): `requirements.lock` now carries the
+  sha256 of every file PyPI has for each locked version plus the piwheels wheels a 32-bit
+  Raspberry Pi installs (`scripts/lock_hashes.py`, run by `make lock` and `make lock-check`), and
+  CI, the release workflow, the armv7 job and the Docker build install it with
+  `pip install --require-hashes`. Install from a checkout the same way:
+  `pip install --require-hashes -r requirements.lock`.
+- **Home Assistant app (add-on) with least privilege** (T-07.3-03, OPS-14): no `full_access` and
+  no extra capabilities (it works under the Supervisor's reduced default set without `NET_RAW`,
+  `MKNOD`, `AUDIT_WRITE`, `SETFCAP`); discovery stays on host networking, independent of the
+  deprecated multicast plugin; `run.sh` changes ownership only where needed and leaves
+  `options.json` to root. Existing options and data are kept as they are.
+- The app's Dockerfile pins its default `BUILD_FROM` to the released version (not `:latest`)
+  and sets the `io.hass.*` labels the retired Home Assistant builder used to add (SEC-15
+  residual, part of T-07.3-05). CI builds the app image and smoke-tests both images.
+- **A warning when ankerctl is reachable without an API key** (T-07.3-02, OPS-12): listening on
+  anything but loopback (the Docker image's and the add-on's `0.0.0.0` included) with no API key
+  logs a startup warning. The defaults themselves change in 2.0.
+
 ### Added
 
 - **A production web server.** `webserver run` now serves with gunicorn (one process, one worker
@@ -46,20 +116,18 @@ point at that repository. 1.11.2 is the first release of this fork
   now `ANKERCTL_MIN_FREE_MB` and also stops timelapse frames, videos and saved snapshots, logged
   once until space recovers.
 
-### Fixed
-
-- A configuration without an account no longer raises `AttributeError`: `mqtt_open()` (the MQTT
-  CLI commands and the web services) says the configuration has no account, and the account part
-  of the configuration overview reads "(none)" (T-07.6-04).
-- **SIGTERM (`systemctl stop`, `docker stop` without the image's STOPSIGNAL) stops ankerctl
-  cleanly.** It used to kill the process outright, skipping the services' shutdown: the
-  printer's PPPP session was left to time out and MQTT and Home Assistant were not told. Now
-  SIGTERM and SIGINT stop every service (PPPP last) and close the filament store before exit,
-  with either server. The shutdown is bounded to 10 s in total; a service that does not stop by
-  then is named in the log instead of holding the process until it is killed (T-07.1-01, OPS-03).
-
 ### Changed
 
+- **`webserver run` uses gunicorn by default** where it is installed (Linux and macOS after
+  `pip install -r requirements.txt`); Windows and bundles without gunicorn keep the development
+  server, and `--server werkzeug` (`ANKERCTL_WEB_SERVER=werkzeug`) selects it anywhere. gunicorn
+  runs two processes and writes no access log (see Added and the ADR).
+- **Every boolean environment variable accepts the same words** (T-07.2-03, OPS-20):
+  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, any case. `on` used to read as false for
+  `TIMELAPSE_ENABLED`, `TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` (as a
+  default), `FILAMENT_ALLOW_LEGACY_SWAP` and `ANKERCTL_ENV_OVERRIDES_CONFIG`, and
+  `ANKERCTL_DEV_MODE` accepted only `true`: `ANKERCTL_DEV_MODE=1`, `yes` or `on` now enables the
+  Debug tab. An unknown word still reads as false for these flags and is logged.
 - Setting the Z-offset (`POST /api/printer/z-offset`, `.../nudge`) asks the printer for its
   status as soon as it starts waiting for the confirmation, not after a first half-second wait,
   so a printer that has already applied the offset is confirmed without that delay
@@ -69,34 +137,8 @@ point at that repository. 1.11.2 is the first release of this fork
   empty once sanitized) and a request without a `file` part with
   `400 {"error": "The upload has no file"}`. Before, the first was sent to the printer as a
   file with an empty name, and the second got werkzeug's HTML error page (T-07.6-05).
-
-- **The container starts as the `ankerctl` user** (T-07.3-06, SEC-15 residual): the image has
-  `USER ankerctl` and creates its data directories owned by it, and the compose files drop every
-  capability. Root is only a fallback for volumes owned by another UID: started as root, the
-  entrypoint gives them to `ankerctl` (only entries it does not own yet, no more `chown -R` on
-  every start) and drops to it with `gosu`; started as `ankerctl` on such a volume, it stops
-  with instructions. **Migration:** named volumes from the compose files need nothing; a bind
-  mount owned by another user needs `chown` on the host or one start with `user: "0:0"` (see
-  `documentation/install-from-docker.md`).
-- **A warning when ankerctl is reachable without an API key** (T-07.3-02, OPS-12): listening on
-  anything but loopback (the Docker image's and the add-on's `0.0.0.0` included) with no API key
-  logs a startup warning. The defaults themselves change in 2.0.
 - `docker-import.sh` streams the login file in as `ankerctl` and needs neither root nor
   `docker cp` in the container, nor a terminal.
-- **Home Assistant app (add-on) with least privilege** (T-07.3-03, OPS-14): no `full_access` and
-  no extra capabilities (it works under the Supervisor's reduced default set without `NET_RAW`,
-  `MKNOD`, `AUDIT_WRITE`, `SETFCAP`); discovery stays on host networking, independent of the
-  deprecated multicast plugin; `run.sh` changes ownership only where needed and leaves
-  `options.json` to root. Existing options and data are kept as they are.
-- The app's Dockerfile pins its default `BUILD_FROM` to the released version (not `:latest`)
-  and sets the `io.hass.*` labels the retired Home Assistant builder used to add (SEC-15
-  residual, part of T-07.3-05). CI builds the app image and smoke-tests both images.
-- **Hash-verified installs** (T-07.3-05, SEC-15 residual): `requirements.lock` now carries the
-  sha256 of every file PyPI has for each locked version plus the piwheels wheels a 32-bit
-  Raspberry Pi installs (`scripts/lock_hashes.py`, run by `make lock` and `make lock-check`), and
-  CI, the release workflow, the armv7 job and the Docker build install it with
-  `pip install --require-hashes`. Install from a checkout the same way:
-  `pip install --require-hashes -r requirements.lock`.
 - Releases (OPS-13, ARCH-04, OPS-23): a tag publishes only when it names `pyproject.toml`'s
   version and sits on `main` (a pre-release: `main` or `dev/**`), and only after the whole CI
   gate passes on it (tests on Python 3.13, 3.14 and 3.15, ruff, mypy, the coverage floor, the
@@ -111,18 +153,23 @@ point at that repository. 1.11.2 is the first release of this fork
   The bundles still do not include ffmpeg: install it separately for snapshots and timelapses.
 - The release workflow runs as a dry run (nothing pushed or released) on pull requests that
   change packaging, and by hand.
-
 - `.env.example` is regenerated from the environment-variable registry (`make env-docs`): it
   lists every variable the code reads, in English, without the unused `ANKERCTL_PRINT_CONTROLS`,
   and its test now requires the file to match the generator exactly.
-- **Every boolean environment variable accepts the same words** (T-07.2-03, OPS-20):
-  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, any case. `on` used to read as false for
-  `TIMELAPSE_ENABLED`, `TIMELAPSE_SAVE_PERSISTENT`, `HA_MQTT_ENABLED`, `HA_MQTT_TLS` (as a
-  default), `FILAMENT_ALLOW_LEGACY_SWAP` and `ANKERCTL_ENV_OVERRIDES_CONFIG`, and
-  `ANKERCTL_DEV_MODE` accepted only `true`: `ANKERCTL_DEV_MODE=1`, `yes` or `on` now enables the
-  Debug tab. An unknown word still reads as false for these flags and is logged.
 - The documentation of `APPRISE_SNAPSHOT_QUALITY` no longer offers `sd`, which was never
   accepted (it used `hd`); the values are `hd` and `fhd`.
+
+### Fixed
+
+- A configuration without an account no longer raises `AttributeError`: `mqtt_open()` (the MQTT
+  CLI commands and the web services) says the configuration has no account, and the account part
+  of the configuration overview reads "(none)" (T-07.6-04).
+- **SIGTERM (`systemctl stop`, `docker stop` without the image's STOPSIGNAL) stops ankerctl
+  cleanly.** It used to kill the process outright, skipping the services' shutdown: the
+  printer's PPPP session was left to time out and MQTT and Home Assistant were not told. Now
+  SIGTERM and SIGINT stop every service (PPPP last) and close the filament store before exit,
+  with either server. The shutdown is bounded to 10 s in total; a service that does not stop by
+  then is named in the log instead of holding the process until it is killed (T-07.1-01, OPS-03).
 
 ### Changed (internal)
 
