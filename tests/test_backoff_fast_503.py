@@ -7,6 +7,7 @@ every 10 s for the whole back-off.
 """
 
 import logging
+import threading
 import time
 from contextlib import contextmanager
 
@@ -79,9 +80,11 @@ def test_a_back_off_shorter_than_the_deadline_is_still_waited_out():
 
 
 def test_a_slow_start_is_waited_for_up_to_the_deadline():
+    release = threading.Event()
+
     class SlowStart(Service):
         def worker_start(self):
-            time.sleep(2.0)
+            release.wait(5.0)  # a start that is still going when the caller's deadline passes
 
     s = SlowStart()
     try:
@@ -92,6 +95,7 @@ def test_a_slow_start_is_waited_for_up_to_the_deadline():
         assert time.monotonic() - started >= 0.5
         assert info.value.retry_after is None
     finally:
+        release.set()  # shutdown no longer sits out the rest of a fixed two-second start
         s.shutdown()
         s.join(2.0)
 

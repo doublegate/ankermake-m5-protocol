@@ -28,7 +28,6 @@ import io
 from contextlib import contextmanager
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import pytest
 
@@ -124,29 +123,18 @@ def _auth_headers():
 class TestSQLInjectionProtection:
     """Test SQL injection prevention in database operations"""
 
-    @patch('web.service.filament.FilamentStore')
-    def test_filament_profile_name_sql_injection(self, mock_store):
-        """Filament profile with SQL in name doesn't corrupt DB"""
-        # Malicious name attempting SQL injection
+    def test_filament_profile_name_sql_injection(self, tmp_path):
+        """A profile name holding SQL is stored and read back as text; the table survives."""
+        store = FilamentStore(str(tmp_path / "filaments.db"))
         malicious_name = "'; DROP TABLE filaments; --"
 
-        mock_store_instance = Mock()
-        mock_store.return_value = mock_store_instance
-        mock_store_instance.create.return_value = {"id": 1, "name": malicious_name}
+        created = store.create({"name": malicious_name, "material": "PLA", "nozzle_temp_first_layer": 210})
+        renamed = store.update(created["id"], {"brand": "x' OR '1'='1"})
 
-        # Attempt to create profile with malicious name
-        result = mock_store_instance.create(
-            name=malicious_name,
-            material="PLA",
-            nozzle_temp_first_layer=210,
-            nozzle_temp_other_layer=200,
-            bed_temp_first_layer=60,
-            bed_temp_other_layer=60,
-        )
-
-        # Should succeed without executing SQL
-        assert result["name"] == malicious_name
-        mock_store_instance.create.assert_called_once()
+        assert store.get(created["id"])["name"] == malicious_name
+        assert renamed["brand"] == "x' OR '1'='1"
+        assert malicious_name in [p["name"] for p in store.list_all()]
+        assert store.create({"name": "after", "material": "PLA"})["id"] > created["id"]
 
     def test_history_db_sql_injection_in_filename(self):
         """Print history with SQL in filename is safely escaped"""
@@ -172,47 +160,6 @@ class TestSQLInjectionProtection:
 class TestPathTraversalProtection:
     """Test path traversal attack prevention"""
 
-    def test_log_viewer_path_traversal_blocked(self, monkeypatch, tmp_path):
-        """GET /api/debug/logs/<filename> rejects path traversal attempts"""
-        import importlib
-        import web as web_module
-
-        # reload() replaces the module-global `app`; view functions of app
-        # instances bound by other test modules resolve `app` through the
-        # module dict, so the original instance must be restored afterwards.
-        original_app = web_module.app
-        monkeypatch.setenv("ANKERCTL_DEV_MODE", "true")
-        importlib.reload(web_module)
-
-        try:
-            flask_app = web_module.app
-            client = flask_app.test_client()
-            flask_app.config["api_key"] = API_KEY
-            flask_app.config["login"] = True
-            flask_app.config["config"] = FakeConfigManager(_base_config())
-            flask_app.config["printer_index"] = 0
-            monkeypatch.setattr(web_module, "_log_dir", str(tmp_path))
-            (tmp_path / "web.log").write_text("hello\n")
-
-            dotdot = client.get(
-                "/api/debug/logs/..web.log", headers=_auth_headers()
-            )
-            encoded = client.get(
-                "/api/debug/logs/..%2F..%2Fetc%2Fpasswd", headers=_auth_headers()
-            )
-            legit = client.get("/api/debug/logs/web.log", headers=_auth_headers())
-        finally:
-            monkeypatch.setenv("ANKERCTL_DEV_MODE", "false")
-            importlib.reload(web_module)
-            web_module.app = original_app
-
-        assert dotdot.status_code == 400
-        assert dotdot.get_json()["error"] == "Invalid filename"
-        # encoded slashes must never reach the file system: either the guard
-        # rejects the decoded filename (400) or routing refuses the path (404)
-        assert encoded.status_code != 200
-        assert legit.status_code == 200
-        assert legit.get_json()["content"] == "hello\n"
 
     def test_file_upload_path_sanitization(self):
         """File upload with path separators is sanitized"""

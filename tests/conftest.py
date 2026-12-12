@@ -57,3 +57,41 @@ def _fresh_shared_mjpeg_streams(monkeypatch):
     import web.camera
 
     monkeypatch.setattr(web.camera, "shared_mjpeg_streams", web.camera.MjpegShareRegistry(grace=0.05))
+
+
+class FakeClock:
+    """A module's view of ``time`` in which sleep() advances monotonic() instead of waiting.
+
+    Everything else is the real time module. Install it with ``fake_clock(module)``; polling
+    loops then run through their deadlines in microseconds (QUAL-11: no real sleeps in tests).
+    """
+
+    def __init__(self):
+        import time
+
+        self._time = time
+        self.offset = 0.0
+        self.slept = []
+
+    def __getattr__(self, name):
+        return getattr(self._time, name)
+
+    def monotonic(self):
+        return self._time.monotonic() + self.offset
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.offset += max(0.0, seconds)
+
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    """fake_clock(module) replaces that module's ``time`` with one FakeClock and returns it."""
+    clock = FakeClock()
+
+    def install(*modules):
+        for module in modules:
+            monkeypatch.setattr(module, "time", clock)
+        return clock
+
+    return install
