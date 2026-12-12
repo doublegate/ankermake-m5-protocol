@@ -193,69 +193,83 @@ def build_archive(config_root: str | os.PathLike[str], require_config: bool = Tr
             # Refuse by size before reading anything into memory.
             if total + path.stat().st_size > MAX_UNPACKED_BYTES:
                 raise _too_large(name)
-            snapshot = Path(tmp) / name
-            wal = Path(f"{path}-wal")
-            # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
-            # cannot open, and the WAL holds the newest commits.
-            if best_effort:
-                for spare in sorted(Path(config_root).glob(f".{name}-wal.*.keep")):
-                    if os.path.lexists(wal):
-                        # The live WAL is authoritative; a spare beside it is a leftover from a
-                        # process that stopped before cleaning up, never something to restore.
-                        log.warning(
-                            "Removing stale write-ahead log copy %s (the live %s-wal is present)", spare.name, name
-                        )
-                        with contextlib.suppress(OSError):
-                            os.unlink(spare)
-                        continue
-                    raise BackupError(
-                        f"A write-ahead log copy of {name} awaits recovery ({spare.name}) and {name}-wal "
-                        f"is missing: rename the copy to {name}-wal before starting ankerctl, then try again"
-                    )
-            wal_copy = _keep_wal_copy(wal) if best_effort else None
-            keep_copy = False
-            try:
-                try:
-                    _snapshot_database(path, snapshot)
-                    # The snapshot includes uncheckpointed WAL pages, so check its own size too.
-                    if total + snapshot.stat().st_size > MAX_UNPACKED_BYTES:
-                        raise _too_large(name)
-                    data = snapshot.read_bytes()
-                except sqlite3.Error as err:
-                    if _is_busy(err):
-                        raise _busy_error(name) from err
-                    if not best_effort:
-                        raise BackupError(f"Could not read {name}: {err}") from err
-                    if wal_copy is not None:
-                        # The newest commits are in the WAL; the main file alone would be an
-                        # incomplete safety copy. Put the WAL back if SQLite removed it.
-                        kept = _put_wal_back(wal_copy, wal)
-                        if kept is not None:
-                            keep_copy = True
-                            raise BackupError(
-                                f"{name} could not be read and SQLite removed its write-ahead log, which could "
-                                f"not be put back. Its copy is kept as {kept.name} in the config directory: "
-                                f"rename it to {name}-wal before starting ankerctl again. Nothing else was changed."
-                            ) from err
-                        raise BackupError(
-                            f"{name} could not be read and has a write-ahead log the safety copy cannot "
-                            "hold; nothing was changed. Stop ankerctl and try again."
-                        ) from err
-                    log.warning(
-                        "%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy", name, err
-                    )
-                    data = path.read_bytes()
-            finally:
-                # Only delete here: after a good snapshot SQLite may have checkpointed and
-                # removed the WAL, and putting a stale one back would be harmful.
-                if wal_copy is not None and not keep_copy:
-                    with contextlib.suppress(OSError):
-                        os.unlink(wal_copy)
+            data = _archive_database(config_root, name, Path(tmp) / name, total, best_effort)
             total += len(data)
             if total > MAX_UNPACKED_BYTES:
                 raise _too_large(name)
             members[name] = data
 
+    return _write_archive(members, total)
+
+
+def _archive_database(config_root: Path, name: str, snapshot: Path, total: int, best_effort: bool) -> bytes:
+    """The bytes ``build_archive`` stores for database ``name``: a consistent SQLite snapshot,
+    or (``best_effort``) the raw file when SQLite cannot read it."""
+    path = config_root / name
+    wal = Path(f"{path}-wal")
+    # Copy first (on disk, never into memory): SQLite may delete the WAL of a file it
+    # cannot open, and the WAL holds the newest commits.
+    if best_effort:
+        _check_wal_spares(config_root, name, wal)
+    wal_copy = _keep_wal_copy(wal) if best_effort else None
+    keep_copy = False
+    try:
+        try:
+            _snapshot_database(path, snapshot)
+            # The snapshot includes uncheckpointed WAL pages, so check its own size too.
+            if total + snapshot.stat().st_size > MAX_UNPACKED_BYTES:
+                raise _too_large(name)
+            return snapshot.read_bytes()
+        except sqlite3.Error as err:
+            if _is_busy(err):
+                raise _busy_error(name) from err
+            if not best_effort:
+                raise BackupError(f"Could not read {name}: {err}") from err
+            if wal_copy is not None:
+                # The newest commits are in the WAL; the main file alone would be an
+                # incomplete safety copy. Put the WAL back if SQLite removed it.
+                kept = _put_wal_back(wal_copy, wal)
+                keep_copy = kept is not None
+                raise _lost_wal_error(name, kept) from err
+            log.warning("%s could not be read by SQLite (%s); keeping its raw bytes in the safety copy", name, err)
+            return path.read_bytes()
+    finally:
+        # Only delete here: after a good snapshot SQLite may have checkpointed and
+        # removed the WAL, and putting a stale one back would be harmful.
+        if wal_copy is not None and not keep_copy:
+            with contextlib.suppress(OSError):
+                os.unlink(wal_copy)
+
+
+def _check_wal_spares(config_root: Path, name: str, wal: Path) -> None:
+    for spare in sorted(Path(config_root).glob(f".{name}-wal.*.keep")):
+        if os.path.lexists(wal):
+            # The live WAL is authoritative; a spare beside it is a leftover from a
+            # process that stopped before cleaning up, never something to restore.
+            log.warning("Removing stale write-ahead log copy %s (the live %s-wal is present)", spare.name, name)
+            with contextlib.suppress(OSError):
+                os.unlink(spare)
+            continue
+        raise BackupError(
+            f"A write-ahead log copy of {name} awaits recovery ({spare.name}) and {name}-wal "
+            f"is missing: rename the copy to {name}-wal before starting ankerctl, then try again"
+        )
+
+
+def _lost_wal_error(name: str, kept: Path | None) -> BackupError:
+    if kept is not None:
+        return BackupError(
+            f"{name} could not be read and SQLite removed its write-ahead log, which could "
+            f"not be put back. Its copy is kept as {kept.name} in the config directory: "
+            f"rename it to {name}-wal before starting ankerctl again. Nothing else was changed."
+        )
+    return BackupError(
+        f"{name} could not be read and has a write-ahead log the safety copy cannot "
+        "hold; nothing was changed. Stop ankerctl and try again."
+    )
+
+
+def _write_archive(members: dict[str, bytes], total: int) -> bytes:
     manifest = {
         "format": FORMAT_NAME,
         "version": FORMAT_VERSION,
@@ -449,6 +463,13 @@ def read_archive(
         raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
     if is_encrypted(blob):
         blob = decrypt(blob, passphrase)
+    members = _unpack_members(blob)
+    _check_manifest(members, require_config)
+    return members
+
+
+def _unpack_members(blob: bytes) -> dict[str, bytes]:
+    """The archive's members, read by exact known name within MAX_UNPACKED_BYTES."""
     allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS}
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
@@ -477,7 +498,11 @@ def read_archive(
                 members[info.filename] = data
     except _ZIP_ERRORS as err:
         raise BackupError(f"Not an ankerctl backup or damaged ({type(err).__name__})") from None
+    return members
 
+
+def _check_manifest(members: dict[str, bytes], require_config: bool) -> None:
+    """Remove the manifest from ``members`` and check the rest against it."""
     try:
         manifest = json.loads(members.pop(MANIFEST_MEMBER))
         files = manifest["files"]
@@ -493,36 +518,17 @@ def read_archive(
     for name, data in members.items():
         if hashlib.sha256(data).hexdigest() != files[name]:
             raise BackupError(f"{name} in the backup is damaged (checksum mismatch)")
-    return members
 
 
 def _config_is_well_formed(cfg):
-    from cli.model import Account, Config, Printer
+    from cli.model import Config
 
     if not isinstance(cfg, Config):
         return False
-    account = cfg.account
-    if account is not None:
-        if not isinstance(account, Account) or account.region not in ("us", "eu"):
-            return False
-        if not all(isinstance(getattr(account, f), str) for f in ("auth_token", "user_id", "email", "country")):
-            return False
-    if not isinstance(cfg.printers, list):
+    if cfg.account is not None and not _account_is_well_formed(cfg.account):
         return False
-    for printer in cfg.printers:
-        if not isinstance(printer, Printer):
-            return False
-        if not isinstance(printer.mqtt_key, bytes) or len(printer.mqtt_key) not in MQTT_KEY_LENGTHS:
-            return False
-        if not (isinstance(printer.sn, str) and printer.sn):
-            return False
-        if not all(
-            isinstance(getattr(printer, f), str)
-            for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")
-        ):
-            return False
-        if not (isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)):
-            return False
+    if not isinstance(cfg.printers, list) or not all(_printer_is_well_formed(p) for p in cfg.printers):
+        return False
     for section in ("notifications", "timelapse", "home_assistant", "filament_service", "camera"):
         if not isinstance(getattr(cfg, section), dict):
             return False
@@ -531,6 +537,30 @@ def _config_is_well_formed(cfg):
         if isinstance(value, bool) or not isinstance(value, int):
             return False
     return True
+
+
+def _account_is_well_formed(account):
+    from cli.model import Account
+
+    if not isinstance(account, Account) or account.region not in ("us", "eu"):
+        return False
+    return all(isinstance(getattr(account, f), str) for f in ("auth_token", "user_id", "email", "country"))
+
+
+def _printer_is_well_formed(printer):
+    from cli.model import Printer
+
+    if not isinstance(printer, Printer):
+        return False
+    if not isinstance(printer.mqtt_key, bytes) or len(printer.mqtt_key) not in MQTT_KEY_LENGTHS:
+        return False
+    if not (isinstance(printer.sn, str) and printer.sn):
+        return False
+    if not all(
+        isinstance(getattr(printer, f), str) for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")
+    ):
+        return False
+    return isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)
 
 
 def _parse_config(config, data):
