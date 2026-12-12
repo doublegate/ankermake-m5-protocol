@@ -134,7 +134,7 @@ def test_auth_hooks_run_first():
     ],
 )
 def test_motion_and_reset_commands_blocked_while_printing(line):
-    assert web._gcode_unsafe_while_printing(line)
+    assert web.routes.printer._gcode_unsafe_while_printing(line)
 
 
 @pytest.mark.parametrize(
@@ -167,4 +167,4 @@ def test_motion_and_reset_commands_blocked_while_printing(line):
     ],
 )
 def test_harmless_commands_allowed_while_printing(line):
-    assert not web._gcode_unsafe_while_printing(line)
+    assert not web.routes.printer._gcode_unsafe_while_printing(line)

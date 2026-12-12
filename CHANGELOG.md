@@ -15,6 +15,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The printer control and status routes move into blueprint `printer` (`web/routes/printer.py`,
+  T-06.1-01): G-code console and its while-printing guard, home, control, auto-level, MQTT
+  reconnect, Z-offset, bed leveling, settings summary, runtime state, alerts and the
+  OctoPrint-compatible `/api/printer` and `/api/job`. Pure move; endpoint names gain the
+  `printer.` prefix (no `url_for()` caller used them).
 - Route handlers no longer do synchronous MQTT work themselves (T-06.1-02, ARCH-02): the one-shot
   printer queries (bed leveling grid via M420 V, storage file list, the M115/M503/... reports,
   the settings summary) and the Z-offset helpers move verbatim into `web/printer_ops.py`, the

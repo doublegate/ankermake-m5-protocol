@@ -24,6 +24,9 @@
     ],
     "debug": [
       "_default_template_ctx_processor"
+    ],
+    "printer": [
+      "_default_template_ctx_processor"
     ]
   },
   "error_handlers": [
@@ -308,7 +311,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_octoprint_job",
+      "endpoint": "printer.app_api_octoprint_job",
       "methods": [
         "GET"
       ],
@@ -316,7 +319,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_mqtt_reconnect",
+      "endpoint": "printer.app_api_mqtt_reconnect",
       "methods": [
         "POST"
       ],
@@ -348,7 +351,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_octoprint_printer",
+      "endpoint": "printer.app_api_octoprint_printer",
       "methods": [
         "GET"
       ],
@@ -356,7 +359,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_alerts",
+      "endpoint": "printer.app_api_printer_alerts",
       "methods": [
         "GET"
       ],
@@ -364,7 +367,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_autolevel",
+      "endpoint": "printer.app_api_printer_autolevel",
       "methods": [
         "POST"
       ],
@@ -372,7 +375,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_bed_leveling",
+      "endpoint": "printer.app_api_printer_bed_leveling",
       "methods": [
         "GET"
       ],
@@ -380,7 +383,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_bed_leveling_last",
+      "endpoint": "printer.app_api_printer_bed_leveling_last",
       "methods": [
         "GET"
       ],
@@ -388,7 +391,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_control",
+      "endpoint": "printer.app_api_printer_control",
       "methods": [
         "POST"
       ],
@@ -396,7 +399,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_gcode",
+      "endpoint": "printer.app_api_printer_gcode",
       "methods": [
         "POST"
       ],
@@ -404,7 +407,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_home",
+      "endpoint": "printer.app_api_printer_home",
       "methods": [
         "POST"
       ],
@@ -412,7 +415,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_runtime_state",
+      "endpoint": "printer.app_api_printer_runtime_state",
       "methods": [
         "GET"
       ],
@@ -420,7 +423,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_settings_summary",
+      "endpoint": "printer.app_api_printer_settings_summary",
       "methods": [
         "GET"
       ],
@@ -428,7 +431,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_z_offset",
+      "endpoint": "printer.app_api_printer_z_offset",
       "methods": [
         "GET"
       ],
@@ -436,7 +439,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_z_offset_set",
+      "endpoint": "printer.app_api_printer_z_offset_set",
       "methods": [
         "POST"
       ],
@@ -444,7 +447,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_z_offset_nudge",
+      "endpoint": "printer.app_api_printer_z_offset_nudge",
       "methods": [
         "POST"
       ],
@@ -452,7 +455,7 @@
       "websocket": false
     },
     {
-      "endpoint": "app_api_printer_z_offset_refresh",
+      "endpoint": "printer.app_api_printer_z_offset_refresh",
       "methods": [
         "POST"
       ],
