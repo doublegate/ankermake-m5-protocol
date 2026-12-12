@@ -482,6 +482,22 @@ def _manual_ip(value):
     return str(ip)
 
 
+def _manual_match(field: str, value: str, pattern: "re.Pattern[str]", message: str) -> str:
+    if not pattern.match(value):
+        raise ManualConfigError(field, message)
+    return value
+
+
+def _manual_model_and_name(model: str | None, name: str | None) -> tuple[str, str]:
+    model_code = MANUAL_MODELS.get((model or "").strip().upper())
+    if model_code is None:
+        raise ManualConfigError("model", "must be M5 or M5C")
+    name = (name or "").strip() or printer_model_name(model_code)
+    if len(name) > MANUAL_NAME_MAX or not name.isprintable():
+        raise ManualConfigError("name", f"must be printable and at most {MANUAL_NAME_MAX} characters")
+    return model_code, name
+
+
 def build_manual_config(
     *,
     sn: str | None,
@@ -502,34 +518,38 @@ def build_manual_config(
     password) and live video needs ``user_id``. ``ip_addr`` is optional because LAN search
     finds the printer by its DUID.
     """
-    sn = (sn or "").strip().upper()
-    if not MANUAL_SN_RE.match(sn):
-        raise ManualConfigError("sn", "must be the printer serial number: 8 to 32 letters and digits")
-    key = (mqtt_key or "").strip().lower()
-    if not MANUAL_MQTT_KEY_RE.match(key):
-        raise ManualConfigError("mqtt_key", "must be the MQTT key as 32, 48 or 64 hexadecimal digits")
-    duid = (p2p_duid or "").strip().upper()
-    if not MANUAL_DUID_RE.match(duid):
-        raise ManualConfigError("p2p_duid", "must look like PREFIX-123456-CHECK (7-6-5 characters)")
-    p2p_key = (p2p_key or "").strip()
-    if not MANUAL_P2P_KEY_RE.match(p2p_key):
-        raise ManualConfigError("p2p_key", "must be the PPPP key: 8 to 128 characters without spaces")
+    sn = _manual_match(
+        "sn", (sn or "").strip().upper(), MANUAL_SN_RE, "must be the printer serial number: 8 to 32 letters and digits"
+    )
+    key = _manual_match(
+        "mqtt_key",
+        (mqtt_key or "").strip().lower(),
+        MANUAL_MQTT_KEY_RE,
+        "must be the MQTT key as 32, 48 or 64 hexadecimal digits",
+    )
+    duid = _manual_match(
+        "p2p_duid",
+        (p2p_duid or "").strip().upper(),
+        MANUAL_DUID_RE,
+        "must look like PREFIX-123456-CHECK (7-6-5 characters)",
+    )
+    p2p_key = _manual_match(
+        "p2p_key",
+        (p2p_key or "").strip(),
+        MANUAL_P2P_KEY_RE,
+        "must be the PPPP key: 8 to 128 characters without spaces",
+    )
     ip_addr = _manual_ip((ip_addr or "").strip())
     user_id = (user_id or "").strip()
-    if user_id and not MANUAL_USER_ID_RE.match(user_id):
-        raise ManualConfigError("user_id", "may only contain letters, digits, '-' and '_'")
+    if user_id:
+        _manual_match("user_id", user_id, MANUAL_USER_ID_RE, "may only contain letters, digits, '-' and '_'")
     email = (email or "").strip()
-    if email and not MANUAL_EMAIL_RE.match(email):
-        raise ManualConfigError("email", "must be an email address")
+    if email:
+        _manual_match("email", email, MANUAL_EMAIL_RE, "must be an email address")
     region = (region or "").strip().lower()
     if region not in ("us", "eu"):
         raise ManualConfigError("region", "must be 'us' or 'eu'")
-    model_code = MANUAL_MODELS.get((model or "").strip().upper())
-    if model_code is None:
-        raise ManualConfigError("model", "must be M5 or M5C")
-    name = (name or "").strip() or printer_model_name(model_code)
-    if len(name) > MANUAL_NAME_MAX or not name.isprintable():
-        raise ManualConfigError("name", f"must be printable and at most {MANUAL_NAME_MAX} characters")
+    model_code, name = _manual_model_and_name(model, name)
 
     now = datetime.now()
     return Config(
