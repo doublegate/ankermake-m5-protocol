@@ -53,6 +53,10 @@ point at that repository. 1.11.2 is the first release of this fork
   (documentation/local-mqtt-broker.md) before `docker compose up`.
 
 ||||||| bfd50ae
+### Changed (internal)
+
+- `benchmarks/bench_web_server.py` measures the whole process tree on kernels without `/proc/<pid>/task/<pid>/children` (CONFIG_PROC_CHILDREN; the Raspberry Pi OS kernel lacks it). On the Pi it counted only gunicorn's master: 1 process and 19 MiB PSS instead of 2 and 37 MiB.
+
 ## [1.17.0] - 2026-12-12
 
 **1.17.0, the operations and deployment release** (OctoPrint-RPi phase 7). 1.16.0 cleaned up how
