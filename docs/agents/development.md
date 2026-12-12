@@ -45,6 +45,12 @@ make clean          # Remove __pycache__ and temp files
 # Start web UI with custom host/port
 ./ankerctl.py webserver run --host 0.0.0.0 --port 8080
 
+# Choose the HTTP server: gunicorn (default where installed), or Flask's development server
+./ankerctl.py webserver run --server werkzeug
+./ankerctl.py webserver run --server gunicorn --threads 48
+
+# As a systemd service: packaging/linux/README.md
+
 # Run via Docker
 docker compose up
 ```
@@ -103,7 +109,7 @@ make install-tools
 ./ankerctl.py http calc-sec-code DUID MAC    # Calculate security code (API v2)
 
 # Webserver
-./ankerctl.py webserver run                  # Start web UI
+./ankerctl.py webserver run                  # Start web UI (--server, --threads: see above)
 
 # Global options
 ./ankerctl.py -p INDEX ...              # Select printer by index (0-based); env PRINTER_INDEX
