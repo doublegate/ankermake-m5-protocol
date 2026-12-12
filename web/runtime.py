@@ -671,3 +671,20 @@ def _env_int(name, default, min_value=1, env=None):
 
 # Resolve log directory once: honour env var, fall back to None on bare metal
 _log_dir = os.getenv("ANKERCTL_LOG_DIR") or ("/logs" if os.path.isdir("/logs") else None)
+
+
+def _local_web_host_port():
+    host = os.getenv("FLASK_HOST") or "127.0.0.1"
+    if host in {"0.0.0.0", "::"}:  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
+        host = "127.0.0.1"
+    port = os.getenv("FLASK_PORT") or str(app.config.get("port") or "4470")
+    return host, port
+
+
+VIDEO_STREAM_QUEUE_MAX = 30
+
+
+MQTT_STREAM_QUEUE_MAX = 500
+
+
+UPLOAD_STREAM_QUEUE_MAX = 500
