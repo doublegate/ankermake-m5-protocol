@@ -5,6 +5,7 @@ import { getActivePrinterIndex, withActivePrinterQuery } from "../core/printer.j
 import { flash_message } from "../core/ui.js";
 import { escapeHtml, formatBytes, getTemp, getTempRounded, getTime, retryAfterMs, whenVisible } from "../core/util.js";
 import { AutoWebSocket } from "../core/websocket.js";
+import { MqttMsgType } from "../core/mqtt-msg-type.js";
 import { _onMqttStateChange } from "./bedlevel.js";
 import { updateFilamentServiceTemps } from "./filaments.js";
 import { isGCodeStorageLocked, maybeRefreshGCodeStorageAfterUnlock, updateGCodeStorageControls } from "./gcode.js";
@@ -90,10 +91,17 @@ function isFilamentRunoutEvent(data) {
     if (!data || typeof data !== "object") {
         return false;
     }
-    if (data.commandType === 1085 && String(data.errorCode || "") === "0xFF01030001") {
+    if (
+        data.commandType === MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT &&
+        String(data.errorCode || "") === "0xFF01030001"
+    ) {
         return true;
     }
-    return data.commandType === 1000 && Number(data.subType) === 2 && Number(data.value) === 6;
+    return (
+        data.commandType === MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY &&
+        Number(data.subType) === 2 &&
+        Number(data.value) === 6
+    );
 }
 
 export const _filamentStatus = {
@@ -685,7 +693,7 @@ export function init() {
                 console.warn("mqtt socket: failed to parse message", err);
                 return;
             }
-            if (data.commandType == 1000) {
+            if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY) {
                 if (Number(data.subType) === 2 && Number(data.value) === 6) {
                     _filamentStatus.pendingRunout = false;
                     _filamentStatus.label = "Not Loaded";
@@ -730,7 +738,7 @@ export function init() {
                 if (typeof _onMqttStateChange === "function") {
                     _onMqttStateChange(data.value);
                 }
-            } else if (data.commandType == 1001) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE) {
                 // ZZ_MQTT_CMD_PRINT_SCHEDULE: time=remaining, totalTime=elapsed, progress=0-10000
                 if (data.name && _isPrintStateActive()) {
                     $("#print-name").text(data.name);
@@ -753,7 +761,7 @@ export function init() {
                     document.title =
                         progress > 0 && progress < 100 ? `\u{1F5A8}\uFE0F ${progress}% | ankerctl` : "ankerctl";
                 }
-            } else if (data.commandType == 1003) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_NOZZLE_TEMP) {
                 // Returns Nozzle Temp
                 const current = getTempRounded(data.currentTemp);
                 $("#nozzle-temp").text(`${current}°C`);
@@ -772,7 +780,7 @@ export function init() {
                     });
                 }
                 pushTempData("nozzle", getTemp(data.currentTemp), getTemp(data.targetTemp));
-            } else if (data.commandType == 1004) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_HOTBED_TEMP) {
                 // Returns Bed Temp
                 const current = getTempRounded(data.currentTemp);
                 $("#bed-temp").text(`${current}°C`);
@@ -791,14 +799,14 @@ export function init() {
                     });
                 }
                 pushTempData("bed", getTemp(data.currentTemp), getTemp(data.targetTemp));
-            } else if (data.commandType == 1005) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_FAN_SPEED) {
                 // Returns part cooling fan speed as a percentage.
                 updateFanSpeed(data.value);
-            } else if (data.commandType == 1006) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_PRINT_SPEED) {
                 // Returns Print Speed
                 const X = getSpeedFactor(data.value);
                 $("#print-speed").text(`${data.value} mm/s ${X}`);
-            } else if (data.commandType == 1007) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_AUTO_LEVELING) {
                 // auto_leveling: value = current probe point (1 center + 7×7 = 50 points total)
                 const point = data.value;
                 const total = 50;
@@ -814,11 +822,17 @@ export function init() {
                         `<div class="progress-bar progress-bar-striped progress-bar-animated" ` +
                         `style="width:${pct}%" aria-valuenow="${pct}"></div></div></div>`;
                 }
-            } else if (data.commandType == 1021) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_Z_AXIS_RECOUP) {
                 applyZOffsetState(data, { populateTarget: false });
-            } else if (data.commandType == 1085 && String(data.errorCode || "") === "0xFF01030001") {
+            } else if (
+                data.commandType == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT &&
+                String(data.errorCode || "") === "0xFF01030001"
+            ) {
                 _filamentStatus.pendingRunout = true;
-            } else if (data.commandType == 1086 && String(data.errorCode || "") === "0xFF01030001") {
+            } else if (
+                data.commandType == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR &&
+                String(data.errorCode || "") === "0xFF01030001"
+            ) {
                 if (_filamentStatus.issue !== "runout") {
                     _filamentStatus.pendingRunout = false;
                 }
@@ -832,7 +846,7 @@ export function init() {
                 _filamentStatus.issue = "runout";
                 _filamentStatus.pauseReason = "Filament runout";
                 renderFilamentStatus();
-            } else if (data.commandType == 1023) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_ENTER_OR_QUIT_MATERIEL) {
                 const label = getFilamentStateLabel(data.value, data.progress, data.stepLen);
                 const inFilamentRunoutPause =
                     _currentPrintState === PRINT_STATE.PAUSED &&
@@ -850,14 +864,14 @@ export function init() {
                     _filamentStatus.pendingRunout = false;
                 }
                 renderFilamentStatus();
-            } else if (data.commandType == 1044) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_PREVIEW_IMAGE_URL) {
                 // Print start notification or storage preview; only active prints should rename Home.
                 const filePath = data.filePath || "";
                 const baseName = filePath.split("/").pop().split("\\").pop();
                 if (baseName && _isPrintStateActive() && !_isStoredFileSourcePath(filePath)) {
                     $("#print-name").text(baseName);
                 }
-            } else if (data.commandType == 1052) {
+            } else if (data.commandType == MqttMsgType.ZZ_MQTT_CMD_MODEL_LAYER) {
                 // Returns Layer Info — layer display only; progress comes from ct=1001
                 const layer = `${data.real_print_layer} / ${data.total_layer}`;
                 $("#print-layer").text(layer);

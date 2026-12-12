@@ -1,4 +1,4 @@
-# Code generator for libflagship/{amtypes,mqtt,pppp}.py and static/libflagship.js
+# Code generator for libflagship/{amtypes,mqtt,pppp}.py and static/js/core/mqtt-msg-type.js
 # (make update / make diff). transwarp is pinned to tag 0.12.0, the same commit as the
 # transwarp/ submodule. Never install "transwarp" from PyPI: that name belongs to an
 # unrelated 2015 web framework. transwarp does not declare its dependencies, so Mako and

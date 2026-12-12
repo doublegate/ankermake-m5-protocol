@@ -87,7 +87,7 @@ TIMELAPSE_START_PROMPT_BOOT_WINDOW_SEC = 20.0
 _ACTIVE_PRINT_STATES = (PrintState.PRE_PRINT, PrintState.PRINTING, PrintState.PAUSED)
 
 STOP_CONFIRMATION_COMMAND_TYPES = {
-    1057,  # Observed firmware stop-complete reply on stored-file jobs
+    MqttMsgType.ZZ_MQTT_CMD_STOP_COMPLETE,  # observed firmware stop-complete reply on stored-file jobs
 }
 
 G28_DEDUPE_WINDOW_SEC = 10.0
@@ -1186,7 +1186,7 @@ class MqttQueue(Service):
 
     def _track_print_times(self, payload):
         """Keep elapsed/remaining seconds from print status messages (ct=1001)."""
-        if not isinstance(payload, dict) or payload.get("commandType") != 1001:
+        if not isinstance(payload, dict) or payload.get("commandType") != MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE:
             return
         elapsed = self._extract_time(payload, ("totalTime", "elapsed", "elapsedTime"))
         remaining = self._extract_time(payload, ("time", "remainTime", "remaining", "remainingTime"))
@@ -1395,11 +1395,17 @@ class MqttQueue(Service):
             self._sync_timelapse_capture_pause()
             return
 
-        if command_type == 1085 and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE:
+        if (
+            command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT
+            and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE
+        ):
             self._mark_filament_runout_pending()
             return
 
-        if command_type == 1086 and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE:
+        if (
+            command_type == MqttMsgType.ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR
+            and str(payload.get("errorCode") or "") == FILAMENT_RUNOUT_ERROR_CODE
+        ):
             if getattr(self, "_filament_issue", None) != "runout":
                 self._clear_filament_runout_pending()
                 self._sync_timelapse_capture_pause()
@@ -1577,11 +1583,11 @@ class MqttQueue(Service):
         if command_type == MqttMsgType.ZZ_MQTT_CMD_GCODE_FILE_REQUEST.value and payload.get("reply") == 0:
             self._note_stored_file_selection(file_name=payload.get("fileName"))
 
-        if command_type == 1044:
+        if command_type == MqttMsgType.ZZ_MQTT_CMD_PREVIEW_IMAGE_URL:
             self._handle_preview_update(payload, preview_url)
         elif self._is_stop_confirmation(command_type, payload):
             self._handle_stop_confirmation(payload, command_type)
-        elif command_type == 1000:
+        elif command_type == MqttMsgType.ZZ_MQTT_CMD_EVENT_NOTIFY:
             self._handle_printer_state(payload)
         elif command_type in (
             MqttMsgType.ZZ_MQTT_CMD_PRINT_SCHEDULE,

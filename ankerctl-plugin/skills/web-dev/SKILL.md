@@ -38,7 +38,7 @@ version: 1.0.0
 | static/ankersrv.css | Styling |
 | static/tabs/ | HTML Templates |
 | static/vendor/ | Bootstrap, JMuxer |
-| static/libflagship.js | [GENERATED] Protocol JS |
+| static/js/core/mqtt-msg-type.js | [GENERATED] MQTT command types |
 
 ## Service Pattern
 

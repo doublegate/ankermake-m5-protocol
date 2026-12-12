@@ -187,5 +187,14 @@ enum MqttMsgType
     # ?
     ZZ_MQTT_CMD_PRINT_MAX_SPEED        = 0x41f
 
+    # (observed) Reply that a stop of a print started from a stored file has completed
+    ZZ_MQTT_CMD_STOP_COMPLETE          = 0x421
+
+    # (observed) Filament runout; errorCode 0xFF01030001
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT        = 0x43d
+
+    # (observed) Filament runout cleared; errorCode 0xFF01030001
+    ZZ_MQTT_CMD_FILAMENT_RUNOUT_CLEAR  = 0x43e
+
     #
     ZZ_MQTT_CMD_ALEXA_MSG              = 0xbb8
