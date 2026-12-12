@@ -89,7 +89,7 @@ def mqtt_collect_command(client, msg, timeout=10, collect_window=3.0):
 def infer_storage_source_from_path(path):
     if not isinstance(path, str):
         return None
-    if path.startswith("/tmp/udisk/"):
+    if path.startswith("/tmp/udisk/"):  # noqa: S108 -- a path on the printer's file system, not a local temp file
         return "usb"
     if path.startswith("/usr/data/local/model/"):
         return "onboard"

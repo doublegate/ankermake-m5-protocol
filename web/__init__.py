@@ -47,6 +47,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from secrets import token_urlsafe as token
 from types import SimpleNamespace
+from typing import ClassVar
 
 from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session, url_for
 from flask_sock import Sock
@@ -170,7 +171,7 @@ class _ConsoleLogBuffer:
 
 
 class _ConsoleLogFormatter(logging.Formatter):
-    _MARKS = {
+    _MARKS: ClassVar[dict[int, str]] = {
         logging.CRITICAL: "!",
         logging.ERROR: "E",
         logging.WARNING: "W",
@@ -189,7 +190,7 @@ class _ConsoleLogFormatter(logging.Formatter):
         message = cli.redact.redact(message)  # the console is shared; redact whatever got here
         mark = self._MARKS.get(record.levelno, "*")
         lines = str(message or "").splitlines() or [""]
-        return "\n".join([f"[{mark}] {lines[0]}"] + lines[1:])
+        return "\n".join([f"[{mark}] {lines[0]}", *lines[1:]])
 
 
 class _ConsoleLogBufferHandler(logging.Handler):
@@ -1499,8 +1500,8 @@ def _filament_service_length(payload, key):
     raw = payload.get(key, FILAMENT_SERVICE_DEFAULT_LENGTH_MM)
     try:
         length_mm = float(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be a number")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be a number") from exc
     if length_mm <= 0:
         raise ValueError(f"{key} must be greater than 0")
     if length_mm > FILAMENT_SERVICE_MAX_LENGTH_MM:
@@ -1519,8 +1520,8 @@ def _filament_service_seconds(payload, key, default=FILAMENT_SERVICE_SWAP_HOME_S
     raw = payload.get(key, default)
     try:
         seconds = float(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be a number")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be a number") from exc
     if not math.isfinite(seconds):
         raise ValueError(f"{key} must be a finite number")
     if seconds < 0:
@@ -1570,8 +1571,8 @@ def _normalize_filament_service_settings(settings, printer_index=None, cfg=None)
 def _filament_service_profile(payload, key):
     try:
         profile_id = int(payload.get(key))
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be an integer")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be an integer") from exc
     profile = app.filaments.get(profile_id)
     if profile is None:
         raise LookupError(f"Filament profile {profile_id} not found")
@@ -1750,12 +1751,12 @@ def _format_filament_swap_command(command_name, required=False, **values):
 def _open_file_with_default_app(path):
     path = Path(path)
     if os.name == "nt" and hasattr(os, "startfile"):
-        os.startfile(str(path))  # type: ignore[attr-defined]
+        os.startfile(str(path))  # type: ignore[attr-defined]  # noqa: S606 -- opens a local file the user asked to open, with the OS handler
         return True
     opener = shutil.which("xdg-open") or shutil.which("open")
     if not opener:
         return False
-    subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603 -- argument list, no shell: xdg-open/open and a local path
     return True
 
 
@@ -2144,7 +2145,7 @@ def _wait_for_filament_service_nozzle_target(mqtt, target_temp_c, should_continu
         if current_target is not None:
             last_target = current_target
             try:
-                if int(round(float(current_target))) == target_temp_c:
+                if round(float(current_target)) == target_temp_c:
                     return current_target
             except (TypeError, ValueError):
                 pass
@@ -2163,7 +2164,7 @@ def _filament_service_nozzle_target_matches(observed_target, target_temp_c):
     if observed_target is None:
         return False
     try:
-        return int(round(float(observed_target))) == int(target_temp_c)
+        return round(float(observed_target)) == int(target_temp_c)
     except (TypeError, ValueError):
         return False
 
@@ -2512,7 +2513,7 @@ def _z_offset_steps_to_mm(steps):
 
 
 def _z_offset_mm_to_steps(mm_value):
-    return int(round(mm_value / Z_OFFSET_STEP_MM))
+    return round(mm_value / Z_OFFSET_STEP_MM)
 
 
 def _format_signed_mm(mm_value):
@@ -2536,8 +2537,8 @@ def _parse_z_offset_mm(payload, key):
         raise ValueError(f"Missing {key}")
     try:
         value = float(payload[key])
-    except (TypeError, ValueError):
-        raise ValueError(f"{key} must be a number")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} must be a number") from exc
     if not math.isfinite(value):
         raise ValueError(f"{key} must be finite")
     return round(value, 2)
@@ -4934,7 +4935,7 @@ def _fetch_remote_image(preview_url, timeout=10.0):
     except BlockedURL as exc:
         raise ValueError(f"Invalid preview URL: {exc}") from exc
 
-    request_obj = Request(preview_url, headers={"User-Agent": "ankerctl"})
+    request_obj = Request(preview_url, headers={"User-Agent": "ankerctl"})  # noqa: S310 -- URL checked by check_untrusted_url (http/https only), redirects re-checked
     opener = build_opener(ValidatingRedirectHandler(check_untrusted_url))
     try:
         with opener.open(request_obj, timeout=timeout) as remote:
@@ -5291,7 +5292,7 @@ def app_api_printer_bed_leveling_last():
 
 def _local_web_host_port():
     host = os.getenv("FLASK_HOST") or "127.0.0.1"
-    if host in {"0.0.0.0", "::"}:
+    if host in {"0.0.0.0", "::"}:  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
         host = "127.0.0.1"
     port = os.getenv("FLASK_PORT") or str(app.config.get("port") or "4470")
     return host, port
@@ -5315,7 +5316,10 @@ def _validate_selected_printer_camera(camera_settings, *, stream_state=True):
         return {"error": "Enable printer video before taking a snapshot"}, 409
     if not _video_has_recent_frame(vq):
         return {
-            "error": "Printer video is enabled, but no live camera frames are available yet. Wait for live video to appear and try again."
+            "error": (
+                "Printer video is enabled, but no live camera frames are available yet. "
+                "Wait for live video to appear and try again."
+            )
         }, 409
     return None
 
@@ -6514,7 +6518,8 @@ def register_services(app):
             # Active WebSocket handlers are still holding references. Stopping the service
             # now would close the MQTT connection under them. Skip and retry on next reload.
             log.warning(
-                f"Skipping stop of MQTT service {name!r}: {app.svc.refs[name]} active reference(s); will retry on next reload"
+                f"Skipping stop of MQTT service {name!r}: {app.svc.refs[name]} active reference(s); "
+                "will retry on next reload"
             )
             continue
         svc.stop()

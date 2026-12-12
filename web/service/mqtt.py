@@ -111,7 +111,7 @@ PENDING_START_RECONNECT_KEEP_SEC = 900.0
 # completes immediately).
 PROGRESS_COMPLETE_GRACE_SEC = 300.0
 STORED_FILE_SOURCE_ROOTS = (
-    "/tmp/udisk/",
+    "/tmp/udisk/",  # noqa: S108 -- a path on the printer's file system, not a local temp file
     "/usr/data/local/model/",
 )
 STORED_FILE_TMPMODEL_ROOT = "/usr/data/local/tmpmodel/"
@@ -724,7 +724,7 @@ class MqttQueue(Service):
     def _is_preprint_preview_path(cls, file_path):
         file_path = str(file_path or "")
         return cls._is_tmpmodel_path(file_path) or (
-            file_path.startswith("/tmp/") and not file_path.startswith("/tmp/udisk/")
+            file_path.startswith("/tmp/") and not file_path.startswith("/tmp/udisk/")  # noqa: S108 -- paths on the printer's file system, not local temp files
         )
 
     def _note_stored_file_selection(self, *, file_path=None, file_name=None):
@@ -1674,7 +1674,8 @@ class MqttQueue(Service):
                 else:
                     self._state = PrintState.IDLE
             log.debug(
-                "Printer state trace: ct=1000 value=%r (%s) internal=%s->%s stop_requested=%s pending_start=%s preparing=%s",
+                "Printer state trace: ct=1000 value=%r (%s) internal=%s->%s "
+                "stop_requested=%s pending_start=%s preparing=%s",
                 value,
                 self._print_state_value_label(value),
                 previous_state.value,

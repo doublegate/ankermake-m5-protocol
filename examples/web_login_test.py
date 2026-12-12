@@ -8,7 +8,7 @@ from Cryptodome.PublicKey import ECC
 from Cryptodome.Util.Padding import pad
 
 # Hardcoded server public key from app.js (variable 's')
-SERVER_PUBLIC_KEY_HEX = "04c5c00c4f8d1197cc7c3167c52bf7acb054d722f0ef08dcd7e0883236e0d72a3868d9750cb47fa4619248f3d83f0f662671dadc6e2d31c2f41db0161651c7c076"
+SERVER_PUBLIC_KEY_HEX = "04c5c00c4f8d1197cc7c3167c52bf7acb054d722f0ef08dcd7e0883236e0d72a3868d9750cb47fa4619248f3d83f0f662671dadc6e2d31c2f41db0161651c7c076"  # noqa: E501 -- key literal copied from the vendor web app
 
 
 def _parse_public_point(public_hex):
@@ -79,7 +79,7 @@ def login(email, password):
     # print(f"Payload: {json.dumps(payload, indent=2)}")
 
     try:
-        resp = requests.post(url, json=payload, headers=headers)
+        resp = requests.post(url, json=payload, headers=headers, timeout=30)
         print(f"Status Code: {resp.status_code}")
         print(f"Response: {resp.text}")
         return resp.json()
@@ -97,7 +97,7 @@ if __name__ == "__main__":
         accounts = json.loads(accounts_path.read_text())
     except Exception as e:
         print(f"Failed to read accounts.json: {e}")
-        raise SystemExit(1)
+        raise SystemExit(1) from e
 
     email = accounts.get("username")
     base_pw = accounts.get("secret")

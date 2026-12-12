@@ -55,7 +55,7 @@ if mode == "old":
     old.extract_layer_count(raw)
     old.extract_filament_info(raw)
     out = old.patch_gcode_time(raw)
-    hashlib.md5(out).hexdigest()
+    hashlib.md5(out).hexdigest()  # noqa: S324 -- checksum to compare outputs, not security
     payload = bytes(out)
     old.extract_gcode_thumbnail(payload)
     t1 = time.perf_counter()
@@ -67,7 +67,7 @@ else:
     new.extract_layer_count(out)
     new.extract_filament_info(out)
     new.patch_gcode_time(out)
-    hashlib.md5(out).hexdigest()
+    hashlib.md5(out).hexdigest()  # noqa: S324 -- checksum to compare outputs, not security
     new.extract_gcode_thumbnail(out)
     t1 = time.perf_counter()
     n = sum(len(c) for c in new.iter_chunks(out, 32 * 1024))
@@ -75,5 +75,6 @@ else:
 total = time.perf_counter() - t0
 _, peak = tracemalloc.get_traced_memory() if trace else (0, 0)
 print(
-    f"{mode:3} {mib:3} MiB  peak {peak / 2**20:7.1f} MiB ({peak / size:4.2f}x)  chunking {split_s:7.3f} s  total {total:7.2f} s  sent {n}"
+    f"{mode:3} {mib:3} MiB  peak {peak / 2**20:7.1f} MiB ({peak / size:4.2f}x)  "
+    f"chunking {split_s:7.3f} s  total {total:7.2f} s  sent {n}"
 )

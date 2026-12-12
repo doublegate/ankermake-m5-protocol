@@ -4,6 +4,7 @@ import json
 import logging as log
 import socket
 import time
+from typing import ClassVar
 
 import requests
 
@@ -84,7 +85,7 @@ def unwrap_api(func):
 
 class AnkerHTTPApi:
     scope = None
-    hosts = {
+    hosts: ClassVar[dict[str, str]] = {
         "eu": "make-app-eu.ankermake.com",
         "us": "make-app.ankermake.com",
     }

@@ -43,7 +43,7 @@ def _resolve_to(monkeypatch, ip):
         "172.16.0.1",
         "169.254.169.254",
         "100.64.1.2",
-        "0.0.0.0",  # noqa: S104 -- test data: an address the validator must refuse
+        "0.0.0.0",
         "224.0.0.1",
         "::1",
         "fe80::1",

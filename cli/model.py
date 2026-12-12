@@ -261,9 +261,9 @@ class Serialize:
             else:
                 raise KeyError(k)
 
-            if v.type == bytes and isinstance(value, str):
+            if v.type is bytes and isinstance(value, str):
                 value = unhex(value)
-            elif v.type == datetime and not isinstance(value, datetime):
+            elif v.type is datetime and not isinstance(value, datetime):
                 value = datetime.fromtimestamp(value)
 
             res[k] = value
@@ -273,9 +273,9 @@ class Serialize:
         res = {}
         for k, v in self.__dataclass_fields__.items():
             res[k] = getattr(self, k)
-            if v.type == bytes:
+            if v.type is bytes:
                 res[k] = enhex(res[k])
-            elif v.type == datetime:
+            elif v.type is datetime:
                 res[k] = res[k].timestamp()
         return res
 

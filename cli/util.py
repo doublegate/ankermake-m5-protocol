@@ -17,7 +17,7 @@ def require_python_version(major, minor):
     # Compare as a tuple: checking major and minor separately rejected e.g. 4.0 against 3.13.
     if (vi.major, vi.minor) < (major, minor):
         sys.stderr.write(
-            "ERROR: Python version too old (%d.%d required but %d.%d installed)\n" % (major, minor, vi.major, vi.minor)
+            f"ERROR: Python version too old ({major}.{minor} required but {vi.major}.{vi.minor} installed)\n"
         )
         exit(1)
 

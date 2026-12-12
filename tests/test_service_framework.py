@@ -254,7 +254,8 @@ def test_service_start_failure_logging_suppresses_duplicate_tracebacks(monkeypat
     )
     assert records[1] == (
         "warning",
-        "DummyService: Start failure is repeating (No printer IP found). Suppressing duplicate start-failure logs while retrying",
+        "DummyService: Start failure is repeating (No printer IP found). "
+        "Suppressing duplicate start-failure logs while retrying",
     )
     assert records[2] == (
         "warning",

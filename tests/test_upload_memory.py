@@ -66,7 +66,7 @@ SAMPLES = {
     "no-g28": _gcode().replace(b"G28", b"G29"),
     "no-trailing-newline": _gcode().rstrip(b"\n"),
     "blank-lines": b"\n\n; estimated printing time = 5m\n\n\nG28\n\nG1 X1\n",
-    "form-feed-and-unicode-sep": "; a\x0cb ; estimated printing time = 7s\nG28 X\n".encode(),
+    "form-feed-and-unicode-sep": "; a\x0cb ; estimated printing time = 7s\nG28 X\n".encode(),  # noqa: RUF001 -- the Unicode line separator is the case under test
     "empty": b"",
 }
 

@@ -98,7 +98,7 @@ def test_account_fields_are_optional():
         ("p2p_key", "has space in it"),
         ("p2p_key", "short"),
         ("ip_addr", "printer.local"),
-        ("ip_addr", "0.0.0.0"),  # noqa: S104 -- an invalid value the validator must refuse
+        ("ip_addr", "0.0.0.0"),
         ("ip_addr", "255.255.255.255"),
         ("ip_addr", "224.0.0.1"),
         ("ip_addr", "127.0.0.1"),

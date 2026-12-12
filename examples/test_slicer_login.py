@@ -19,7 +19,7 @@ try:
     accounts = json.loads(accounts_path.read_text())
 except Exception as e:
     print(f"Failed to read accounts.json: {e}")
-    raise SystemExit(1)
+    raise SystemExit(1) from e
 
 email = accounts.get("username")
 password = accounts.get("secret")

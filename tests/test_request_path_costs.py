@@ -135,7 +135,7 @@ def test_the_cli_modules_load_without_flask():
     import sys
 
     code = "import sys, cli.config, cli.mqtt, cli.pppp, cli.util; print('flask' in sys.modules)"
-    out = subprocess.run(  # noqa: S603 -- this interpreter and a fixed script
+    out = subprocess.run(
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=web.ROOT_DIR
     ).stdout.strip()
     assert out == "False"

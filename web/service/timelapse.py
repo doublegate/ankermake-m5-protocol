@@ -888,7 +888,7 @@ class TimelapseService:
             return
 
         host = os.getenv("FLASK_HOST") or "127.0.0.1"
-        if host in {"0.0.0.0", "::"}:
+        if host in {"0.0.0.0", "::"}:  # noqa: S104 -- compared, not bound: a wildcard listen address maps to loopback
             host = "127.0.0.1"
         port = os.getenv("FLASK_PORT") or "4470"
         # Authenticate to /video with the internal token, never the API key (SEC-08).
@@ -1372,7 +1372,7 @@ class TimelapseService:
 
         preset, threads, timeout = _assembly_settings()
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # noqa: S603 -- argument list, no shell: the resolved ffmpeg binary
                 [
                     ffmpeg_path,
                     "-loglevel",
@@ -1395,8 +1395,7 @@ class TimelapseService:
                     "+faststart",
                     output_path,
                 ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                capture_output=True,
                 timeout=timeout,
             )
             if result.returncode == 0 and os.path.exists(output_path):
