@@ -3,7 +3,8 @@
 
     python3 scripts/mqtt_broker_tool.py passwd PASSWD_FILE ankerctl --generate PASSWORD_OUT
     python3 scripts/mqtt_broker_tool.py passwd PASSWD_FILE NAME --password-file FILE
-    python3 scripts/mqtt_broker_tool.py probe --cert server-cert.pem --key server-key.pem [--passwd PASSWD_FILE]
+    python3 scripts/mqtt_broker_tool.py probe --cert server-cert.pem --key server-key.pem --bind ADDRESS \
+        [--allow-ip PRINTER_IP] [--passwd PASSWD_FILE --printer-sn SERIAL [--replace]]
 
 ``passwd`` adds or replaces one account in a Mosquitto password file (the PBKDF2-SHA512 ``$7$``
 format of ``mosquitto_passwd``), reading the password from a file or generating a random one
@@ -17,7 +18,10 @@ TLS version, and the MQTT CONNECT the printer sent: protocol level, client id, k
 username and whether a password came with it. It refuses the connection afterwards (CONNACK
 "not authorized"), so the printer retries. With ``--passwd`` it stores the printer's
 username and a hash of its password in the Mosquitto password file, so the broker can admit the
-printer as an authenticated client; the password itself is never shown.
+printer as an authenticated client; the password itself is never shown. Only the printer's own
+account is stored (``--printer-sn`` gives ``eufy_fdm_<serial>``, ``--expect-user`` any other
+name), never ``ankerctl`` or ``healthcheck``, and an existing entry only with ``--replace``;
+``--bind`` is required and ``--allow-ip`` limits clients to the printer's address.
 """
 
 import argparse
@@ -36,6 +40,10 @@ from dataclasses import dataclass, field
 PBKDF2_ITERATIONS = 1000
 SALT_BYTES = 12
 MAX_PASSWORD_FILE_BYTES = 4096
+# Accounts the offline stack makes itself (offline/setup-users.sh); the probe never writes them.
+RESERVED_ACCOUNTS = frozenset({"ankerctl", "healthcheck"})
+# The username an M5 sent to a local broker (documentation/offline-feasibility.md, task T1).
+PRINTER_USER_PREFIX = "eufy_fdm_"
 
 
 def hash_password(password: str, salt: bytes | None = None, iterations: int = PBKDF2_ITERATIONS) -> str:
@@ -64,8 +72,11 @@ def _check_username(name: str) -> str:
     return name
 
 
-def set_password_entry(passwd_file: str, username: str, password: str) -> None:
-    """Add or replace ``username`` in ``passwd_file`` (created 0600; other lines are kept)."""
+def set_password_entry(passwd_file: str, username: str, password: str, replace: bool = True) -> None:
+    """Add or replace ``username`` in ``passwd_file`` (created 0600; other lines are kept).
+
+    With ``replace=False`` an existing entry for ``username`` is an error, not overwritten.
+    """
     _check_username(username)
     if not password:
         raise ValueError("refusing an empty password")
@@ -73,6 +84,8 @@ def set_password_entry(passwd_file: str, username: str, password: str) -> None:
     if os.path.exists(passwd_file):
         with open(passwd_file, encoding="utf-8") as fd:
             lines = [line.rstrip("\n") for line in fd if line.strip()]
+    if not replace and any(line.split(":", 1)[0] == username for line in lines):
+        raise ValueError(f"{passwd_file} already has an entry for {username}")
     lines = [line for line in lines if line.split(":", 1)[0] != username]
     lines.append(f"{username}:{hash_password(password)}")
     tmp = f"{passwd_file}.tmp-{os.getpid()}"
@@ -234,10 +247,34 @@ class ProbeResult:
     stored_password_for: str | None = None
 
 
+def check_store_options(passwd_file: str | None, expected_user: str | None) -> None:
+    """Storing an account is limited to the one printer account the operator names."""
+    if passwd_file is None:
+        return
+    if not expected_user:
+        raise ValueError("storing the printer's account needs expected_user (--printer-sn or --expect-user)")
+    _check_username(expected_user)
+    if expected_user in RESERVED_ACCOUNTS:
+        raise ValueError(f"{expected_user} is a reserved broker account; the probe never writes it")
+
+
 def probe_once(
-    listener: socket.socket, context: ssl.SSLContext, timeout: float, passwd_file: str | None = None
+    listener: socket.socket,
+    context: ssl.SSLContext,
+    timeout: float,
+    passwd_file: str | None = None,
+    *,
+    expected_user: str | None = None,
+    replace: bool = False,
+    allow_ip: str | None = None,
 ) -> ProbeResult:
-    """Accept one client on ``listener`` and report its TLS handshake and MQTT CONNECT."""
+    """Accept one client on ``listener`` and report its TLS handshake and MQTT CONNECT.
+
+    With ``passwd_file`` the client's account is stored only when its username is
+    ``expected_user`` (never a reserved account), and an existing entry only with ``replace``.
+    With ``allow_ip`` a client from another address is closed before the TLS handshake.
+    """
+    check_store_options(passwd_file, expected_user)
     sni: list[str | None] = [None]
 
     def remember_sni(_sock, server_name, _ctx):
@@ -248,6 +285,11 @@ def probe_once(
     raw, addr = listener.accept()
     raw.settimeout(30)
     result = ProbeResult(peer=f"{addr[0]}:{addr[1]}", handshake="ok")
+    if allow_ip is not None and addr[0] != allow_ip:
+        raw.close()
+        result.handshake = "not attempted"
+        result.error = f"{addr[0]} is not the allowed address {allow_ip}; connection closed"
+        return result
     try:
         try:
             conn = context.wrap_socket(raw, server_side=True)
@@ -273,11 +315,14 @@ def probe_once(
         raw.close()
     info = result.connect
     if passwd_file and info and info.username and info.password:
-        try:
-            set_password_entry(passwd_file, info.username, info.password.decode("utf-8"))
-            result.stored_password_for = info.username
-        except (UnicodeDecodeError, ValueError) as err:
-            result.error = f"could not store the printer's password: {err}"
+        if info.username != expected_user:
+            result.error = f"{info.username} is not the expected printer account {expected_user}; nothing stored"
+        else:
+            try:
+                set_password_entry(passwd_file, info.username, info.password.decode("utf-8"), replace=replace)
+                result.stored_password_for = info.username
+            except (UnicodeDecodeError, ValueError) as err:
+                result.error = f"could not store the printer's password: {err}"
     return result
 
 
@@ -331,17 +376,24 @@ def main(argv: list[str] | None = None) -> int:
     probe = sub.add_parser("probe", help="report what a connecting printer presents (TLS and MQTT CONNECT)")
     probe.add_argument("--cert", required=True, help="the broker certificate to present (server-cert.pem)")
     probe.add_argument("--key", required=True, help="its private key")
-    probe.add_argument(
-        "--bind",
-        default="0.0.0.0",  # noqa: S104 -- the printer connects over the network; --bind narrows it
-        help="address to listen on (default 0.0.0.0)",
-    )
+    probe.add_argument("--bind", required=True, help="address to listen on: the interface the printer reaches")
     probe.add_argument("--port", type=int, default=8789)
     probe.add_argument("--timeout", type=float, default=600, help="seconds to wait for each client")
     probe.add_argument("--count", type=int, default=1, help="clients to accept before exiting")
     probe.add_argument("--passwd", help="store the printer's username and password hash in this file")
+    probe.add_argument("--printer-sn", help="the printer's serial: only eufy_fdm_<serial> is stored")
+    probe.add_argument("--expect-user", help="store only this username (instead of --printer-sn)")
+    probe.add_argument("--replace", action="store_true", help="replace an existing entry for that username")
+    probe.add_argument("--allow-ip", help="accept clients from this address only (the printer's)")
 
     args = parser.parse_args(argv)
+    expected_user = None
+    if args.command == "probe":
+        expected_user = args.expect_user or (f"{PRINTER_USER_PREFIX}{args.printer_sn}" if args.printer_sn else None)
+        try:
+            check_store_options(args.passwd, expected_user)
+        except ValueError as err:
+            parser.error(str(err))
     if args.command == "passwd":
         try:
             if args.generate:
@@ -361,7 +413,15 @@ def main(argv: list[str] | None = None) -> int:
         for _ in range(args.count):
             started = time.monotonic()
             try:
-                result = probe_once(listener, context, args.timeout, args.passwd)
+                result = probe_once(
+                    listener,
+                    context,
+                    args.timeout,
+                    args.passwd,
+                    expected_user=expected_user,
+                    replace=args.replace,
+                    allow_ip=args.allow_ip,
+                )
             except TimeoutError:
                 print(f"No client within {args.timeout:.0f} s", file=sys.stderr)
                 return 2

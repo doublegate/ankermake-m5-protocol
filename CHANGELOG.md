@@ -31,7 +31,9 @@ point at that repository. 1.11.2 is the first release of this fork
 - `scripts/mqtt_broker_tool.py`: `passwd` adds broker accounts to a Mosquitto password file
   (passwords generated into 0600 files, never printed); `probe` reports what a connecting
   printer presents (TLS handshake result, server name, TLS version, MQTT CONNECT fields) for the
-  printer session of sprint 8.1, and can store the printer's account.
+  printer session of sprint 8.1, and can store the printer's account: only the expected one
+  (`--printer-sn`/`--expect-user`), never `ankerctl` or `healthcheck`, an existing entry only
+  with `--replace`, on an explicit `--bind` address, optionally from `--allow-ip` only.
 - `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts.
 
 ### Changed

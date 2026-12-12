@@ -149,12 +149,12 @@ def certs(tmp_path_factory):
     return base
 
 
-def _probe(certs, ca_name, username, password, passwd=None):
+def _probe(certs, ca_name, username, password, passwd=None, **store):
     context = tool._server_context(str(certs / "ours" / "server-cert.pem"), str(certs / "ours" / "server-key.pem"))
     listener = socket.create_server(("127.0.0.1", 0))
     port = listener.getsockname()[1]
     results = []
-    thread = threading.Thread(target=lambda: results.append(tool.probe_once(listener, context, 10, passwd)))
+    thread = threading.Thread(target=lambda: results.append(tool.probe_once(listener, context, 10, passwd, **store)))
     thread.start()
     connected = []
     client = paho.Client(paho.CallbackAPIVersion.VERSION2, client_id="device_probe_test")
@@ -176,7 +176,9 @@ def _probe(certs, ca_name, username, password, passwd=None):
 
 def test_probe_reports_handshake_sni_and_connect_and_stores_a_hash(certs, tmp_path):
     passwd = tmp_path / "passwd"
-    result, connected = _probe(certs, "ours", "eufy_fdm_TEST", "printer-secret", str(passwd))
+    result, connected = _probe(
+        certs, "ours", "eufy_fdm_TEST", "printer-secret", str(passwd), expected_user="eufy_fdm_TEST"
+    )
     assert result.handshake == "ok"
     assert result.sni == "localhost"
     assert result.tls_version in ("TLSv1.2", "TLSv1.3")
@@ -197,3 +199,70 @@ def test_probe_reports_a_client_that_rejects_the_certificate(certs):
     assert result.handshake != "ok"
     assert result.connect is None
     assert "TLS handshake: FAILED" in tool.describe(result)
+
+
+# --- storing the printer's account is limited to the expected printer (security review) ---
+
+
+def _bare_probe(certs, passwd, **store):
+    """probe_once() with no client: option checks must fail before it waits for one."""
+    context = tool._server_context(str(certs / "ours" / "server-cert.pem"), str(certs / "ours" / "server-key.pem"))
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        return tool.probe_once(listener, context, 0.5, passwd, **store)
+
+
+def test_probe_stores_nothing_without_an_expected_user(certs, tmp_path):
+    passwd = tmp_path / "passwd"
+    with pytest.raises(ValueError, match="expected_user"):
+        _bare_probe(certs, str(passwd))
+    assert not passwd.exists()
+
+
+def test_probe_refuses_a_username_other_than_the_printers(certs, tmp_path):
+    passwd = tmp_path / "passwd"
+    result, _ = _probe(certs, "ours", "eufy_fdm_OTHER", "pw", str(passwd), expected_user="eufy_fdm_TEST")
+    assert result.stored_password_for is None
+    assert "not the expected printer account" in result.error
+    assert not passwd.exists()
+
+
+@pytest.mark.parametrize("name", sorted(tool.RESERVED_ACCOUNTS))
+def test_probe_never_stores_a_reserved_account(certs, tmp_path, name):
+    passwd = tmp_path / "passwd"
+    with pytest.raises(ValueError, match="reserved"):
+        _bare_probe(certs, str(passwd), expected_user=name)
+    assert not passwd.exists()
+
+
+def test_probe_does_not_replace_an_existing_entry_without_the_flag(certs, tmp_path):
+    passwd = tmp_path / "passwd"
+    tool.set_password_entry(str(passwd), "eufy_fdm_TEST", "original")
+    result, _ = _probe(certs, "ours", "eufy_fdm_TEST", "attacker", str(passwd), expected_user="eufy_fdm_TEST")
+    assert result.stored_password_for is None and "already has" in result.error
+    assert tool.verify_password("original", passwd.read_text().strip().split(":", 1)[1])
+    result, _ = _probe(certs, "ours", "eufy_fdm_TEST", "new", str(passwd), expected_user="eufy_fdm_TEST", replace=True)
+    assert result.stored_password_for == "eufy_fdm_TEST"
+    assert tool.verify_password("new", passwd.read_text().strip().split(":", 1)[1])
+
+
+def test_probe_ignores_clients_from_other_addresses(certs, tmp_path):
+    passwd = tmp_path / "passwd"
+    result, _ = _probe(
+        certs, "ours", "eufy_fdm_TEST", "pw", str(passwd), expected_user="eufy_fdm_TEST", allow_ip="192.0.2.7"
+    )
+    assert result.connect is None and "not the allowed address" in result.error
+    assert not passwd.exists()
+
+
+def test_set_password_entry_can_refuse_to_replace(tmp_path):
+    passwd = tmp_path / "passwd"
+    tool.set_password_entry(str(passwd), "user", "one")
+    with pytest.raises(ValueError, match="already has"):
+        tool.set_password_entry(str(passwd), "user", "two", replace=False)
+
+
+def test_probe_command_needs_an_explicit_bind_address_and_printer_for_storing(tmp_path):
+    with pytest.raises(SystemExit):
+        tool.main(["probe", "--cert", "c", "--key", "k"])  # no --bind
+    with pytest.raises(SystemExit):
+        tool.main(["probe", "--cert", "c", "--key", "k", "--bind", "127.0.0.1", "--passwd", str(tmp_path / "p")])

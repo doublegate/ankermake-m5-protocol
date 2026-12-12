@@ -102,7 +102,8 @@ With Mosquitto stopped (port 8789 free) and the printer's DNS pointing at this h
 ```bash
 python3 scripts/mqtt_broker_tool.py probe \
     --cert offline/mosquitto/certs/server-cert.pem --key offline/mosquitto/certs/server-key.pem \
-    --passwd offline/mosquitto/config/passwd
+    --bind <address the printer reaches> --allow-ip <printer IP> \
+    --passwd offline/mosquitto/config/passwd --printer-sn <printer serial>
 ```
 
 Then restart the printer (it looks the broker up at boot). The probe accepts one connection
@@ -110,7 +111,11 @@ and prints what it saw: whether the TLS handshake completed, the server name the
 for, the TLS version and cipher, and the MQTT CONNECT (protocol level, client id, keepalive,
 username, and whether a password was sent, with its length). It stores the username and a hash
 of the password in the password file, shows neither the password nor its hash, and refuses the
-connection, so the printer retries. Start Mosquitto again; the printer now signs in with its own
+connection, so the printer retries. It stores only the account it was told to expect
+(`--printer-sn` gives `eufy_fdm_<serial>`, the name an M5 was seen to send; `--expect-user`
+names another), never `ankerctl` or `healthcheck`, and does not replace an existing entry
+unless `--replace` is given; any other client is reported and nothing is written. Without
+`--passwd` it only reports. Start Mosquitto again; the printer now signs in with its own
 account. `--count N` watches several connection attempts; `--timeout` sets how long it waits.
 
 If the printer sends no password, Mosquitto cannot admit it with a password file; this is one
