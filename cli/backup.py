@@ -497,32 +497,14 @@ def read_archive(
 
 
 def _config_is_well_formed(cfg):
-    from cli.model import Account, Config, Printer
+    from cli.model import Config
 
     if not isinstance(cfg, Config):
         return False
-    account = cfg.account
-    if account is not None:
-        if not isinstance(account, Account) or account.region not in ("us", "eu"):
-            return False
-        if not all(isinstance(getattr(account, f), str) for f in ("auth_token", "user_id", "email", "country")):
-            return False
-    if not isinstance(cfg.printers, list):
+    if cfg.account is not None and not _account_is_well_formed(cfg.account):
         return False
-    for printer in cfg.printers:
-        if not isinstance(printer, Printer):
-            return False
-        if not isinstance(printer.mqtt_key, bytes) or len(printer.mqtt_key) not in MQTT_KEY_LENGTHS:
-            return False
-        if not (isinstance(printer.sn, str) and printer.sn):
-            return False
-        if not all(
-            isinstance(getattr(printer, f), str)
-            for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")
-        ):
-            return False
-        if not (isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)):
-            return False
+    if not isinstance(cfg.printers, list) or not all(_printer_is_well_formed(p) for p in cfg.printers):
+        return False
     for section in ("notifications", "timelapse", "home_assistant", "filament_service", "camera"):
         if not isinstance(getattr(cfg, section), dict):
             return False
@@ -531,6 +513,30 @@ def _config_is_well_formed(cfg):
         if isinstance(value, bool) or not isinstance(value, int):
             return False
     return True
+
+
+def _account_is_well_formed(account):
+    from cli.model import Account
+
+    if not isinstance(account, Account) or account.region not in ("us", "eu"):
+        return False
+    return all(isinstance(getattr(account, f), str) for f in ("auth_token", "user_id", "email", "country"))
+
+
+def _printer_is_well_formed(printer):
+    from cli.model import Printer
+
+    if not isinstance(printer, Printer):
+        return False
+    if not isinstance(printer.mqtt_key, bytes) or len(printer.mqtt_key) not in MQTT_KEY_LENGTHS:
+        return False
+    if not (isinstance(printer.sn, str) and printer.sn):
+        return False
+    if not all(
+        isinstance(getattr(printer, f), str) for f in ("name", "model", "ip_addr", "wifi_mac", "p2p_duid", "p2p_key")
+    ):
+        return False
+    return isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)
 
 
 def _parse_config(config, data):
