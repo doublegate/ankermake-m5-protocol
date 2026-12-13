@@ -10,6 +10,7 @@ a pairing window that a signed-in user opens, and issues a key only after that u
 request in ankerctl's UI. No key is ever issued without that decision.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -78,9 +79,26 @@ class AppKeyStore:
     def __init__(self, path: Path | str, secret: str) -> None:
         self._path = Path(path)
         self._secret = secret.encode()
-        self._lock = threading.Lock()
+        # Reentrant: held() keeps it across a backup restore and the reload that follows.
+        self._lock = threading.RLock()
         self._records: list[dict[str, Any]] = self._load()
         self._persisted_use: dict[str, float] = {}
+
+    @contextlib.contextmanager
+    def held(self):
+        """Hold every read and write of the store, for a backup restore that replaces its files
+        and then reload()s: a use recorded in between would write the old records back."""
+        with self._lock:
+            yield
+
+    def reload(self, secret_path: Path | str) -> None:
+        """Read the store and its secret again (after a backup restore replaced both files)."""
+        secret = Path(secret_path).read_text(encoding="utf-8").strip()
+        with self._lock:
+            self._secret = secret.encode()
+            self._records = self._load()
+            self._persisted_use = {}
+        log.info("OctoPrint application keys reloaded (%d key(s))", len(self._records))
 
     def _load(self) -> list[dict[str, Any]]:
         try:
@@ -134,15 +152,17 @@ class AppKeyStore:
             "id": secrets.token_hex(4),
             "name": name,
             "scopes": list(chosen),
-            "hash": self._hash(key),
             "created": int(time.time()),
             "source": source,
             "last_used": None,
             "last_address": None,
         }
+        # Hashed under the lock, with the secret in force when the record is stored (a restore
+        # may reload() a new secret in between).
         with self._lock:
             if len(self._records) >= MAX_KEYS:
                 raise AppKeyError(f"at most {MAX_KEYS} application keys; revoke one first")
+            record["hash"] = self._hash(key)
             self._records.append(record)
             self._save()
         log.info(f"OctoPrint application key {record['id']} created for {name!r} ({source}), scopes {list(chosen)}")
@@ -168,9 +188,9 @@ class AppKeyStore:
         """The record of ``key``, or None. Every stored hash is compared in constant time."""
         if not key:
             return None
-        supplied = self._hash(key)
         found = None
         with self._lock:
+            supplied = self._hash(key)
             for rec in self._records:
                 if hmac.compare_digest(rec["hash"], supplied):
                     found = rec
@@ -186,10 +206,9 @@ class AppKeyStore:
             return None
         found = None
         with self._lock:
-            records = [dict(rec) for rec in self._records]
-        for rec in records:
-            if hmac.compare_digest(self.webcam_token(rec), token):
-                found = rec
+            for rec in self._records:
+                if hmac.compare_digest(self.webcam_token(rec), token):
+                    found = dict(rec)
         return found
 
     def touch(self, key_id: str, address: str | None) -> None:

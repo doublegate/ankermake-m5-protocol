@@ -28,11 +28,13 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import struct
 import tempfile
 import time
+import uuid
 import zipfile
 import zlib
 from datetime import UTC, datetime
@@ -55,6 +57,22 @@ DATABASE_MEMBERS = ("history.db", "filament.db")
 # The table each database must hold (web/service/history.py, web/service/filament.py).
 DATABASE_TABLES = {"history.db": "print_history", "filament.db": "filaments"}
 MANIFEST_MEMBER = "manifest.json"
+# Small state files of the OctoPrint-compatible layer (ADR 0014). The UUID (Home Assistant's
+# unique ID, no secret) goes into every archive. The application-key store and its HMAC secret go
+# only into encrypted exports and the local pre-import archive: with the secret, the stored
+# records yield every key's webcam token. camera_token.key and flask_secret.key stay out of every
+# archive (regenerated on start).
+UUID_MEMBER = "octoprint_upnp_uuid"
+APP_KEYS_MEMBER = "octoprint_app_keys.json"
+APP_KEYS_SECRET_MEMBER = "octoprint_app_keys.secret"  # noqa: S105 -- a file name, not a secret
+SECRET_FILE_MEMBERS = (APP_KEYS_MEMBER, APP_KEYS_SECRET_MEMBER)
+FILE_MEMBERS = (UUID_MEMBER, *SECRET_FILE_MEMBERS)
+MAX_FILE_MEMBER_BYTES = 256 * 1024
+# The key store's rules, as web/appkeys.py has them (this module must not import the web package;
+# tests/test_backup_octoprint_state.py keeps both in step).
+APP_KEY_SCOPES = ("read", "files", "control")
+MAX_APP_KEYS = 32
+MAX_APP_KEY_NAME = 64
 
 MAGIC = b"ANKCTLBK"
 ENVELOPE_VERSION = 1
@@ -169,12 +187,18 @@ def _too_large(name):
     return BackupError(f"{name} is too large to back up (limit {MAX_UNPACKED_BYTES // (1024 * 1024)} MB in total)")
 
 
-def build_archive(config_root: str | os.PathLike[str], require_config: bool = True, best_effort: bool = False) -> bytes:
+def build_archive(
+    config_root: str | os.PathLike[str],
+    require_config: bool = True,
+    best_effort: bool = False,
+    include_secrets: bool = False,
+) -> bytes:
     """Return the plain (unencrypted) archive of ``config_root`` as bytes.
 
     ``best_effort`` is for the pre-import safety copy: a database SQLite cannot read (for
     example after a power loss) is archived as its raw bytes with a warning instead of
-    aborting, so a broken install can still be restored over.
+    aborting, so a broken install can still be restored over. ``include_secrets`` adds the
+    OctoPrint application-key store (encrypted exports and the pre-import copy only).
     """
     config_root = Path(config_root)
     config_path = config_root / CONFIG_MEMBER
@@ -183,6 +207,16 @@ def build_archive(config_root: str | os.PathLike[str], require_config: bool = Tr
         members[CONFIG_MEMBER] = config_path.read_bytes()
     elif require_config:
         raise BackupError("No configuration to export: run 'config login', 'config import' or 'config manual' first")
+
+    for name in FILE_MEMBERS if include_secrets else (UUID_MEMBER,):
+        path = config_root / name
+        if path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_FILE_MEMBER_BYTES:
+            members[name] = path.read_bytes()
+    # One without the other is useless in an export: both or neither. The pre-import copy keeps
+    # whatever exists, so a failed restore puts back exactly what was there.
+    if include_secrets and not best_effort and not all(name in members for name in SECRET_FILE_MEMBERS):
+        for name in SECRET_FILE_MEMBERS:
+            members.pop(name, None)
 
     total = sum(len(data) for data in members.values())
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=config_root) as tmp:
@@ -347,7 +381,7 @@ def _package(config_root, passphrase):
     # Cheapest checks first: the passphrase before any snapshot, the plain size before scrypt.
     if passphrase is not None:
         _check_passphrase(passphrase)
-    plain = build_archive(config_root)
+    plain = build_archive(config_root, include_secrets=passphrase is not None)
     if len(plain) > MAX_ARCHIVE_BYTES:
         raise BackupError(f"The backup is larger than {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB")
     with zipfile.ZipFile(io.BytesIO(plain)) as zf:
@@ -470,7 +504,7 @@ def read_archive(
 
 def _unpack_members(blob: bytes) -> dict[str, bytes]:
     """The archive's members, read by exact known name within MAX_UNPACKED_BYTES."""
-    allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS}
+    allowed = {MANIFEST_MEMBER, CONFIG_MEMBER, *DATABASE_MEMBERS, *FILE_MEMBERS}
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             infos = zf.infolist()
@@ -561,6 +595,81 @@ def _printer_is_well_formed(printer):
     ):
         return False
     return isinstance(printer.api_hosts, list) and isinstance(printer.p2p_hosts, list)
+
+
+_SECRET_TEXT = re.compile(r"^[A-Za-z0-9_\-]{16,128}$")
+
+
+def _check_file_members(members: dict[str, bytes]) -> None:
+    """Validate the OctoPrint state files before anything is switched (no value in any error)."""
+    if UUID_MEMBER in members:
+        try:
+            uuid.UUID(members[UUID_MEMBER].decode("ascii").strip())
+        except (UnicodeDecodeError, ValueError):
+            raise BackupError(f"{UUID_MEMBER} in the backup is not a UUID") from None
+    present = [name for name in SECRET_FILE_MEMBERS if name in members]
+    if present and len(present) != len(SECRET_FILE_MEMBERS):
+        raise BackupError("The backup holds only part of the OctoPrint application-key store")
+    if not present:
+        return
+    try:
+        store = json.loads(members[APP_KEYS_MEMBER])
+        if not isinstance(store, dict) or not isinstance(store.get("keys"), list):
+            raise ValueError
+        _check_key_records(store["keys"])
+    except ValueError:
+        raise BackupError(f"{APP_KEYS_MEMBER} in the backup is damaged") from None
+    try:
+        secret = members[APP_KEYS_SECRET_MEMBER].decode("ascii").strip()
+    except UnicodeDecodeError:
+        secret = ""
+    if not _SECRET_TEXT.match(secret):
+        raise BackupError(f"{APP_KEYS_SECRET_MEMBER} in the backup is damaged")
+
+
+_KEY_ID = re.compile(r"^[0-9a-f]{8}$")
+_KEY_HASH = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _check_key_records(records: list) -> None:
+    """Every record must be one the key store itself writes; any other refuses the whole store."""
+    if len(records) > MAX_APP_KEYS:
+        raise ValueError
+    ids, hashes = set(), set()
+    for rec in records:
+        if not isinstance(rec, dict):
+            raise ValueError
+        key_id, key_hash, scopes, name = rec.get("id"), rec.get("hash"), rec.get("scopes"), rec.get("name")
+        if not (isinstance(key_id, str) and _KEY_ID.match(key_id)):
+            raise ValueError
+        if not (isinstance(key_hash, str) and _KEY_HASH.match(key_hash)):
+            raise ValueError
+        # As normalize_scopes() stores them: known scopes, "read" always, in SCOPES order.
+        if not isinstance(scopes, list) or tuple(scopes) != tuple(s for s in APP_KEY_SCOPES if s in scopes):
+            raise ValueError
+        if "read" not in scopes or len(set(scopes)) != len(scopes):
+            raise ValueError
+        if not isinstance(name, str) or not name.strip() or len(name) > MAX_APP_KEY_NAME or not name.isprintable():
+            raise ValueError
+        if key_id in ids or key_hash in hashes:
+            raise ValueError
+        ids.add(key_id)
+        hashes.add(key_hash)
+
+
+def _write_file_member(live: Path, data: bytes) -> None:
+    """Put a state file in place, 0600, crash-safely (never through a symlink)."""
+    with tempfile.NamedTemporaryFile(dir=live.parent, prefix=f".{live.name}.", suffix=".tmp", delete=False) as tmp:
+        tmp_name = tmp.name
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    try:
+        os.replace(tmp_name, live)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def _parse_config(config, data):
@@ -715,7 +824,8 @@ def save_previous_state(config_root: str | os.PathLike[str]) -> Path:
     An unreadable database is kept as raw bytes (see build_archive), and a name taken by a
     concurrent request gets a numeric suffix.
     """
-    data = build_archive(config_root, require_config=False, best_effort=True)
+    # Local, 0600 in a 0700 folder beside the secrets themselves: it keeps the key store too.
+    data = build_archive(config_root, require_config=False, best_effort=True, include_secrets=True)
     backups = Path(config_root) / PREVIOUS_BACKUP_DIR
     backups.mkdir(mode=0o700, exist_ok=True)
     os.chmod(backups, 0o700)
@@ -747,6 +857,12 @@ def _rollback(root, switched, previous, tmp):
         live = root / name
         source = Path(tmp) / f"rollback-{name}"
         try:
+            if name in FILE_MEMBERS:
+                if name in old:
+                    _write_file_member(live, old[name])
+                else:
+                    live.unlink(missing_ok=True)  # it did not exist before this restore
+                continue
             if name not in old:
                 _remove_database_files(live)  # it did not exist before this restore
                 continue
@@ -765,7 +881,11 @@ def _rollback(root, switched, previous, tmp):
 
 
 def restore(
-    config: "AnkerConfigManager", blob: bytes, passphrase: str | None = None, overwrite: bool = False
+    config: "AnkerConfigManager",
+    blob: bytes,
+    passphrase: str | None = None,
+    overwrite: bool = False,
+    _trusted: bool = False,
 ) -> dict[str, Any]:
     """Restore an archive into ``config`` (an AnkerConfigManager) with no cloud call.
 
@@ -777,6 +897,21 @@ def restore(
     """
     members = read_archive(blob, passphrase)
     cfg = _parse_config(config, members[CONFIG_MEMBER])
+    # The key store is authentication data: only an encrypted archive (which only the holder of
+    # the passphrase can make) may install it. A plain one could plant keys; its copy is ignored
+    # and the existing files stay. ``_trusted`` is for ankerctl's own pre-import archive and is
+    # never set by the CLI or the web import.
+    skipped = []
+    if not (_trusted or is_encrypted(blob)):
+        skipped = [name for name in SECRET_FILE_MEMBERS if name in members]
+        for name in skipped:
+            members.pop(name)
+        if skipped:
+            log.warning(
+                "The backup is not encrypted: the OctoPrint application keys in it were ignored "
+                "(they are restored only from an encrypted backup); the existing ones are kept"
+            )
+    _check_file_members(members)
     root = Path(config.config_root)
     exists = config.config_path("default").exists()
     if exists and not overwrite:
@@ -790,7 +925,8 @@ def restore(
                 snapshots[name].write_bytes(members[name])
                 _check_database(snapshots[name], name)
 
-        replaces_something = exists or any((root / name).exists() for name in snapshots)
+        files = {name: members[name] for name in FILE_MEMBERS if name in members}
+        replaces_something = exists or any((root / name).exists() for name in (*snapshots, *files))
         previous = save_previous_state(root) if replaces_something else None
 
         switched = []  # only what was actually replaced
@@ -798,6 +934,9 @@ def restore(
             for name, snapshot in snapshots.items():
                 _replace_database(snapshot, root / name)
                 switched.append(name)
+            for name, data in files.items():
+                switched.append(name)  # before the write: a half-done write is rolled back too
+                _write_file_member(root / name, data)
             config.save("default", cfg)
         except Exception as err:
             reason = f"{type(err).__name__}: {err}"
@@ -814,8 +953,31 @@ def restore(
                 ) from None
             raise BackupError(f"Restore failed ({reason}); nothing was changed.{kept}") from None
 
+    app_keys, notice = _installed_keys_notice(members)
+    if notice:
+        log.warning(notice)
     return {
         "files": sorted(members),
         "printers": len(cfg.printers),
         "previous_backup": previous,
+        "skipped": skipped,
+        "app_keys": app_keys,
+        "app_keys_notice": notice,
     }
+
+
+def _installed_keys_notice(members: dict[str, bytes]) -> tuple[list[dict[str, str]], str | None]:
+    """The application keys a restore installed (id and name only, never a hash or the secret).
+
+    Importing a backup trusts everything in it, these keys included, so the restore says which
+    ones it installed for the user to review.
+    """
+    if APP_KEYS_MEMBER not in members:
+        return [], None
+    keys = [{"id": rec["id"], "name": rec["name"]} for rec in json.loads(members[APP_KEYS_MEMBER])["keys"]]
+    listed = ", ".join(f"{key['id']} ({key['name']})" for key in keys) or "none"
+    plural = "" if len(keys) == 1 else "s"
+    return keys, (
+        f"Restored {len(keys)} OctoPrint application key{plural} from the backup: {listed}. "
+        "Review them in Setup -> OctoPrint apps and revoke any you do not recognise."
+    )

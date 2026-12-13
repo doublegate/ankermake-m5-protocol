@@ -760,6 +760,9 @@ def _config_restore(env: Environment, backup_file: BinaryIO, yes: bool) -> None:
         f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
         "Restart the web server (or use Setup -> Reload Services) to use it."
     )
+    if summary.get("app_keys_notice"):
+        # Logged at WARNING by the restore as well; repeated here with what to do next.
+        log.info("OctoPrint application keys restored: restart ankerctl for them to take effect.")
 
 
 @config.command("manual")

@@ -4,6 +4,7 @@ login, manual setup, encrypted export and import, the upload rate, and the serve
 Also the template context processors for the reload URL and the ankerctl version.
 """
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -577,7 +578,15 @@ def app_api_ankerctl_config_import() -> ResponseReturnValue:
             return too_large
         passphrase = request.form.get("passphrase") or None
         confirmed = request.form.get("confirm_overwrite") in ("1", "on", "true", "yes")
-        summary = cli.backup.restore(runtime.app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+        store = getattr(runtime.app, "appkeys", None)
+        # The key store is held from before the files are replaced until it is reloaded, so an
+        # OctoPrint client's request in between cannot write the old keys back.
+        with store.held() if store is not None else contextlib.nullcontext():
+            summary = cli.backup.restore(runtime.app.config["config"], blob, passphrase=passphrase, overwrite=confirmed)
+            # The running store must see the restored keys now: a key revoked in the backup stops
+            # working at once, and the restored ones (under the restored secret) work.
+            if store is not None and any(name in summary["files"] for name in cli.backup.SECRET_FILE_MEMBERS):
+                store.reload(runtime.app.config["config"].config_root / cli.backup.APP_KEYS_SECRET_MEMBER)
         log.info("Configuration restored from backup (%d printer(s))", summary["printers"])
         # Open connections must see the restored schema now, not only after a reload (which a
         # cookie-less API client never follows). Still under the lock, so another import or a
@@ -590,12 +599,17 @@ def app_api_ankerctl_config_import() -> ResponseReturnValue:
     finally:
         _backup_crypto_lock.release()
     _mint_session_for_browser()
-    result = {"redirect": _reload_url()}
+    result = {"redirect": _reload_url(), "app_keys_notice": summary.get("app_keys_notice")}
     if failures:
         result["warning"] = (
             "Restored, but re-opening a database failed (" + "; ".join(failures) + "). Restart ankerctl."
         )
         _queue_post_reload_flash(result["warning"], "warning")
+    elif result["app_keys_notice"]:
+        _queue_post_reload_flash(
+            f"Configuration restored from backup with {summary['printers']} printer(s). " + result["app_keys_notice"],
+            "warning",
+        )
     else:
         _queue_post_reload_flash(
             f"Configuration restored from backup with {summary['printers']} printer(s).", "success"

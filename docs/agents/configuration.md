@@ -32,6 +32,24 @@ Config storage, environment variables and Docker deployment detail moved verbati
   `backups/pre-import-<time>.zip` (0600, directory 0700). Databases are written back through the
   SQLite backup API, so a running web server's open connections see the restored data; a
   database the archive does not contain is left as it is.
+- OctoPrint layer state (ADR 0014): `octoprint_upnp_uuid` is in every archive (checked to be a
+  UUID on restore). The application-key store, `octoprint_app_keys.json` plus its HMAC secret
+  `octoprint_app_keys.secret`, goes **only into encrypted exports** (with the secret, the records
+  yield each key's webcam token) and into the local pre-import archive; both or neither. On
+  restore it is accepted only from an encrypted archive (an unencrypted one could plant keys: its
+  copy is ignored with a warning, `skipped` in the summary, the existing files stay); ankerctl's
+  own rollback reads the pre-import archive directly. Every record is checked as the store writes
+  it (8-hex `id`, 64-hex `hash`, scopes in `SCOPES` order with `read`, a printable name of at most
+  64 characters, no duplicates, at most 32), or the whole store is refused. The web import reloads
+  the running store (`AppKeyStore.reload()`) under the import lock, so a key revoked in the backup
+  stops working at once; after `config import` on the command line, restart ankerctl. The store is
+  held (`AppKeyStore.held()`, a reentrant lock) from before the files are replaced until the reload,
+  so a key use recorded in between cannot write the old records back. A restore that installed keys
+  logs at WARNING and returns (`app_keys`, `app_keys_notice`; the web import's JSON and its flash)
+  each key's ID and name, never a hash or the secret: importing trusts the archive, so the user
+  reviews them. No MAC or extra confirmation: the import is an admin action that already trusts the
+  archive's `default.json` with the printer keys.
+  `camera_token.key` and `flask_secret.key` are never in an archive.
 - Hostile archives: only the exporter's scrypt range is accepted (N 2^14..2^16, r <= 8, p = 1,
   at most 64 MiB), checked before any key derivation; at most 64 MB packed and 64 MB unpacked
   in total; only the four known member names, each once. The web endpoints run one export or
