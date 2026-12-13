@@ -253,7 +253,8 @@ Live status and printer controls travel over MQTT, through Anker's cloud broker 
 `ANKERCTL_MQTT_BROKER=local` points ankerctl at a Mosquitto you run instead, verified against
 your own CA (host name included) and with its own broker account; the printer reaches it
 through a DNS rewrite of Anker's MQTT names. `docker-compose_offline.yaml` and `offline/` set up
-a hardened broker (TLS only, no anonymous clients, an ACL). Setting it back to `cloud` and
+a hardened broker (TLS only, no anonymous clients, an ACL that keeps each printer to its own
+topics). Setting it back to `cloud` and
 restarting returns to Anker's broker. Whether every printer firmware accepts a local broker is
 still being confirmed; see [documentation/local-mqtt-broker.md](documentation/local-mqtt-broker.md).
 

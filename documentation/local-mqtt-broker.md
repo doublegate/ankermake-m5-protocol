@@ -24,10 +24,18 @@ printer ──DNS: make-mqtt[-eu].ankermake.com = this host──► Mosquitto :
   ankerctl does not use those names in local mode, so the rewrite does not have to reach it.
 - **TLS:** the broker presents a certificate from a local CA that names Anker's MQTT hosts (for
   the printer) and `localhost`, `127.0.0.1` and `::1` (for ankerctl). ankerctl verifies it
-  against that CA, host name included.
+  against that CA, host name included. In the printer session (firmware V8111) the printer's
+  TLS client checked the host name in the broker certificate, which is why the certificate from
+  the local CA carries Anker's MQTT host names.
 - **Accounts:** no anonymous clients. ankerctl, the printer and the container health check each
-  have an account in Mosquitto's password file; the ACL limits every account to the printer
-  topic trees (`/phone/maker/#`, `/device/maker/#`, `/smart/maker/#`, `/server/maker/#`).
+  have an account in Mosquitto's password file. The printer signs in as `eufy_fdm_<serial>`.
+- **ACL, per printer:** each printer account may use only its own serial's four topic trees
+  (`/phone/maker/<serial>/#`, `/device/maker/<serial>/#`, `/smart/maker/<serial>/#`,
+  `/server/maker/<serial>/#`); ankerctl's account those of every printer; the health check
+  only reads `$SYS/broker/uptime`. Everything else is denied. The printer publishes
+  `/phone/maker/<serial>/notice` and subscribes to `/device/maker/<serial>/command`,
+  `/device/maker/<serial>/query`, `/smart/maker/<serial>/command` and
+  `/server/maker/<serial>/command`. See [The ACL](#the-acl).
 - **Payloads:** unchanged. Printer and ankerctl encrypt with the printer's MQTT key; the broker
   forwards ciphertext and needs no key.
 
@@ -75,8 +83,8 @@ The same data is in `GET /api/health/details` (API key required):
 
 ## The offline Docker stack
 
-`docker-compose_offline.yaml` runs Mosquitto (`offline/mosquitto/config/mosquitto.conf`,
-`offline/mosquitto/config/acl`) and ankerctl in local mode on the host network.
+`docker-compose_offline.yaml` runs Mosquitto (`offline/mosquitto/config/mosquitto.conf`, the
+password file and the generated ACL) and ankerctl in local mode on the host network.
 
 1. **Certificates:** `bash offline/setup-certs.sh` writes into `offline/mosquitto/certs/`:
    `ca-key.pem` (0600; keep it off the machine once the broker certificate exists),
@@ -86,15 +94,76 @@ The same data is in `GET /api/health/details` (API key required):
 2. **Accounts:** `bash offline/setup-users.sh` generates random passwords for `ankerctl` and
    `healthcheck` into `offline/mosquitto/secrets/` (0600, never printed) and adds their hashes to
    `offline/mosquitto/config/passwd`. `ankerctl.password` is given to UID 1000, the ankerctl
-   container's user (`ANKERCTL_UID=<uid>` for an image built with another UID); the password
-   file keeps group 1883 for Mosquitto, also when the probe adds the printer's account later.
-3. **The printer's account** (see below).
+   container's user (`ANKERCTL_UID=<uid>` for an image built with another UID). It then writes
+   the ACL, `offline/mosquitto/config/acl.generated`, from the printer accounts in the password
+   file (see [The ACL](#the-acl)). Both files stay yours, mode 0600 (see
+   [File ownership](#file-ownership)).
+3. **The printer's account** (see below), then `bash offline/setup-users.sh` once more: it keeps
+   the existing accounts and adds the printer's topics to the ACL.
 4. **DNS:** rewrite `make-mqtt.ankermake.com` and `make-mqtt-eu.ankermake.com` to this host.
 5. `docker compose -f docker-compose_offline.yaml up -d`, then check the Setup tab.
 
 The Mosquitto health check is a real TLS check: `mosquitto_sub` with the CA file, the host name
 `localhost` (verified) and the `healthcheck` account. Mosquitto logs connections at notice level
 to stdout (`docker logs mosquitto-anker`), one line per client with its client id and username.
+`mosquitto.conf` names its log levels explicitly (`error`, `warning`, `notice`) with
+`connection_messages true`: those connection lines stay, the per-message lines of `all` do not.
+
+### File ownership
+
+Mosquitto (2.0.16 and later) checks its password file and ACL when it loads them: it warns when
+either is readable by others, or is not owned by the user and group it runs as, and says future
+versions will refuse such files. In the `eclipse-mosquitto` image that user and group are
+`mosquitto`, 1883:1883.
+
+The stack does not ask you to give host files to UID 1883 (which needs root on the host, and
+maps to a different user under rootless Podman). Instead:
+
+- `offline/mosquitto/config/passwd` and `acl.generated` stay yours, mode 0600, as
+  `setup-users.sh` and the probe write them.
+- The Mosquitto container starts with `offline/mosquitto/entrypoint.sh`. As root inside the
+  container, before Mosquitto drops to its user, it copies both files into `/mosquitto/auth` (a
+  tmpfs), owned by 1883:1883 with mode 0600, and then starts Mosquitto as the image would.
+  `mosquitto.conf` reads them from there (`password_file /mosquitto/auth/passwd`,
+  `acl_file /mosquitto/auth/acl`). `MOSQUITTO_UID`/`MOSQUITTO_GID` override 1883 for an image
+  with another user.
+- Every container start copies them again, so after changing either file, restart Mosquitto:
+  `docker compose -f docker-compose_offline.yaml restart mosquitto-anker`.
+
+Without a password file the container stops with a message naming `setup-users.sh`. Without
+`acl.generated` it warns and uses the shipped `offline/mosquitto/config/acl`, which grants
+nothing but the health check's uptime read: the broker runs, but neither the printer nor
+ankerctl can use a topic until the ACL is generated.
+
+If you run Mosquitto outside the container with these files, make them owned by the user and
+group Mosquitto runs as, mode 0600 (or 0640).
+
+### The ACL
+
+`setup-users.sh` (through `scripts/mqtt_broker_tool.py acl PASSWD_FILE ACL_FILE`) writes
+`acl.generated` from the accounts in the password file. For every printer account
+`eufy_fdm_<serial>` it writes a `user` block with `readwrite` on that serial's four topic trees;
+the `ankerctl` account gets the trees of every printer in the file (`--client <name>` for
+another account name), and `healthcheck` reads `$SYS/broker/uptime`. There are no global or
+`pattern` rules: Mosquitto's `%u` substitution would give the whole user name
+(`eufy_fdm_<serial>`), not the serial the topics use, so the rules are written out per printer.
+A serial must be 1 to 64 ASCII letters and digits; anything else (a `/`, `+`, `#`, `%` or a line
+break could widen a rule) is refused and nothing is written. The probe applies the same check to
+`--printer-sn`.
+
+Regenerate it whenever the printer accounts change (a printer added, replaced or removed from the
+password file): `bash offline/setup-users.sh`, then restart Mosquitto. A printer whose account is
+not in the ACL connects but can neither publish nor receive; Mosquitto drops those messages
+silently.
+
+### After joining the printer to a network with the Anker app
+
+Joining the printer to a network through the Anker app binds it to the account again, and the
+printer gets a new MQTT key. ankerctl's configuration still holds the old key, so it can no
+longer decrypt the printer's messages (or the printer its commands). Re-fetch the
+configuration afterwards on the Setup tab (or `./ankerctl.py config login` again). The
+printer's broker password may change with it: if Mosquitto now refuses the printer, run the
+probe again with `--replace`, then `setup-users.sh`.
 
 ### The printer's account
 
@@ -117,8 +186,8 @@ connection, so the printer retries. It stores only the account it was told to ex
 (`--printer-sn` gives `eufy_fdm_<serial>`, the name an M5 was seen to send; `--expect-user`
 names another), never `ankerctl` or `healthcheck`, and does not replace an existing entry
 unless `--replace` is given; any other client is reported and nothing is written. Without
-`--passwd` it only reports. Start Mosquitto again; the printer now signs in with its own
-account. `--count N` watches several connection attempts; `--timeout` sets how long it waits.
+`--passwd` it only reports. Run `bash offline/setup-users.sh` (it adds the printer's topics to
+the ACL) and start Mosquitto again; the printer now signs in with its own account. `--count N` watches several connection attempts; `--timeout` sets how long it waits.
 
 If the printer sends no password, Mosquitto cannot admit it with a password file; this is one
 of the open questions below.
@@ -148,7 +217,7 @@ the broker's own log answer each one; ankerctl's side is already verified by the
 | What does it send in CONNECT? | Probe: protocol level, client id, keepalive, username, and whether a password was sent (stored as a hash with `--passwd`). An earlier M5 log showed MQTT 3.1.1, keepalive 40 and the username `eufy_fdm_<serial>`. |
 | Is the password stable across reboots? | Run the probe twice (`--count 2`, rebooting in between): the second run replaces the first entry; if Mosquitto then refuses the printer after a later reboot, the password changes. |
 | Does it need anything else at boot (time, other hosts)? | The DNS query log of a full boot; the printer was seen asking NTP names (`time.nist.gov`, `pool.ntp.org`) and polling `make-app*.ankermake.com`. With the clock wrong, certificate dates may fail. |
-| Which topics does it publish and subscribe to? | Mosquitto with `log_type subscribe` added for the session, or `mosquitto_sub -t '/phone/maker/#' -v` with the `ankerctl` account. |
+| Which topics does it publish and subscribe to? | Answered for V8111: it publishes `/phone/maker/<serial>/notice` and subscribes to `/device/maker/<serial>/command` and `/query`, `/smart/maker/<serial>/command` and `/server/maker/<serial>/command` (the ACL above). For other firmware: Mosquitto with `log_type subscribe` added for the session. |
 
 ## What the tests prove
 
@@ -156,7 +225,8 @@ the broker's own log answer each one; ankerctl's side is already verified by the
 system `mosquitto`, or the `eclipse-mosquitto:2` image) and shows that ankerctl connects with the
 configured CA and host-name verification, refuses a certificate from another CA and a host the
 certificate does not name (also with `-k`), that the broker refuses anonymous clients and wrong
-passwords and keeps accounts to the printer topics, that a simulated printer and ankerctl
-exchange encrypted messages, and that `ANKERCTL_MQTT_BROKER=cloud` goes back to the cloud
-settings. `tests/test_mqtt_broker_tool.py` covers the password file format (checked against
-`mosquitto_passwd`) and the probe.
+passwords, loads its password file and ACL without permission warnings (also through the
+container entrypoint), keeps accounts to the printer topics and each printer to its own, that a
+simulated printer and ankerctl exchange encrypted messages, and that `ANKERCTL_MQTT_BROKER=cloud`
+goes back to the cloud settings. `tests/test_mqtt_broker_tool.py` covers the password file format (checked against
+`mosquitto_passwd`), the generated ACL, `setup-users.sh` and the probe.

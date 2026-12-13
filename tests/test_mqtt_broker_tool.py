@@ -290,3 +290,135 @@ def test_setup_users_hands_ankerctls_password_to_the_container_user():
     script = (ROOT / "offline" / "setup-users.sh").read_text(encoding="utf-8")
     assert 'chown "$ANKERCTL_UID' in script
     assert "ANKERCTL_UID=${ANKERCTL_UID:-1000}" in script
+
+
+# --- per-printer ACL (T-08.2-09, OPS-19) ---
+
+PRINTER_TREES = ("/phone/maker", "/device/maker", "/smart/maker", "/server/maker")
+
+
+def _acl_rules(text):
+    """{user: [(access, topic), ...]} from an ACL; rules before any ``user`` line go under None."""
+    rules, user = {None: []}, None
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        if words[0] == "user":
+            user = words[1]
+            rules.setdefault(user, [])
+        else:
+            rules[user].append(tuple(words))
+    return rules
+
+
+@pytest.mark.parametrize("serial", ["AK7ZB1234567890", "abc123", "0" * 64])
+def test_printer_serials_are_alphanumeric(serial):
+    assert tool.check_printer_sn(serial) == serial
+
+
+@pytest.mark.parametrize(
+    "serial", ["", "AK7/1", "AK7+", "AK7#", "AK7 1", "AK7\n user ankerctl", "AK7%u", "..", "Ä1", "0" * 65, "AK7_1"]
+)
+def test_printer_serials_with_anything_else_are_refused(serial):
+    with pytest.raises(ValueError, match="serial"):
+        tool.check_printer_sn(serial)
+
+
+def test_acl_gives_each_printer_its_own_trees_and_ankerctl_every_printers():
+    rules = _acl_rules(tool.render_acl(["BBB222", "AAA111"]))
+    assert rules[None] == [], "no rule may apply to every account"
+    for serial in ("AAA111", "BBB222"):
+        assert rules[f"eufy_fdm_{serial}"] == [("topic", "readwrite", f"{tree}/{serial}/#") for tree in PRINTER_TREES]
+    assert rules["ankerctl"] == [
+        ("topic", "readwrite", f"{tree}/{serial}/#") for serial in ("AAA111", "BBB222") for tree in PRINTER_TREES
+    ]
+    assert rules["healthcheck"] == [("topic", "read", "$SYS/broker/uptime")]
+    assert set(rules) == {None, "eufy_fdm_AAA111", "eufy_fdm_BBB222", "ankerctl", "healthcheck"}
+    assert "pattern" not in tool.render_acl(["AAA111"])
+
+
+def test_acl_refuses_a_bad_serial_and_names_the_client():
+    with pytest.raises(ValueError, match="serial"):
+        tool.render_acl(["AAA111", "BAD/#"])
+    rules = _acl_rules(tool.render_acl(["AAA111"], client="octoprint"))
+    assert "ankerctl" not in rules and len(rules["octoprint"]) == 4
+    with pytest.raises(ValueError):
+        tool.render_acl(["AAA111"], client="eufy_fdm_AAA111")
+
+
+def test_printer_serials_come_from_the_password_file(tmp_path):
+    passwd = tmp_path / "passwd"
+    for name in ("ankerctl", "eufy_fdm_BBB222", "healthcheck", "eufy_fdm_AAA111"):
+        tool.set_password_entry(str(passwd), name, "pw")
+    assert tool.printer_serials(str(passwd)) == ["AAA111", "BBB222"]
+    with open(passwd, "a", encoding="utf-8") as fd:
+        fd.write("eufy_fdm_BAD/#:$7$1000$c2FsdA==$aGFzaA==\n")
+    with pytest.raises(ValueError, match="serial"):
+        tool.printer_serials(str(passwd))
+
+
+def test_acl_command_writes_a_private_acl_from_the_password_file(tmp_path, capsys):
+    passwd, acl = tmp_path / "passwd", tmp_path / "acl.generated"
+    for name in ("ankerctl", "healthcheck", "eufy_fdm_AAA111"):
+        tool.set_password_entry(str(passwd), name, "pw")
+    acl.write_text("old\n")
+    acl.chmod(0o644)
+    assert tool.main(["acl", str(passwd), str(acl)]) == 0
+    assert stat.S_IMODE(acl.stat().st_mode) == 0o600, "Mosquitto warns about (and will refuse) readable ACLs"
+    rules = _acl_rules(acl.read_text())
+    assert ("topic", "readwrite", "/phone/maker/AAA111/#") in rules["eufy_fdm_AAA111"]
+    assert ("topic", "readwrite", "/phone/maker/AAA111/#") in rules["ankerctl"]
+    assert "1 printer" in capsys.readouterr().out
+    assert not list(tmp_path.glob("*.tmp-*"))
+
+
+def test_acl_command_fails_without_writing_on_a_bad_entry(tmp_path):
+    passwd, acl = tmp_path / "passwd", tmp_path / "acl.generated"
+    passwd.write_text("eufy_fdm_A+B:$7$1000$c2FsdA==$aGFzaA==\n")
+    assert tool.main(["acl", str(passwd), str(acl)]) == 1
+    assert not acl.exists()
+
+
+def test_probe_refuses_a_printer_serial_that_is_not_alphanumeric(tmp_path):
+    with pytest.raises(SystemExit):
+        tool.main(
+            ["probe", "--cert", "c", "--key", "k", "--bind", "127.0.0.1", "--passwd", str(tmp_path / "p"),
+             "--printer-sn", "A/#"]
+        )  # fmt: skip
+
+
+def test_setup_users_writes_private_accounts_and_a_per_printer_acl(tmp_path):
+    """T-08.2-09: offline/setup-users.sh leaves the password file and the generated ACL 0600
+    (Mosquitto warns about anything wider) and regenerates the ACL from the printer accounts."""
+    import os
+
+    bash, python3 = shutil.which("bash"), shutil.which("python3")
+    if bash is None or python3 is None:
+        pytest.skip("needs bash and python3")
+    offline = tmp_path / "offline"
+    shutil.copytree(ROOT / "offline", offline, ignore=shutil.ignore_patterns("secrets", "passwd", "acl.generated"))
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "mqtt_broker_tool.py", tmp_path / "scripts")
+    env = {"PATH": os.pathsep.join([os.path.dirname(python3), "/usr/bin", "/bin"]), "ANKERCTL_UID": str(os.getuid())}
+
+    def run():
+        result = subprocess.run(
+            [bash, str(offline / "setup-users.sh")], capture_output=True, text=True, env=env, timeout=60
+        )
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    out = run()
+    passwd, acl = offline / "mosquitto" / "config" / "passwd", offline / "mosquitto" / "config" / "acl.generated"
+    assert "NOTE" not in out and "sudo" not in out
+    for path in (passwd, acl):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert "/maker/" not in acl.read_text(), "no printer account yet: no printer topics"
+
+    tool.set_password_entry(str(passwd), "eufy_fdm_AAA111", "pw")  # what the probe adds
+    run()
+    rules = _acl_rules(acl.read_text())
+    assert ("topic", "readwrite", "/device/maker/AAA111/#") in rules["eufy_fdm_AAA111"]
+    assert ("topic", "readwrite", "/device/maker/AAA111/#") in rules["ankerctl"]
+    assert stat.S_IMODE(passwd.stat().st_mode) == 0o600

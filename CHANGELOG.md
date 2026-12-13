@@ -51,6 +51,22 @@ point at that repository. 1.11.2 is the first release of this fork
   local mode with only the CA certificate mounted. **Upgrading the offline stack:** run
   `offline/setup-certs.sh --renew`, `offline/setup-users.sh` and the printer probe
   (documentation/local-mqtt-broker.md) before `docker compose up`.
+- **The offline broker keeps each printer to its own topics, and loads its accounts without
+  permission warnings** (T-08.2-09, OPS-19; from the sprint 8.1 printer session).
+  `offline/setup-users.sh` now also writes `offline/mosquitto/config/acl.generated` from the
+  printer accounts in the password file (`scripts/mqtt_broker_tool.py acl`): each
+  `eufy_fdm_<serial>` account may use only its own serial's `/phone`, `/device`, `/smart` and
+  `/server` `maker` trees, ankerctl's account every printer's, the health check the broker
+  uptime; the shipped `acl` is now a deny-by-default fallback, and the global `pattern` rules are
+  gone. Serials must be ASCII letters and digits (also for the probe's `--printer-sn`). The
+  Mosquitto container starts through `offline/mosquitto/entrypoint.sh`, which copies the password
+  file and ACL into a tmpfs owned by Mosquitto's user (1883) with mode 0600, so Mosquitto no
+  longer warns that they are root-owned or world-readable ("future versions will refuse"), and
+  the host files stay the operator's, 0600, with no `sudo chgrp`. **Upgrading:** run
+  `bash offline/setup-users.sh` again (after the printer's account exists) and recreate the
+  stack (`docker compose -f docker-compose_offline.yaml up -d`). The documentation adds that
+  joining the printer to a network through the Anker app gives it a new MQTT key (re-fetch the
+  configuration on the Setup tab afterwards).
 
 ### Changed (internal)
 
