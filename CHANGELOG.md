@@ -30,9 +30,6 @@ Assistant add-on manifest is not updated.
 
 ### Added
 
-- `PRINT_HISTORY_MAX_ARCHIVE_MB` documentation: the quota is also checked on every upload (an
-  upload that does not fit even after pruning is refused with 507 unless it prints right away).
-
 - **Backups carry the OctoPrint layer's state** (ADR 0014). `octoprint_upnp_uuid` (Home
   Assistant's unique ID) is in every archive. The application keys (`octoprint_app_keys.json` and
   its secret) move **only in encrypted backups** (`config export --encrypt`, every web export):
@@ -149,6 +146,9 @@ Assistant add-on manifest is not updated.
   and `statistics` in file entries, which OctoPrint sends.
 
 ### Changed
+
+- `PRINT_HISTORY_MAX_ARCHIVE_MB` documentation: the quota is also checked on every upload (an
+  upload that does not fit even after pruning is refused with 507 unless it prints right away).
 
 - **Upload errors on `POST /api/files/local` are JSON** (`{"error": "..."}`, ADR 0013) instead
   of plain text, each a single readable sentence because PrusaSlicer and OrcaSlicer show the body
