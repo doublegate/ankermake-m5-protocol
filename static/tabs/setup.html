@@ -61,6 +61,13 @@
                             {{ macro.bi_icon("share") }} Home Assistant
                         </button>
                     </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="setup-octoprint-tab" data-bs-toggle="pill"
+                            data-bs-target="#setup-octoprint-pane" type="button" role="tab"
+                            aria-controls="setup-octoprint-pane" aria-selected="false">
+                            {{ macro.bi_icon("key") }} OctoPrint apps
+                        </button>
+                    </li>
                 </ul>
 
                 <!-- Tab content -->
@@ -1136,6 +1143,103 @@
                     </div>
 
                     <!-- ===== MQTT / HOME ASSISTANT TAB ===== -->
+                    <div class="tab-pane fade" id="setup-octoprint-pane" role="tabpanel"
+                        aria-labelledby="setup-octoprint-tab">
+                        <div class="card mb-3">
+                            <div class="card-header fs-4">Pair an OctoPrint app</div>
+                            <div class="card-body vstack gap-3">
+                                <p class="mb-0">
+                                    Slicers, Home Assistant and other OctoPrint clients reach ankerctl through its
+                                    OctoPrint-compatible API. Give each its own application key, with only the access
+                                    it needs, instead of the admin key; a key can be revoked without touching the
+                                    others. Cura and Home Assistant ask for a key themselves: open pairing here, start
+                                    the client's request, then approve it below. Pairing stays open for 5 minutes or
+                                    until one key is issued.
+                                </p>
+                                <div class="d-flex flex-wrap gap-2 align-items-center">
+                                    <button type="button" class="btn btn-primary" id="octoprint-pairing-open">
+                                        Open pairing
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary d-none"
+                                        id="octoprint-pairing-close">Close pairing</button>
+                                    <span id="octoprint-pairing-status" class="text-body-secondary small"
+                                        aria-live="polite">Pairing is closed.</span>
+                                </div>
+                                <div id="octoprint-pairing-pending" class="vstack gap-2"></div>
+                            </div>
+                        </div>
+                        <div class="card mb-3">
+                            <div class="card-header fs-4">Create an application key</div>
+                            <div class="card-body">
+                                <form id="octoprint-key-form" class="vstack gap-3">
+                                    <p class="mb-0 small text-body-secondary">
+                                        For OrcaSlicer, PrusaSlicer and scripts, which take a pasted key. The key is
+                                        shown once; ankerctl keeps only a keyed hash of it.
+                                    </p>
+                                    <div>
+                                        <label class="form-label" for="octoprint-key-name">Application name</label>
+                                        <input class="form-control" type="text" id="octoprint-key-name" maxlength="64"
+                                            placeholder="OrcaSlicer" required autocomplete="off" />
+                                    </div>
+                                    <fieldset class="vstack gap-1">
+                                        <legend class="form-label fs-6 mb-1">Access</legend>
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox" id="octoprint-key-scope-read"
+                                                checked disabled />
+                                            <label class="form-check-label" for="octoprint-key-scope-read">
+                                                Read: status, job, files, settings, camera (always included)</label>
+                                        </div>
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox" id="octoprint-key-scope-files"
+                                                value="files" checked />
+                                            <label class="form-check-label" for="octoprint-key-scope-files">
+                                                Files: upload without printing, select, delete</label>
+                                        </div>
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox"
+                                                id="octoprint-key-scope-control" value="control" />
+                                            <label class="form-check-label" for="octoprint-key-scope-control">
+                                                Control: start, pause and cancel prints, temperatures, G-code</label>
+                                        </div>
+                                    </fieldset>
+                                    <div>
+                                        <button type="submit" class="btn btn-primary">Create key</button>
+                                    </div>
+                                    <div id="octoprint-key-created" class="alert alert-warning d-none mb-0" role="status">
+                                        <div class="mb-2">Copy this key now; it is not shown again.</div>
+                                        <div class="input-group">
+                                            <input class="form-control font-monospace" type="text"
+                                                id="octoprint-key-value" readonly autocomplete="off" />
+                                            <button type="button" class="btn btn-outline-secondary"
+                                                id="octoprint-key-copy">Copy</button>
+                                        </div>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                        <div class="card">
+                            <div class="card-header fs-4">Application keys</div>
+                            <div class="card-body">
+                                <div class="table-responsive">
+                                    <table class="table table-sm align-middle mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th scope="col">Name</th>
+                                                <th scope="col">Access</th>
+                                                <th scope="col">Created</th>
+                                                <th scope="col">Last used</th>
+                                                <th scope="col">Last address</th>
+                                                <th scope="col"><span class="visually-hidden">Actions</span></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="octoprint-keys-body"></tbody>
+                                    </table>
+                                </div>
+                                <p id="octoprint-keys-empty" class="text-body-secondary small mb-0 mt-2">
+                                    No application keys yet.</p>
+                            </div>
+                        </div>
+                    </div>
                     <div class="tab-pane fade" id="setup-mqtt-pane" role="tabpanel" aria-labelledby="setup-mqtt-tab">
                         <div class="card">
                             <div class="card-header fs-4">Home Assistant (MQTT)</div>

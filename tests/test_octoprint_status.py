@@ -53,6 +53,7 @@ def test_silent_printer_is_offline(client, monkeypatch, mqtt):
 
 
 def test_status_needs_the_api_key(client, monkeypatch):
+    """403, as OctoPrint answers (Home Assistant recognises only 403; ADR 0014)."""
     monkeypatch.setitem(web.app.config, "api_key", "0123456789abcdef")
-    assert client.get("/api/printer").status_code == 401
-    assert client.get("/api/job").status_code == 401
+    assert client.get("/api/printer").status_code == 403
+    assert client.get("/api/job").status_code == 403

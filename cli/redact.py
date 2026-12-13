@@ -7,6 +7,8 @@ formatted message redacted before any handler (stream, file, console buffer) see
 - ``apikey=<value>`` query parameters,
 - ``X-Api-Key: <value>`` headers and ``api_key=<value>`` pairs,
 - ``X-Ankerctl-Internal-Video: <token>`` headers (internal ffmpeg readers),
+- ``Authorization: Bearer <key>``, ``?token=`` (webcam tokens) and the app-key flow's tokens in
+  ``/plugin/appkeys/{request,auth,decision}/<token>`` paths,
 - and the literal values registered with ``set_secrets()`` wherever they appear.
 """
 
@@ -24,6 +26,11 @@ _PATTERNS = (
     # pattern rather than set_secrets().
     re.compile(r"(?i)(x-ankerctl-internal-video:\s*)[^\s\"',;]+"),
     re.compile(r"(?i)(\bapi_key\s*[=:]\s*)[^\s\"',;&]+"),
+    # OctoPrint-compatible layer (ADR 0014): Bearer keys, the per-key webcam token and the
+    # app-key flow's tokens, which travel in the URL path of the poll, dialog and decision.
+    re.compile(r"(?i)(authorization:\s*bearer\s+)[^\s\"',;]+"),
+    re.compile(r"(?i)([?&]token=)[^&\s\"']+"),
+    re.compile(r"(/plugin/appkeys/(?:request|auth|decision)/)[^/?\s\"']+"),
 )
 
 _lock = threading.Lock()

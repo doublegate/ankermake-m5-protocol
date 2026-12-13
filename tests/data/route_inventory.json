@@ -19,6 +19,9 @@
       "_inject_reload_url",
       "_inject_ankerctl_version"
     ],
+    "appkeys": [
+      "_default_template_ctx_processor"
+    ],
     "auth": [
       "_default_template_ctx_processor"
     ],
@@ -395,6 +398,46 @@
       "websocket": false
     },
     {
+      "endpoint": "appkeys.app_api_octoprint_appkeys",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/octoprint/appkeys",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_api_octoprint_appkeys_create",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/octoprint/appkeys",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_api_octoprint_appkeys_revoke",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/octoprint/appkeys/<key_id>",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_api_octoprint_pairing_close",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/octoprint/pairing",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_api_octoprint_pairing_open",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/octoprint/pairing",
+      "websocket": false
+    },
+    {
       "endpoint": "octoprint.app_api_octoprint_printer",
       "methods": [
         "GET"
@@ -744,6 +787,46 @@
         "GET"
       ],
       "rule": "/metrics",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_appkeys_auth_dialog",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/plugin/appkeys/auth/<app_token>",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_appkeys_decision",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/plugin/appkeys/decision/<user_token>",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_appkeys_probe",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/plugin/appkeys/probe",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_appkeys_request",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/plugin/appkeys/request",
+      "websocket": false
+    },
+    {
+      "endpoint": "appkeys.app_appkeys_poll",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/plugin/appkeys/request/<app_token>",
       "websocket": false
     },
     {

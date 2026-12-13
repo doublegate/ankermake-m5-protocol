@@ -56,6 +56,20 @@ def is_compat_path(path: str) -> bool:
     return path in _COMPAT_PATHS or path == "/api/files/local" or path.startswith(_COMPAT_PREFIXES)
 
 
+def required_scope(method: str, path: str) -> str:
+    """The application-key scope a request needs (ADR 0014); views check finer rules themselves.
+
+    Every read needs ``read``; an upload or file operation ``files`` (the upload view also asks
+    for ``control`` when it would start a print); passive login and logout ``read``; any other
+    write ``control``.
+    """
+    if method in ("GET", "HEAD", "OPTIONS") or path in ("/api/login", "/api/logout"):
+        return "read"
+    if path == "/api/files/local" or path.startswith("/api/files/local/"):
+        return "files"
+    return "control"
+
+
 def version_payload() -> dict[str, str]:
     return {
         "api": COMPAT_API_VERSION,
