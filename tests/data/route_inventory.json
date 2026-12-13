@@ -324,9 +324,25 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_file_delete",
+      "methods": [
+        "DELETE"
+      ],
+      "rule": "/api/files/local/<path:filename>",
+      "websocket": false
+    },
+    {
       "endpoint": "octoprint.app_api_octoprint_file",
       "methods": [
         "GET"
+      ],
+      "rule": "/api/files/local/<path:filename>",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_file_command",
+      "methods": [
+        "POST"
       ],
       "rule": "/api/files/local/<path:filename>",
       "websocket": false

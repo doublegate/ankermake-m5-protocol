@@ -236,6 +236,16 @@ Status values: `started`, `finished`, `failed`, `interrupted`.
 Placeholder filenames ignored: `"unknown"`, `"unknown.gcode"`, `""`.
 `archive_upload()` saves the uploaded GCode + a thumbnail (`get_archive_path()`/`get_thumbnail_path()`);
 `POST /api/history/<id>/reprint` re-sends the archived GCode through `FileTransferService`.
+Every upload is archived (T-09.3-03): `FileTransferService.send_bytes()` archives before sending and,
+once sent, `record_upload()` adds a row to the second table, `archived_uploads` (`archive_relpath`
+unique, `filename`, `printer_index`, `archive_size`, `uploaded_at`), so an upload without a print
+is kept and listed. A file is kept while either table references it: the unreferenced sweep,
+`delete_entries()` and `clear()` check both (`_referenced()`); the quota's eviction orders both by
+their latest use (print start or upload); retention and the entry limit apply to upload rows
+separately (`_prune_uploads()`). `list_archived_files()`/`archived_file()` read both,
+`delete_archived_file()` is OctoPrint's DELETE (`deleted`, `missing`, `busy` for a running
+print's file). The OctoPrint layer's file selection is in memory, per printer
+(`web.octoprint.select_file()`/`selected_file()`/`clear_selection()`).
 Because all configured printers share one history DB, most read/write methods accept a
 `printer_index` filter — always scope by it explicitly rather than assuming a single-printer DB.
 

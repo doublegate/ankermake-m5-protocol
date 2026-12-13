@@ -265,7 +265,7 @@ def test_files_local_blocks_print_start_but_allows_upload_only_while_printing():
         _restore_app_state(old_values, old_svc)
 
     assert blocked.status_code == 409
-    assert upload_only.status_code == 200
+    assert upload_only.status_code == 201  # OctoPrint's upload reply (T-09.3-03)
     assert send_calls == [False]
 
 

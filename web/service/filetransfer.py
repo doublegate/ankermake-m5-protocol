@@ -81,7 +81,7 @@ class FileTransferService(Service):
         rate_limit_mbps: int | None = None,
         start_print: bool = True,
         printer_index: int | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         # Werkzeug spools large uploads to a temporary file.  Read it once, straight into a
         # buffer of the final size with the ;TIME: marker already spliced in, instead of
         # holding the raw upload and a patched copy at the same time (send_bytes' own
@@ -109,7 +109,14 @@ class FileTransferService(Service):
         start_print: bool = True,
         printer_index: int | None = None,
         archive_info: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
+        """Send ``raw`` to the printer (and start it with ``start_print``).
+
+        Every upload is archived first (T-09.3-03), printed or not, and kept as a file of the
+        OctoPrint-compatible API once the transfer succeeded. Returns the archive's
+        ``archive_relpath``/``archive_size`` (the given ``archive_info`` for a reprint), or None
+        when archiving failed; the transfer goes ahead either way.
+        """
         layer_count = extract_layer_count(raw)
         filament_info = extract_filament_info(raw)
         data = patch_gcode_time(raw)
@@ -121,7 +128,8 @@ class FileTransferService(Service):
         fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # the upload route refuses a missing file name (T-07.6-05)
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")
         upload_name = fui.name
-        if start_print_flag and archive_info is None:
+        new_archive = archive_info is None
+        if new_archive:
             archive_info = _archive_upload(upload_name, data, printer_index)
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
@@ -187,6 +195,8 @@ class FileTransferService(Service):
                     raise ConnectionError(f"PPPP transfer failed: {e}") from e
                 raise
             else:
+                if new_archive and archive_info:
+                    _record_upload(printer_index, upload_name, archive_info)
                 if start_print:
                     log.info("Successfully sent print job")
                 else:
@@ -205,6 +215,7 @@ class FileTransferService(Service):
         # Outside reserve_session(): the Apprise POST can take seconds and
         # must not keep video and timelapse off the printer meanwhile.
         self._notify_apprise_upload(upload_name, fui.size, start_print, printer_index=effective_printer_index)
+        return archive_info
 
     def _notify_apprise_upload(self, filename, size_bytes, start_print, printer_index=None):
         payload = {
@@ -248,7 +259,7 @@ def _upload_user_id() -> str:
 
 
 def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: int | None) -> dict[str, Any] | None:
-    """Archive a G-code that is about to print in the print history, best effort."""
+    """Archive an uploaded G-code (printed or not) in the print archive, best effort."""
     try:
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
@@ -257,6 +268,17 @@ def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: in
     except Exception as e:
         log.warning(f"Could not archive uploaded GCode locally: {e}")
     return None
+
+
+def _record_upload(printer_index: int | None, upload_name: str, archive_info: dict[str, Any]) -> None:
+    """List a sent upload among the archive's files (OctoPrint's ``local`` storage), best effort."""
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            history = getattr(mqtt, "history", None)
+            if history and hasattr(history, "record_upload"):
+                history.record_upload(upload_name, **archive_info)
+    except Exception as e:
+        log.warning(f"Could not list the uploaded GCode among the archived files: {e}")
 
 
 def _mark_print_pending(printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None) -> None:

@@ -15,6 +15,7 @@ The second part pins what each client checks, from the clients' source (OctoPrin
 """
 
 import contextlib
+import io
 import json
 import time
 from pathlib import Path
@@ -452,3 +453,86 @@ def test_write_differences_on_purpose(control):
     resp = control.client.post("/api/printer/tool", headers=ADMIN, json={"command": "target", "targets": {"tool9": 0}})
     assert resp.status_code == 400 and resp.is_json
     assert FakeMqtt.sent == []
+
+
+# --- uploads and files (T-09.3-03) -------------------------------------------------------------------
+
+
+class _Transfer:
+    """The file-transfer service as far as the upload needs it: archives, as the real one does."""
+
+    def __init__(self, history):
+        self.history = history
+
+    def send_file(self, fd, user_name, rate_limit_mbps=None, start_print=True, printer_index=None):
+        info = self.history.archive_upload(fd.filename, fd.read())
+        self.history.record_upload(fd.filename, **info)
+        return info
+
+    def send_bytes(self, raw, filename, user_name, **kwargs):
+        return kwargs.get("archive_info")
+
+
+@pytest.fixture
+def files(control, monkeypatch):
+    history = control.mqtt.history
+    transfer = _Transfer(history)
+
+    class _Services:
+        @contextlib.contextmanager
+        def borrow(self, name, timeout=None):
+            yield transfer
+
+    monkeypatch.setattr(web.app, "svc", _Services())
+
+    @contextlib.contextmanager
+    def borrow(printer_index=None, timeout=None):
+        yield control.mqtt
+
+    monkeypatch.setattr(web.runtime, "borrow_mqtt", borrow)
+    return control
+
+
+def _upload(env, **fields):
+    form = {"file": (io.BytesIO(b";TIME:600\nG28\n"), "cube.gcode"), "print": "false", **fields}
+    return env.client.post("/api/files/local", data=form, headers=ADMIN, content_type="multipart/form-data")
+
+
+def test_upload_reply(files):
+    resp = _upload(files)
+    fixture = FIXTURES["upload"]
+    assert resp.status_code == fixture["status"] == 201
+    assert set(fixture["headers"]) == {"Location"} and resp.headers["Location"].endswith("_cube.gcode")
+    # ankerctl keeps its own keys (status, upload_rate_*) for existing scripts.
+    _check(resp, "upload", full=True, ignore=("status", "upload_rate_mbps", "upload_rate_source"))
+
+
+def test_upload_name_checks_differ_on_purpose(files):
+    """OctoPrint 2.0.3 strips what it refuses in names (``../outside`` becomes the folder
+    ``outside``, a line feed is dropped) and answers 201; ankerctl refuses with 400 (ADR 0013)."""
+    assert FIXTURES["upload_bad_path"]["status"] == FIXTURES["upload_bad_name"]["status"] == 201
+    assert _upload(files, path="../outside").status_code == 400
+    assert _upload(files, filename="a\nb.gcode").status_code == 400
+
+
+def test_file_commands_and_job_selection(files):
+    relpath = _upload(files).get_json()["files"]["local"]["path"]
+    url = f"/api/files/local/{relpath}"
+    post = files.client.post
+    _check(post(url, json={"command": "nosuchthing"}, headers=ADMIN), "file_unknown_command")
+    _check(post("/api/files/local/missing.gcode", json={"command": "select"}, headers=ADMIN), "file_select_missing")
+    _check(post(url, json={"command": "select"}, headers=ADMIN), "file_select")
+    body = _check(files.client.get("/api/job", headers=ADMIN), "job_selected")
+    assert body["job"]["file"]["path"] == relpath and FIXTURES["job_selected"]["body"]["job"]["file"]["path"]
+    _check(post(url, json={"command": "unselect"}, headers=ADMIN), "file_unselect")
+    post(url, json={"command": "select"}, headers=ADMIN)
+    _check(post("/api/job", json={"command": "start"}, headers=ADMIN), "job_start")
+    _check(files.client.delete(url, headers=ADMIN), "file_delete")
+    _check(files.client.delete(url, headers=ADMIN), "file_delete_missing")
+
+
+def test_delete_of_the_printing_file(files):
+    # The env's history has cube.gcode as a running print.
+    _check(
+        files.client.delete(f"/api/files/local/{files.info['archive_relpath']}", headers=ADMIN), "file_delete_printing"
+    )

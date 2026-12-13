@@ -15,6 +15,20 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
+- **Uploads and files on the OctoPrint-compatible API** (OctoPrint-RPi T-09.3-03, FEAT-04, ADR
+  0013). **Every upload is now archived**, printed or not (before, only printed uploads were), in
+  the print archive and within its limits (`PRINT_HISTORY_MAX_ARCHIVE_MB`, retention, entry count,
+  free-space floor), so `GET /api/files/local` lists it. `POST /api/files/local` answers OctoPrint's
+  **201** with `Location`, `files.local` (`name`/`path` the stored name, `display`, `origin`,
+  `refs`), `done`, `effectiveSelect` and `effectivePrint`; the existing `status`,
+  `upload_rate_mbps` and `upload_rate_source` stay. `print` still defaults to false; `select=true`
+  selects the file for `POST /api/job {"command": "start"}`, which now prints it. `path` and
+  `filename` with control characters, a `..` component or an absolute path are refused with 400.
+  New: `POST /api/files/local/<path>` `select` (with `print: true` it prints, as Reprint does),
+  `unselect` (other OctoPrint commands 501) and `DELETE /api/files/local/<path>` (409 while the
+  file prints). `GET /api/job` shows the selected file while nothing prints. Clearing the print
+  history keeps uploaded files; deleting a file keeps the history entries that printed it. See
+  `documentation/octoprint-api.md`.
 - **Job and printer control on the OctoPrint-compatible API** (OctoPrint-RPi T-09.3-01, ADR 0013),
   for Home Assistant, Cura and scripts; every route needs the application-key scope `control` and
   answers 204, or 409 `Printer is not operational` when the printer has been silent for 60 s.
@@ -106,6 +120,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **Upload errors on `POST /api/files/local` are JSON** (`{"error": "..."}`, ADR 0013) instead
+  of plain text, each a single readable sentence because PrusaSlicer and OrcaSlicer show the body
+  (`HTTP 503: {"error": "Cannot connect to the printer. ..."}`). Successful uploads answer 201
+  instead of 200.
 - **OctoPrint-compatible routes answer 403, not 401, without a valid credential** (ADR 0014),
   as OctoPrint does (Home Assistant recognises only 403). On those routes a key only in the URL
   (`?apikey=`) is refused for writes: `POST /api/files/local?apikey=...` now answers 403; send the
@@ -174,6 +192,9 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The print history database gains the table `archived_uploads` (created on start; older
+  versions ignore it, but would delete upload-only files an hour after a downgrade).
+  `FileTransferService.send_file()`/`send_bytes()` return the archive entry.
 - The G-code console's SEC-13 check is `web.routes.printer.motion_blocked()`, shared with the
   OctoPrint-compatible `/api/printer/command` (behaviour unchanged).
 - Two tests that failed now and then on the slow armv7 job no longer depend on what other
