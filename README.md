@@ -247,6 +247,12 @@ ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is 
 against its format, and an existing configuration is replaced only after confirmation.
 The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
+When the printer's address changes, **Setup -> Refresh Printer IP -> Find Printer on LAN**
+searches every local network the host is on (on Linux, each interface's broadcast address as
+well as `255.255.255.255`, so a printer on a second network such as a Pi-hosted access point is
+found too). If the search cannot reach the printer, type its IPv4 address in the same card and
+click **Save IP**. Either way, **Reload Services** afterwards to reconnect.
+
 ### A local MQTT broker instead of Anker's (opt-in)
 
 Live status and printer controls travel over MQTT, through Anker's cloud broker by default.
@@ -280,7 +286,7 @@ lives on the **Instructions** page inside the web UI.
 
 ```sh
 ./ankerctl.py webserver run                       # start the web UI
-./ankerctl.py pppp lan-search                     # find printers on the LAN
+./ankerctl.py pppp lan-search                     # find printers on the LAN (every local network)
 ./ankerctl.py mqtt monitor                        # watch MQTT events
 ./ankerctl.py mqtt gcode                          # interactive G-code prompt
 ./ankerctl.py mqtt rename-printer BoatyMcBoatFace # rename

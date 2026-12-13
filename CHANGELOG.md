@@ -36,6 +36,12 @@ point at that repository. 1.11.2 is the first release of this fork
   with `--replace`, on an explicit `--bind` address, optionally from `--allow-ip` only.
 - `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts.
 
+- **Setup -> Refresh Printer IP** can save the active printer's IPv4 address by hand (`POST
+  /api/printers/ip`, JSON `{"ip_addr": "..."}`), for a printer the LAN search cannot reach. The
+  address is validated server-side (IPv4 only, no host names, IPv6, loopback, multicast or
+  broadcast addresses) and saved through the same path as the search; authenticated and
+  same-origin checked like the other Setup routes. Reload Services afterwards, as after a search.
+
 ### Changed
 
 - The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
@@ -67,6 +73,18 @@ point at that repository. 1.11.2 is the first release of this fork
   stack (`docker compose -f docker-compose_offline.yaml up -d`). The documentation adds that
   joining the printer to a network through the Anker app gives it a new MQTT key (re-fetch the
   configuration on the Setup tab afterwards).
+
+### Fixed
+
+- **The LAN search misses printers on a second network** (`pppp lan-search`, Setup's "Find
+  Printer on LAN", and the reconnect fallback). It only sent to `255.255.255.255`, which Linux
+  sends out of the default-route interface alone, so a printer on another network of a
+  multi-homed host (for example a Pi-hosted access point on wlan0 while the default route is
+  eth0) never answered. On Linux the search now also goes to the directed broadcast address of
+  every interface that is up, running and broadcast-capable (loopback and point-to-point links
+  such as Tailscale excluded, at most 16), read with the standard library (`SIOCGIFFLAGS`,
+  `SIOCGIFBRDADDR`). Other platforms keep `255.255.255.255` alone. Retries now broadcast again
+  instead of going to the printer that answered the first attempt.
 
 ### Changed (internal)
 

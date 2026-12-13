@@ -514,6 +514,14 @@
       "websocket": false
     },
     {
+      "endpoint": "config.app_api_printers_set_ip",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printers/ip",
+      "websocket": false
+    },
+    {
       "endpoint": "config.app_api_printers_lan_search",
       "methods": [
         "POST"

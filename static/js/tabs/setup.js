@@ -655,6 +655,38 @@ export function init() {
         })();
     });
 
+    $("#printer-ip-form").on("submit", async function (event) {
+        event.preventDefault();
+        const btn = $("#printer-ip-save-btn");
+        const ipAddr = String($("#printer-ip-input").val() || "").trim();
+        if (!ipAddr) {
+            flash_message("Enter the printer's IPv4 address.", "warning");
+            return;
+        }
+        btn.prop("disabled", true);
+
+        try {
+            const { data, error } = await apiFetch("/api/printers/ip", { method: "POST", json: { ip_addr: ipAddr } });
+            if (error) {
+                flash_message(`Saving the printer IP failed: ${error}`, "danger");
+                return;
+            }
+
+            const active = data.active_printer || {};
+            const savedIp = active.ip_addr || ipAddr;
+            $("#printer-ip-display").text(savedIp);
+            $("#printer-ip-input").val("");
+            flash_message(
+                `Saved ${savedIp} for ${active.name || "the active printer"}. Reload services to reconnect.`,
+                "success",
+            );
+        } catch (err) {
+            flash_message(`Saving the printer IP failed: ${err}`, "danger");
+        } finally {
+            btn.prop("disabled", false);
+        }
+    });
+
     $("#printer-lan-search-btn").on("click", async function () {
         const btn = $(this);
         const status = $("#printer-lan-search-result");

@@ -22,6 +22,14 @@ printer ──DNS: make-mqtt[-eu].ankermake.com = this host──► Mosquitto :
 - **DNS:** the printer must resolve Anker's MQTT names to the broker host: a DNS rewrite on the
   router or a resolver (AdGuard, Pi-hole, dnsmasq), or a separate access point for the printer.
   ankerctl does not use those names in local mode, so the rewrite does not have to reach it.
+- **Finding the printer:** a printer on a separate access point is on a different network from
+  the host's default route. The LAN search ("Find Printer on LAN" on the Setup tab,
+  `pppp lan-search`) sends to `255.255.255.255`, which Linux sends out of the default-route
+  interface only, and, on Linux, also to the directed broadcast address of every interface that
+  is up and broadcast-capable (loopback and point-to-point links such as Tailscale excluded), so
+  it reaches a printer on a Pi-hosted access point too. Where the search still cannot reach the
+  printer (another platform, a routed network, a firewall), set its IP by hand: **Setup ->
+  Refresh Printer IP -> Save IP** (or `config manual --ip`), then **Reload Services**.
 - **TLS:** the broker presents a certificate from a local CA that names Anker's MQTT hosts (for
   the printer) and `localhost`, `127.0.0.1` and `::1` (for ankerctl). ankerctl verifies it
   against that CA, host name included. In the printer session (firmware V8111) the printer's
