@@ -33,10 +33,10 @@ changes, and Anker's cloud broker stays the default.**
   address by hand.
 - **Verified on hardware** (M5, firmware V8111, 2026-12-12): on the reference Pi, with the
   printer on, the printer joined the access point through the Anker app and accepted the local
-  CA's certificate; live status and controls, camera (PPPP), light, uploads and the LAN search
+  CA's certificate; live status, camera (PPPP), the light, uploads and the LAN search
   over the access point work on the local broker; after a printer power cycle it was back on the local broker in about
   40 s, and everything came back after a Pi reboot. **Not yet done:** a print on the local
-  broker and a 24-hour soak; both follow on v1.19.0 final (maintainer decision, 2026-12-13).
+  broker (with its print controls) and a 24-hour soak; both follow on v1.19.0 final (maintainer decision, 2026-12-13).
 - **Joining the printer through the Anker app may rotate its MQTT key.** ankerctl then logs
   `Padding is incorrect`: fetch the configuration again in Setup, and refresh the key backup
   (`config export --encrypt`).

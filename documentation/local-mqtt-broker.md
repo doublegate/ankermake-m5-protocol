@@ -8,7 +8,7 @@ region, the bundled certificate, `-k` as an explicit opt-out).
 **Status: verified with a printer.** On 2026-12-12 an M5 on firmware V8111 was moved to a local
 broker on the reference deployment (a Raspberry Pi 3B provisioned by
 [OctoPrint-RPi](https://doublegate.github.io/OctoPrint-RPi/operations/local-mqtt-broker.html))
-and has run on it since: live status, controls, camera, light and uploads work, and the printer comes back by itself after a power cycle and after the host
+and has run on it since: live status, camera, the light and uploads work, and the printer comes back by itself after a power cycle and after the host
 reboots. What that session showed is under [Printer session results](#printer-session-results).
 Released in v1.18.0. Still open, on v1.19.0 final: a print on the local broker and a 24-hour
 soak; later, cutting the printer's internet after onboarding and the host names firmware
