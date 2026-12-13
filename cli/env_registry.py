@@ -278,7 +278,9 @@ ENV_VARS = (
         "0 (no quota)",
         "Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest "
         "prints lose their stored G-code (their history entries stay); a running print's file is "
-        "never removed. Checked when a print starts.",
+        "never removed. Checked when a print starts and on every upload: an upload that does not "
+        "fit even after pruning is refused (507) unless it is printed right away (then it is not "
+        "archived).",
         example="0",
         common=True,
     ),

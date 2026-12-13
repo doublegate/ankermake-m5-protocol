@@ -130,7 +130,7 @@ On a Raspberry Pi the archive, the timelapses, the logs and the databases share 
 |---|---|---|
 | `PRINT_HISTORY_RETENTION_DAYS` | `90` | Days a history entry is kept. |
 | `PRINT_HISTORY_MAX_ENTRIES` | `500` | Most history entries kept. |
-| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts. |
+| `PRINT_HISTORY_MAX_ARCHIVE_MB` | 0 (no quota) | Most MB of uploaded G-code kept for reprinting (`gcode_archive/`). Over it, the oldest prints lose their stored G-code (their history entries stay); a running print's file is never removed. Checked when a print starts and on every upload: an upload that does not fit even after pruning is refused (507) unless it is printed right away (then it is not archived). |
 
 #### Timelapse
 
