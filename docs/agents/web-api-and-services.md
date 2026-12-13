@@ -32,6 +32,9 @@ the upload view also checks `control` for `print=true` with `octoprint_scope_all
 403. `/plugin/appkeys/*` pass that hook: probe/request/poll are bounded by the pairing window in
 `web/appkeys.py`, and the decision view requires `auth.human_session_ok()` (a session, never a key
 header). Application keys are worthless on native routes, which compare against the admin key only.
+The webcam routes (`web.octoprint.WEBCAM_PATHS`) also accept `?token=`: the camera token
+(admin) or an application key's webcam token (`AppKeyStore.webcam_token()`, an HMAC of the key's
+record) via `_webcam_token_verdict()`; views read the credential with `auth.octoprint_principal()`.
 
 ### Authentication Rules
 

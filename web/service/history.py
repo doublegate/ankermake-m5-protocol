@@ -844,6 +844,74 @@ class PrintHistory(SqliteStore):
             rows += conn.execute(self._LEGACY_PAGE, (limit - len(rows), legacy_offset)).fetchall()
         return rows
 
+    # Rows of one printer plus the legacy rows without one, as get_history() scopes them.
+    _ARCHIVE_ROWS = (
+        "SELECT filename, archive_relpath, archive_size, started_at FROM print_history "
+        "WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
+    )
+    _ARCHIVE_SCOPE = " AND (printer_index=? OR printer_index IS NULL)"
+
+    def _archive_rows(self, printer_index, relpath=None):
+        sql, args = self._ARCHIVE_ROWS, []
+        if printer_index is not None:
+            sql += self._ARCHIVE_SCOPE
+            args.append(int(printer_index))
+        if relpath is not None:
+            sql += " AND archive_relpath=?"
+            args.append(relpath)
+        sql += " ORDER BY id DESC"
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            return conn.execute(sql, tuple(args)).fetchall()
+
+    def _archived_items(self, rows):
+        seen: set[str] = set()
+        files = []
+        for row in rows:
+            relpath = row["archive_relpath"]
+            if relpath in seen or not self._plain_archive_name(relpath) or not self._regular_file_in_archive(relpath):
+                continue
+            seen.add(relpath)
+            files.append(
+                {
+                    "relpath": relpath,
+                    "filename": row["filename"] or relpath,
+                    "size": row["archive_size"],
+                    "started_at": row["started_at"],
+                }
+            )
+        return files
+
+    def list_archived_files(self, printer_index: int | None = None) -> list[dict[str, Any]]:
+        """The archived G-code files, newest first, one per stored file (OctoPrint file list).
+
+        Each item: ``relpath`` (the stored, unique name), ``filename`` (as uploaded), ``size``,
+        ``started_at``. Only files still on disk are listed. With ``printer_index``, the rows of
+        that printer and the legacy rows without one, as ``get_history()`` scopes them. Every
+        retained row is read: the history's own limits bound them.
+        """
+        if not self._archive_dir:
+            return []
+        return self._archived_items(self._archive_rows(printer_index))
+
+    def archived_file(self, relpath: str, printer_index: int | None = None) -> dict[str, Any] | None:
+        """One archived file by its stored name (same scoping as ``list_archived_files``), or None."""
+        if not self._archive_dir or not self._plain_archive_name(relpath):
+            return None
+        items = self._archived_items(self._archive_rows(printer_index, relpath=relpath))
+        return items[0] if items else None
+
+    def archived_file_path(self, relpath: str) -> str | None:
+        """The absolute path of an archived file by its stored name, or None (never outside the archive)."""
+        if not self._archive_dir or not self._plain_archive_name(relpath):
+            return None
+        if not self._regular_file_in_archive(relpath):
+            return None
+        return os.path.join(self._archive_dir, relpath)
+
+    @property
+    def archive_dir(self) -> str | None:
+        return self._archive_dir
+
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(

@@ -166,11 +166,27 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_connection",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/connection",
+      "websocket": false
+    },
+    {
       "endpoint": "debug.app_api_console_logs",
       "methods": [
         "GET"
       ],
       "rule": "/api/console/logs",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_currentuser",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/currentuser",
       "websocket": false
     },
     {
@@ -270,11 +286,35 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_files",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/files",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_files",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/files/local",
+      "websocket": false
+    },
+    {
       "endpoint": "octoprint.app_api_files_local",
       "methods": [
         "POST"
       ],
       "rule": "/api/files/local",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_file",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/files/local/<path:filename>",
       "websocket": false
     },
     {
@@ -363,6 +403,22 @@
         "GET"
       ],
       "rule": "/api/job",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_login",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/login",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_logout",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/logout",
       "websocket": false
     },
     {
@@ -478,6 +534,14 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_printer_missing",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/chamber",
+      "websocket": false
+    },
+    {
       "endpoint": "printer.app_api_printer_control",
       "methods": [
         "POST"
@@ -507,6 +571,14 @@
         "GET"
       ],
       "rule": "/api/printer/runtime-state",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_printer_missing",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printer/sd",
       "websocket": false
     },
     {
@@ -550,6 +622,22 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_printerprofiles",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printerprofiles",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_printerprofile",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/printerprofiles/<identifier>",
+      "websocket": false
+    },
+    {
       "endpoint": "config.app_api_printers",
       "methods": [
         "GET"
@@ -579,6 +667,30 @@
         "POST"
       ],
       "rule": "/api/printers/lan-search",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_server",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/server",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_settings",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/settings",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_settings_update",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/settings",
       "websocket": false
     },
     {
@@ -675,6 +787,14 @@
         "GET"
       ],
       "rule": "/api/snapshot",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_system_commands",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/system/commands",
       "websocket": false
     },
     {
@@ -782,6 +902,22 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_octoprint_camera_current",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/downloads/camera/current",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_octoprint_download_file",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/downloads/files/local/<path:filename>",
+      "websocket": false
+    },
+    {
       "endpoint": "health.app_metrics",
       "methods": [
         "GET"
@@ -843,6 +979,14 @@
         "GET"
       ],
       "rule": "/video",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_octoprint_webcam",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/webcam/",
       "websocket": false
     },
     {

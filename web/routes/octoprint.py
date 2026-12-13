@@ -13,16 +13,19 @@ paths, no ``url_prefix``, because they must match OctoPrint's exactly.
 import json
 import logging
 import os
+from typing import Any
 
-from flask import Blueprint, request, url_for
+from flask import Blueprint, request, send_file, url_for
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 
 import cli.util
 import web.octoprint
 from libflagship.ppppapi import FileUploadInfo
-from web import auth, runtime
+from web import appkeys, auth, runtime
+from web.lib import storage
 from web.lib.service import ServiceUnavailableError
+from web.routes import camera as camera_routes
 
 log = logging.getLogger("web")
 bp = Blueprint("octoprint", __name__)
@@ -59,17 +62,249 @@ def _octoprint_status():
     return mqtt.get_state(), True
 
 
+def _printer_count() -> int:
+    config = runtime.app.config.get("config")
+    if not config:
+        return 0
+    with config.open() as cfg:
+        return len(getattr(cfg, "printers", None) or []) if cfg else 0
+
+
+def _flag(name: str) -> bool:
+    return str(request.args.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _not_implemented(what: str) -> ResponseReturnValue:
+    return {"error": f"{what} is not supported by ankerctl"}, 501
+
+
+@bp.get("/api/server")
+def app_api_octoprint_server() -> ResponseReturnValue:
+    return web.octoprint.server_payload()
+
+
+@bp.get("/api/connection")
+def app_api_octoprint_connection() -> ResponseReturnValue:
+    state, online = _octoprint_status()
+    text = web.octoprint._state_text(state, online)
+    return web.octoprint.connection_payload(text, runtime._requested_printer_index(), max(_printer_count(), 1))
+
+
 @bp.get("/api/printer")
 def app_api_octoprint_printer() -> ResponseReturnValue:
     state, online = _octoprint_status()
     if not online:
         return {"error": "Printer is not operational"}, 409
-    return web.octoprint.printer_payload(state, online)
+    exclude = [part.strip() for part in request.args.get("exclude", "").split(",") if part.strip()]
+    return web.octoprint.printer_payload(state, online, exclude=exclude, history=_flag("history"))
+
+
+@bp.get("/api/printer/chamber")
+@bp.get("/api/printer/sd")
+def app_api_octoprint_printer_missing() -> ResponseReturnValue:
+    # OctoPrint answers 409 for a chamber or SD card the printer does not have; the M5 has neither.
+    return {"error": "The printer has no such component"}, 409
+
+
+def _job_file_info(name: str | None) -> dict | None:
+    """Size and date of the printing file from the archive, when the history knows it."""
+    if not name:
+        return None
+    mqtt = runtime.get_mqtt_service(runtime._requested_printer_index())
+    history = getattr(mqtt, "history", None)
+    if history is None:
+        return None
+    try:
+        entries = history.get_history(limit=10, printer_index=runtime._requested_printer_index())
+    except Exception as exc:
+        log.debug(f"OctoPrint job: history lookup failed: {exc}")
+        return None
+    for entry in entries:
+        if entry.get("filename") == name and entry.get("archive_available"):
+            return {"size": entry.get("archive_size"), "date": web.octoprint.epoch(entry.get("started_at"))}
+    return None
 
 
 @bp.get("/api/job")
 def app_api_octoprint_job() -> ResponseReturnValue:
-    return web.octoprint.job_payload(*_octoprint_status())
+    state, online = _octoprint_status()
+    name = state.get("print", {}).get("last_filename") if online else None
+    return web.octoprint.job_payload(state, online, _job_file_info(name))
+
+
+def _history():
+    mqtt = runtime.get_mqtt_service(runtime._requested_printer_index())
+    return getattr(mqtt, "history", None)
+
+
+def _named_printer() -> dict[str, Any]:
+    """``printer_index`` for generated URLs when the client named a printer (else the active one)."""
+    return {"printer_index": runtime._requested_printer_index()} if "printer_index" in request.args else {}
+
+
+def _file_refs(relpath: str) -> tuple[str, str]:
+    named = _named_printer()
+    return (
+        url_for("octoprint.app_api_octoprint_file", filename=relpath, _external=True, **named),
+        url_for("octoprint.app_octoprint_download_file", filename=relpath, _external=True, **named),
+    )
+
+
+def _archived(history) -> list[dict]:
+    if history is None or not hasattr(history, "list_archived_files"):
+        return []
+    try:
+        return history.list_archived_files(printer_index=runtime._requested_printer_index())
+    except Exception as exc:
+        log.warning(f"OctoPrint file list: the print archive could not be read: {exc}")
+        return []
+
+
+@bp.get("/api/files")
+@bp.get("/api/files/local")
+def app_api_octoprint_files() -> ResponseReturnValue:
+    """The print archive as OctoPrint's flat ``local`` storage; ``recursive`` is accepted and moot."""
+    history = _history()
+    items = _archived(history)
+    files = []
+    for item in items:
+        path = history.archived_file_path(item["relpath"])
+        estimate = web.octoprint.estimated_print_time(path) if path else None
+        files.append(web.octoprint.file_entry(item, *_file_refs(item["relpath"]), estimate))
+    # The quota covers the whole archive (every printer's files and thumbnails), as its eviction does.
+    archive_dir = getattr(history, "archive_dir", None)
+    used = storage.tree_size(archive_dir) if archive_dir else 0
+    free, total = web.octoprint.storage_space(archive_dir, storage.archive_quota_bytes(), used)
+    return {"files": files, "free": free, "total": total}
+
+
+def _archived_item(filename: str):
+    history = _history()
+    if history is None or not hasattr(history, "archived_file"):
+        return None, None
+    try:
+        item = history.archived_file(filename, printer_index=runtime._requested_printer_index())
+    except Exception as exc:
+        log.warning(f"OctoPrint file lookup: the print archive could not be read: {exc}")
+        return None, None
+    path = history.archived_file_path(filename) if item is not None else None
+    return item, path
+
+
+@bp.get("/api/files/local/<path:filename>")
+def app_api_octoprint_file(filename: str) -> ResponseReturnValue:
+    item, path = _archived_item(filename)
+    if item is None or path is None:
+        return {"error": "File not found"}, 404
+    estimate = web.octoprint.estimated_print_time(path)
+    return web.octoprint.file_entry(item, *_file_refs(filename), estimate)
+
+
+@bp.get("/downloads/files/local/<path:filename>")
+def app_octoprint_download_file(filename: str) -> ResponseReturnValue:
+    item, path = _archived_item(filename)
+    if item is None or path is None:
+        return {"error": "File not found"}, 404
+    return send_file(path, mimetype="text/x.gcode", as_attachment=True, download_name=item["filename"])
+
+
+def _principal_name_and_permissions() -> tuple[str, list[str]]:
+    principal = auth.octoprint_principal()
+    if isinstance(principal, dict):
+        return principal.get("name") or "app", appkeys.permissions_for(principal.get("scopes", ()))
+    return "ankerctl", appkeys.permissions_for(appkeys.SCOPES)
+
+
+@bp.get("/api/currentuser")
+def app_api_octoprint_currentuser() -> ResponseReturnValue:
+    return web.octoprint.user_payload(*_principal_name_and_permissions())
+
+
+@bp.post("/api/login")
+def app_api_octoprint_login() -> ResponseReturnValue:
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return {"error": "Expected a JSON object"}, 400
+    if payload.get("passive"):
+        name, permissions = _principal_name_and_permissions()
+        # No key echo (ADR 0014): apikey is always null; no session, there is no push socket.
+        return {**web.octoprint.user_payload(name, permissions), "active": True, "apikey": None}
+    if "user" in payload or "pass" in payload:
+        return {"error": "ankerctl has no user accounts; use an API key"}, 403
+    return {"error": "Expected passive login or user and pass"}, 400
+
+
+@bp.post("/api/logout")
+def app_api_octoprint_logout() -> ResponseReturnValue:
+    return "", 204
+
+
+@bp.get("/api/settings")
+def app_api_octoprint_settings() -> ResponseReturnValue:
+    printer_index = runtime._requested_printer_index()
+    try:
+        camera = runtime._resolve_camera_settings(printer_index=printer_index)
+    except Exception as exc:
+        log.debug(f"OctoPrint settings: camera settings unavailable: {exc}")
+        camera = {}
+    enabled = bool(camera.get("feature_available"))
+    principal = auth.octoprint_principal()
+    token = None
+    if isinstance(principal, dict):
+        store = getattr(runtime.app, "appkeys", None)
+        record = store.record(principal["id"]) if store is not None else None
+        token = store.webcam_token(record) if store is not None and record else None
+    elif runtime.app.config.get("api_key"):
+        token = runtime.app.config.get("camera_token")
+    config = runtime.app.config["config"]
+    uuid = web.octoprint.upnp_uuid(config.config_root)
+    # A client that asked for a specific printer gets that printer's camera, not the active one.
+    named = _named_printer().get("printer_index")
+    return web.octoprint.settings_payload(web.octoprint.webcam_settings(enabled, token, named), uuid)
+
+
+@bp.post("/api/settings")
+def app_api_octoprint_settings_update() -> ResponseReturnValue:
+    return _not_implemented("Changing settings through the OctoPrint API (use ankerctl's own Setup page)")
+
+
+@bp.get("/api/printerprofiles")
+def app_api_octoprint_printerprofiles() -> ResponseReturnValue:
+    resource = url_for("octoprint.app_api_octoprint_printerprofile", identifier="_default", _external=True)
+    return {"profiles": {web.octoprint.PROFILE_ID: web.octoprint.printer_profile(resource)}}
+
+
+@bp.get("/api/printerprofiles/<identifier>")
+def app_api_octoprint_printerprofile(identifier: str) -> ResponseReturnValue:
+    if identifier != web.octoprint.PROFILE_ID:
+        return {"error": "No such printer profile"}, 404
+    return web.octoprint.printer_profile(request.base_url)
+
+
+@bp.get("/api/system/commands")
+def app_api_octoprint_system_commands() -> ResponseReturnValue:
+    # Empty, so apps offer no shutdown or reboot buttons; POSTs to commands are unknown routes (404).
+    return {"core": [], "custom": [], "plugin": []}
+
+
+def _camera_view(action: str | None) -> ResponseReturnValue:
+    if action == "stream":
+        return camera_routes.app_api_camera_stream()
+    if action == "snapshot":
+        return camera_routes.app_api_camera_frame()
+    return {"error": "action must be stream or snapshot"}, 400
+
+
+@bp.get("/webcam/")
+def app_octoprint_webcam() -> ResponseReturnValue:
+    """mjpg-streamer's URL convention, as OctoPi serves it, on the shared MJPEG broadcaster."""
+    return _camera_view(request.args.get("action"))
+
+
+@bp.get("/downloads/camera/current")
+def app_octoprint_camera_current() -> ResponseReturnValue:
+    """OctoPrint's own snapshot route: one JPEG."""
+    return _camera_view("snapshot")
 
 
 @bp.post("/api/files/local")

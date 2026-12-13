@@ -159,6 +159,11 @@ class AppKeyStore:
         log.info(f"OctoPrint application key {key_id} for {removed.get('name')!r} revoked")
         return True
 
+    def record(self, key_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            found = next((rec for rec in self._records if rec.get("id") == key_id), None)
+            return dict(found) if found else None
+
     def lookup(self, key: str) -> dict[str, Any] | None:
         """The record of ``key``, or None. Every stored hash is compared in constant time."""
         if not key:
@@ -171,10 +176,21 @@ class AppKeyStore:
                     found = rec
         return dict(found) if found else None
 
-    def records(self) -> list[dict[str, Any]]:
-        """Full records (hash included) for derived credentials such as webcam tokens."""
+    def webcam_token(self, record: dict[str, Any]) -> str:
+        """The key's webcam token: valid only for the camera GET routes, dies with the key (ADR 0014)."""
+        message = f"ankerctl-octoprint-webcam-v1:{record['id']}:{record['hash']}".encode()
+        return hmac.new(self._secret, message, hashlib.sha256).hexdigest()[:32]
+
+    def lookup_webcam_token(self, token: str) -> dict[str, Any] | None:
+        if not token:
+            return None
+        found = None
         with self._lock:
-            return [dict(rec) for rec in self._records]
+            records = [dict(rec) for rec in self._records]
+        for rec in records:
+            if hmac.compare_digest(self.webcam_token(rec), token):
+                found = rec
+        return found
 
     def touch(self, key_id: str, address: str | None) -> None:
         """Record a use; logs the first use from a new address."""
