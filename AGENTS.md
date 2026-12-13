@@ -65,7 +65,7 @@ The project follows a three-tier architecture:
 
 ### Key Protocols
 
-- **MQTT**: Encrypted (AES-256-CBC) topic-based messaging with Anker's cloud servers
+- **MQTT**: Encrypted (AES-256-CBC) topic-based messaging through Anker's cloud broker, or (opt-in, `ANKERCTL_MQTT_BROKER=local`) a local Mosquitto
 - **PPPP**: Asymmetric UDP-based peer-to-peer protocol for LAN communication and file transfer
 - **HTTP**: RESTful API for authentication and device management
 
@@ -74,8 +74,8 @@ The project follows a three-tier architecture:
 | Path | Contents |
 |---|---|
 | `ankerctl.py` | CLI entry point; Click groups `mqtt`, `pppp`, `http`, `config`, `webserver` |
-| `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
-| `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check |
+| `libflagship/` | Protocol layer — `pppp.py`/`ppppapi.py`, `lanbroadcast.py` (LAN-search broadcast targets), `mqtt.py`/`mqttapi.py`, `httpapi.py`, `seccode.py` + `megajank.py` (crypto), `logincache.py`, `cyclic.py` |
+| `cli/` | CLI-side helpers — config, model, logfmt, country codes, version check; `broker.py` which MQTT broker to use (cloud or the opt-in local one) and its settings; `env_registry.py` the one list of environment variables |
 | `web/` | Flask app. `__init__.py` creates and configures the app, registers the blueprints and holds `webserver()`; `routes/` the blueprints, one module per area (`config` page/setup/backup/reload, `printer`, `files`, `camera`, `history`, `timelapse`, `filaments`, `settings`, `ws` WebSockets, `debug`, `health` readiness details and `/metrics`); `auth.py` the API key, sessions, lockout, internal video and camera tokens and the app-wide request checks (blueprint `auth`, hooks only); `runtime.py` the shared runtime state (bound app, per-printer service names and accessors, printer selection, ffmpeg lookup); `lifecycle.py` service registration and database reopening; `printer_ops.py` the one-shot MQTT printer queries and Z-offset helpers (the service layer handlers call, ARCH-02); `filament_swap.py` the filament service and guided swap; `previews.py` the preview image proxy; `snapshot.py` camera snapshots through the local `/video` route (route, Apprise, timelapse); `logbuffers.py` the console log and alert buffers; `health.py` the readiness report and Prometheus metrics; `server.py` the HTTP server (gunicorn or Flask's development server) and SIGTERM/SIGINT shutdown; `web/lib/service.py` the service framework; `web/lib/sqlite_store.py` the SQLite store base class; `web/lib/storage.py` the free-space floor and byte quotas (archive, timelapse) |
 | `web/service/` | Long-lived workers — `mqtt`, `pppp`, `video`, `filetransfer`, `filament`, `history`, `homeassistant`, `timelapse` |
 | `static/` | Web UI assets **and** the Jinja templates (see the `template_folder` gotcha below) |
@@ -84,7 +84,7 @@ The project follows a three-tier architecture:
 | `specification/` | `.stf` protocol specs, the codegen input |
 | `tests/` | pytest suite, ~110 modules (see `docs/agents/development.md` for coverage) |
 | `hassio-addon/` | Home Assistant add-on packaging |
-| `offline/` | Offline MQTT broker (Mosquitto) for local testing |
+| `offline/` | Local MQTT broker (Mosquitto): hardened config, ACL, certificate and account scripts (documentation/local-mqtt-broker.md) |
 | `examples/` | Standalone protocol scripts |
 | `packaging/` | PyInstaller spec and assets; `linux/` the systemd unit and logrotate configuration |
 | `benchmarks/` | Benchmark scripts (PPPP hot path, history, uploads, web requests, web server) |

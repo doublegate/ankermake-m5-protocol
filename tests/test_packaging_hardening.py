@@ -21,9 +21,71 @@ def test_addon_secrets_are_password_fields_and_watchdog_follows_the_port():
 def test_offline_broker_keys_are_private_and_logging_is_quiet():
     certs = (ROOT / "offline" / "setup-certs.sh").read_text(encoding="utf-8")
     assert "chmod 644 server-cert.pem server-key.pem" not in certs
-    assert "chmod 600 ca-key.pem server-key.pem" in certs
+    assert "chmod 600 ca-key.pem" in certs
+    assert "chmod 640 server-key.pem" in certs
+    assert "umask 077" in certs
     conf = (ROOT / "offline" / "mosquitto" / "config" / "mosquitto.conf").read_text(encoding="utf-8")
     assert "log_type all" not in conf
+    assert "log_dest file" not in conf  # unrotated (OPS-06); the container runtime rotates stdout
+
+
+def _directives(path):
+    lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
+    return [line.split() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def test_offline_broker_is_tls_only_and_authenticated():
+    """OPS-19: no anonymous clients, accounts from a password file, topics limited by an ACL,
+    and the only listener speaks TLS (1.2 at least)."""
+    conf = _directives("offline/mosquitto/config/mosquitto.conf")
+    settings = {words[0]: words[1:] for words in conf}
+    assert [words for words in conf if words[0] == "listener"] == [["listener", "8789"]]
+    assert settings["allow_anonymous"] == ["false"]
+    # copies owned by Mosquitto's user, made by offline/mosquitto/entrypoint.sh (T-08.2-09)
+    assert settings["password_file"] == ["/mosquitto/auth/passwd"]
+    assert settings["acl_file"] == ["/mosquitto/auth/acl"]
+    assert settings["tls_version"] == ["tlsv1.2"]
+    for key in ("certfile", "keyfile", "cafile"):
+        assert key in settings
+    # The shipped ACL is the deny-by-default fallback: the health check's uptime read and
+    # nothing else; the per-printer rules are generated (acl.generated, T-08.2-09).
+    acl = _directives("offline/mosquitto/config/acl")
+    assert acl == [["user", "healthcheck"], ["topic", "read", "$SYS/broker/uptime"]]
+    # Connection notices stay in the log, and the levels are named explicitly.
+    assert [words[1] for words in conf if words[0] == "log_type"] == ["error", "warning", "notice"]
+    assert settings["connection_messages"] == ["true"]
+
+
+def test_offline_broker_gets_its_accounts_through_the_entrypoint():
+    """T-08.2-09: the container hands the password file and ACL to Mosquitto's user (0600) at
+    start, so the host files stay the operator's and need no chgrp/sudo."""
+    text = (ROOT / "docker-compose_offline.yaml").read_text(encoding="utf-8")
+    service = text[text.index("  mosquitto-anker:") : text.index("  ankerctl:")]
+    assert 'entrypoint: ["/bin/sh", "/usr/local/bin/ankerctl-mosquitto-entrypoint"]' in service
+    assert 'command: ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]' in service
+    assert "./offline/mosquitto/entrypoint.sh:/usr/local/bin/ankerctl-mosquitto-entrypoint:ro" in service
+    assert "- /mosquitto/auth" in service
+    assert "./offline/mosquitto/config:/mosquitto/config:ro" in service
+    script = (ROOT / "offline" / "mosquitto" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "MOSQUITTO_UID=${MOSQUITTO_UID:-1883}" in script
+    assert 'chmod 600 "$DST/passwd" "$DST/acl"' in script
+    assert 'ACL="$SRC/acl.generated"' in script
+    assert script.rstrip().endswith('exec /docker-entrypoint.sh "$@"')
+    users = (ROOT / "offline" / "setup-users.sh").read_text(encoding="utf-8")
+    assert "chgrp" not in users
+
+
+def test_offline_healthcheck_verifies_tls_and_signs_in():
+    """FORK-03: the health check verifies the certificate (no --insecure) and the host name."""
+    text = (ROOT / "docker-compose_offline.yaml").read_text(encoding="utf-8")
+    check = text[text.index("healthcheck:") : text.index("interval:")]
+    assert "--insecure" not in check
+    assert "--cafile /mosquitto/certs/ca-cert.pem" in check
+    assert "-h localhost" in check and "-u healthcheck" in check
+    assert "ANKERCTL_MQTT_BROKER: local" in text
+    assert "ANKERCTL_MQTT_LOCAL_CA_CERT: /mqtt-certs/ca-cert.pem" in text
+    # the CA key never reaches the ankerctl container: only the CA certificate is mounted
+    assert "./offline/mosquitto/certs:/mqtt-certs" not in text
 
 
 def test_docker_import_verifies_tls_and_cleans_up():

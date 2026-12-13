@@ -220,3 +220,22 @@ def test_captures_volume_follows_each_printers_timelapse_output(client, tmp_path
     sizes[str(default_dir)] = 50
     body = client.get("/api/health/details", headers=_auth_headers()).get_json()
     assert body["disk"]["captures"] == {"free_bytes": 50, "total_bytes": 1000}
+
+
+def test_details_name_the_mqtt_broker_and_whether_the_printer_is_online(client, monkeypatch):
+    """T-08.3-01: the Setup tab's broker status reads these."""
+    monkeypatch.delenv("ANKERCTL_MQTT_BROKER", raising=False)
+    monkeypatch.delenv("ANKERCTL_MQTT_CA_CERT", raising=False)
+    body = client.get("/api/health/details", headers=_auth_headers()).get_json()
+    assert body["mqtt_broker"] == {"mode": "cloud", "host": None, "port": 8789, "ca_cert": None, "error": None}
+    assert body["printers"]["0"]["online"] is True
+
+    monkeypatch.setenv("ANKERCTL_MQTT_BROKER", "local")
+    monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_PASSWORD_FILE", "/nonexistent/password")
+    monkeypatch.setenv("ANKERCTL_MQTT_LOCAL_CA_CERT", __file__)
+    app.svc.svcs["mqttqueue:0"].last_message_time = time.time() - 600
+    body = client.get("/api/health/details", headers=_auth_headers()).get_json()
+    broker = body["mqtt_broker"]
+    assert (broker["mode"], broker["host"], broker["port"]) == ("local", "127.0.0.1", 8789)
+    assert "ANKERCTL_MQTT_LOCAL_PASSWORD_FILE" in broker["error"]
+    assert body["printers"]["0"]["online"] is False

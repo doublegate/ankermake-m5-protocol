@@ -1,0 +1,15 @@
+# Default ACL of the offline stack's broker (OPS-19, T-08.2-09): deny by default.
+#
+# This file grants no printer topics. The ACL the broker should use is acl.generated beside it,
+# written by offline/setup-users.sh (scripts/mqtt_broker_tool.py acl) from the accounts in the
+# password file: each printer account eufy_fdm_<serial> may use only its own trees
+#   /phone/maker/<serial>/#   printer -> ankerctl (notice, command/reply, query/reply)
+#   /device/maker/<serial>/#  ankerctl -> printer (command, query)
+#   /smart/maker/<serial>/#   /server/maker/<serial>/#  further command trees the printer subscribes to
+# and the ankerctl account those of every printer. Run offline/setup-users.sh again after
+# adding or replacing a printer's account, then restart Mosquitto. The container uses this
+# default only while acl.generated is missing (offline/mosquitto/entrypoint.sh warns then).
+
+# The container health check reads the broker uptime.
+user healthcheck
+topic read $SYS/broker/uptime

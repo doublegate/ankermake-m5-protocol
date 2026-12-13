@@ -4,6 +4,7 @@ login, manual setup, encrypted export and import, the upload rate, and the serve
 Also the template context processors for the reload URL and the ankerctl version.
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -226,6 +227,52 @@ def app_api_printers_lan_search() -> ResponseReturnValue:
                 "ip_addr": active_result["ip_addr"] if active_result else getattr(active_printer, "ip_addr", ""),
                 "updated": bool(active_result),
             },
+        }
+    )
+
+
+def _parse_printer_ipv4(value: object) -> str | None:
+    """Return a unicast IPv4 address in dotted-quad form, or None.
+
+    The PPPP sockets are AF_INET, so hostnames (no lookup here) and IPv6 are refused, as are
+    addresses no printer can have: unspecified, limited broadcast, multicast and loopback.
+    """
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        addr = ipaddress.IPv4Address(value.strip())
+    except ValueError:
+        return None
+    if addr.is_unspecified or addr.is_multicast or addr.is_loopback or addr == ipaddress.IPv4Address("255.255.255.255"):
+        return None
+    return str(addr)
+
+
+@bp.post("/api/printers/ip")
+def app_api_printers_set_ip() -> ResponseReturnValue:
+    """Save the active printer's IPv4 address by hand (when the LAN search cannot reach it)."""
+    payload = request.get_json(silent=True)
+    ip_addr = _parse_printer_ipv4(payload.get("ip_addr") if isinstance(payload, dict) else None)
+    if ip_addr is None:
+        return jsonify({"error": "Enter the printer's IPv4 address, for example 192.168.1.50"}), 400
+
+    config = runtime.app.config["config"]
+    with config.open() as cfg:
+        if not cfg or not getattr(cfg, "printers", None):
+            return jsonify({"error": "No printers configured"}), 400
+        active_index = runtime.app.config.get("printer_index", 0)
+        if not 0 <= active_index < len(cfg.printers):
+            return jsonify({"error": "No active printer"}), 400
+        active_printer = cfg.printers[active_index]
+        name, duid = active_printer.name, active_printer.p2p_duid
+
+    if not cli.pppp.persist_printer_ip(config, duid, ip_addr, printer_index=active_index):
+        return jsonify({"error": "Could not save the printer IP"}), 500
+
+    return jsonify(
+        {
+            "status": "ok",
+            "active_printer": {"name": name, "duid": duid, "ip_addr": ip_addr, "updated": True},
         }
     )
 

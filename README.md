@@ -32,8 +32,9 @@ Requires **Python 3.13+** (tested on 3.13, 3.14 and 3.15). Docker installs are *
 
 | | |
 |---|---|
-| **Latest release** | [v1.17.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.17.0): operations and deployment: gunicorn by default with a clean SIGTERM shutdown, a shipped systemd unit with memory/CPU limits and logrotate, self-rotating logs and optional disk quotas, `/api/health/details` and Prometheus `/metrics`, hash-verified installs (`pip install --require-hashes`), a container that starts as non-root, a least-privilege Home Assistant app, and a release pipeline that publishes only after the full gate on `main`; plus the 1.16 follow-ups (C901 ceiling 20, mypy on routes and the CLI, two crash fixes) |
-| **Previous release** | [v1.16.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.16.0): code quality and structure, no intended behaviour change: `web/__init__.py` (7,187 lines) split into blueprints and a service layer, the web UI's JavaScript in ES modules with one fetch helper, ruff clean and blocking, an 83% coverage floor, mypy on the public interfaces, one registry of the 76 environment variables generating their docs; small fixes (timelapse snapshots honour `--port`, NaN progress) |
+| **Latest release** | [v1.18.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.18.0): an **opt-in local MQTT broker** for running without Anker's cloud (`ANKERCTL_MQTT_BROKER=local`, a configured local CA with host-name verification, its own broker account, a hardened Mosquitto stack with per-printer ACLs, a printer probe tool), see [documentation/local-mqtt-broker.md](documentation/local-mqtt-broker.md); Setup's **Printer MQTT Broker** card and `mqtt_broker`/`online` in `/api/health/details`; a LAN search that reaches every local network (a printer on a Pi-hosted access point too) and a manual printer-IP field in Setup; the Printer cards in two columns; the Home tab's Live Console starts collapsed. **The cloud broker stays the default.** Verified on the reference Pi with an M5 (firmware V8111): the printer joins its access point through the Anker app, and live status, camera, the light, uploads, the LAN search, a printer power cycle (back in about 40 s) and a Pi reboot work on the local broker. A print on the local broker and a 24-hour soak follow on v1.19.0 final. Joining through the Anker app may rotate the printer's MQTT key: fetch the configuration again in Setup |
+| **Previous release** | [v1.17.0](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.17.0): operations and deployment: gunicorn by default with a clean SIGTERM shutdown, a shipped systemd unit with memory/CPU limits and logrotate, self-rotating logs and optional disk quotas, `/api/health/details` and Prometheus `/metrics`, hash-verified installs (`pip install --require-hashes`), a container that starts as non-root, a least-privilege Home Assistant app, and a release pipeline that publishes only after the full gate on `main`; plus the 1.16 follow-ups (C901 ceiling 20, mypy on routes and the CLI, two crash fixes) |
+| **In development** | **v1.19.0** on `dev/v1.19` ([v1.19.0-rc.1](https://github.com/doublegate/ankermake-m5-protocol/releases/tag/v1.19.0-rc.1), pre-release): an **OctoPrint-compatible API** with scoped application keys and one-click pairing, built on v1.18.0 |
 | **Branches** | `main`: the released 1.x line (Python 3.13+ since 1.14.0). Release candidates for the next release are built on a `dev/v1.x` branch that merges into `main` at release |
 | **Upstream** | [Django1982/ankermake-m5-protocol](https://github.com/Django1982/ankermake-m5-protocol) is the active upstream this fork tracks and contributes to, and its GitHub fork parent since 2026-12-08 (before that, GitHub listed anselor's fork, where this repository started) |
 | **Deployment** | [OctoPrint-RPi](https://github.com/doublegate/OctoPrint-RPi) runs this fork on a Raspberry Pi 3B (Caddy, Tailscale, hardened provisioning) and holds the [full roadmap](https://doublegate.github.io/OctoPrint-RPi/roadmap.html) |
@@ -48,7 +49,8 @@ Each release is paired with an OctoPrint-RPi deployment and follows that roadmap
 | v1.15.0 | Performance on a Pi 3B: PPPP hot path, history pages, one camera transcode, a Pi-friendly timelapse encoder |
 | v1.16.0 | Code quality and structure: blueprints and a service layer, ES modules, blocking lint, coverage floor, type checking |
 | v1.17.0 | Operations and deployment: gunicorn, systemd unit and limits, disk quotas, health and metrics endpoints, hash-verified installs, a non-root container |
-| v1.18.0 to v1.21.0 | A local MQTT broker (full cloud independence), OctoPrint integration, desktop apps, Wi-Fi signal |
+| v1.18.0 | An opt-in local MQTT broker (cloud independence for MQTT), LAN search across networks, a manual printer IP |
+| v1.19.0 to v1.21.0 | OctoPrint integration, desktop apps, Wi-Fi signal |
 | v2.0.0 | Breaking changes, with a migration guide |
 | v2.x to v3.0.0 | An API-first backend, a native Home Assistant integration, camera work, and a new web portal (provisional) |
 
@@ -93,6 +95,7 @@ Grouped by what you are actually trying to accomplish, rather than by subsystem.
 | **Diagnostics** | Raw G-code console; low-level MQTT / PPPP / HTTPS access; bed level heatmap via `M420 V`; debug tab with state inspector and event simulation |
 | **Alerting** | Push notifications through [Apprise](https://github.com/caronc/apprise) on start, finish, failure, upload and progress, optionally with a camera image |
 | **Home Assistant** | MQTT Discovery for state, temperatures, progress, light control and camera |
+| **Cloud independence** | Back up and restore the keys the cloud issued, set up without the cloud, and (opt-in) run MQTT through your own broker instead of Anker's |
 | **Security** | Optional API key gating write operations and sensitive endpoints |
 
 ---
@@ -246,6 +249,30 @@ ID. The IP is optional too (`pppp lan-search` finds the printer). Each value is 
 against its format, and an existing configuration is replaced only after confirmation.
 The same form is in the web UI under **Setup -> Account -> Offline / manual**.
 
+When the printer's address changes, **Setup -> Refresh Printer IP -> Find Printer on LAN**
+searches every local network the host is on (on Linux, each interface's broadcast address as
+well as `255.255.255.255`, so a printer on a second network such as a Pi-hosted access point is
+found too). If the search cannot reach the printer, type its IPv4 address in the same card and
+click **Save IP**. Either way, **Reload Services** afterwards to reconnect.
+
+### A local MQTT broker instead of Anker's (opt-in)
+
+Live status and printer controls travel over MQTT, through Anker's cloud broker by default.
+`ANKERCTL_MQTT_BROKER=local` points ankerctl at a Mosquitto you run instead, verified against
+your own CA (host name included) and with its own broker account; the printer reaches it
+through a DNS rewrite of Anker's MQTT names plus a redirect of TCP 8789 (it falls back to
+Anker's broker by IP address). `docker-compose_offline.yaml` and `offline/` set up a hardened
+broker (TLS only, no anonymous clients, an ACL that keeps each printer to its own topics);
+[OctoPrint-RPi](https://doublegate.github.io/OctoPrint-RPi/operations/local-mqtt-broker.html)
+provisions the whole stack on a Raspberry Pi, with an access point just for the printer. Setup's
+**Printer MQTT Broker** card shows which broker is in use and whether ankerctl and the printer are
+connected. Setting it back to `cloud` and restarting returns to Anker's broker.
+
+Confirmed with an M5 on firmware V8111 (other firmware is untested). The printer still needs
+internet to finish its Wi-Fi setup in the Anker app, and that setup can give it a new MQTT key:
+fetch the configuration again afterwards and refresh the key backup. Details, day-to-day
+behaviour and troubleshooting: [documentation/local-mqtt-broker.md](documentation/local-mqtt-broker.md).
+
 ---
 
 ## Everyday use
@@ -268,7 +295,7 @@ lives on the **Instructions** page inside the web UI.
 
 ```sh
 ./ankerctl.py webserver run                       # start the web UI
-./ankerctl.py pppp lan-search                     # find printers on the LAN
+./ankerctl.py pppp lan-search                     # find printers on the LAN (every local network)
 ./ankerctl.py mqtt monitor                        # watch MQTT events
 ./ankerctl.py mqtt gcode                          # interactive G-code prompt
 ./ankerctl.py mqtt rename-printer BoatyMcBoatFace # rename
@@ -381,8 +408,9 @@ written below the free-space floor (`ANKERCTL_MIN_FREE_MB`). `GET /api/snapshot`
 `GET /api/health` is the public liveness probe. `GET /api/health/details` (JSON; 503 when not
 configured or stopping) and `GET /metrics` (Prometheus text format) report service states, each
 printer's MQTT link age, print progress and temperatures, free disk space, memory and uptime,
-without `ANKERCTL_DEV_MODE`. Both need the API key when one is set (`X-Api-Key` header) and carry
-no serial numbers, addresses or file names. Details and a scrape job:
+without `ANKERCTL_DEV_MODE`; the JSON also names the MQTT broker in use (`mqtt_broker`) and
+whether each printer is talking to it (`online`). Both need the API key when one is set
+(`X-Api-Key` header) and carry no serial numbers, printer addresses or file names. Details and a scrape job:
 [`docs/agents/configuration.md`](docs/agents/configuration.md#monitoring-readiness-details-and-prometheus-metrics).
 </details>
 

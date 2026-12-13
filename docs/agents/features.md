@@ -61,6 +61,22 @@ and Web Services Reference sections above. Brief architectural notes per feature
   non-active printer keeps running when the UI switches to a different one. Switching to a model in
   `UNSUPPORTED_PRINTERS` (currently just the eufyMake E1 UV printer, `V8260`) is rejected with 403.
 
+### Printer Address (LAN search and manual IP)
+- Setup -> Refresh Printer IP: "Find Printer on LAN" (`POST /api/printers/lan-search`) searches
+  every local network the host is on (on Linux, each interface's directed broadcast as well as
+  `255.255.255.255`; `libflagship/lanbroadcast.py`); "Save IP" (`POST /api/printers/ip`) sets the
+  active printer's IPv4 address by hand. Reload Services afterwards. CLI: `pppp lan-search`,
+  `config manual --ip`.
+
+### MQTT Broker (cloud or local, opt-in)
+- `ANKERCTL_MQTT_BROKER=cloud` (default) or `local`; `cli/broker.py` resolves and validates the
+  local settings, `cli/mqtt.py` connects (`_mqtt_open_local`: CA-verified, host name included,
+  `-k` ignored, its own broker account). Setup -> Printer MQTT Broker shows the broker, ankerctl's
+  connection and whether the printer is talking to it (`/api/health/details`). Broker tooling:
+  `offline/` (Mosquitto stack, `setup-certs.sh`, `setup-users.sh`) and
+  `scripts/mqtt_broker_tool.py` (`passwd`, `acl`, `probe`). User docs:
+  `documentation/local-mqtt-broker.md`.
+
 ### Debug Tab (`ANKERCTL_DEV_MODE=true`)
 - 7 sub-tabs (`static/tabs/debug.html`): Inspector (`/api/debug/state`), Reports
   (`/api/debug/printer-report/<name>`), Controls (debug logging toggle), Simulation (fake events),
