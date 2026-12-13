@@ -85,6 +85,19 @@ point at that repository. 1.11.2 is the first release of this fork
   such as Tailscale excluded, at most 16), read with the standard library (`SIOCGIFFLAGS`,
   `SIOCGIFBRDADDR`). Other platforms keep `255.255.255.255` alone. Retries now broadcast again
   instead of going to the printer that answered the first attempt.
+- **The LAN search still only broadcast to `255.255.255.255` inside the packaged systemd
+  service.** Interface names came from `socket.if_nameindex()`, which glibc implements with a
+  netlink socket; the unit's `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` refuses it
+  (`EAFNOSUPPORT`), so in the service the search fell back to the limited broadcast and "Find
+  Printer on LAN" missed a printer on a second network. Names now come from `/sys/class/net`
+  (validated with the kernel's interface-name rules), with `if_nameindex()` only when sysfs is
+  unavailable; the ioctls already ran on an `AF_INET` socket. The unit's address families are
+  unchanged. A fallback is logged once at debug level.
+- **Setup -> Printer left a large gap under "Upload Speed".** The cards sat in rows of two, so a
+  row was as tall as its taller card; "Refresh Printer IP" grew and pushed "Hotend" down. The
+  cards now form two independent column stacks (Reload Services, Upload Speed, Hotend | Printer
+  MQTT Broker, Refresh Printer IP) with the settings snapshot full width below; narrow screens
+  show one column in that order.
 
 ### Changed (internal)
 

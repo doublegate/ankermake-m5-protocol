@@ -6,7 +6,14 @@ search.  The search now also goes to each usable interface's directed broadcast 
 """
 
 import errno
+import json
+import logging
+import shutil
+import socket
+import struct
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -183,3 +190,206 @@ def test_lan_search_raises_when_no_target_can_be_sent_to(monkeypatch):
 
     with pytest.raises(OSError):
         _run_search(monkeypatch, api, targets)
+
+
+# --- Interface enumeration without netlink (systemd sandbox) ------------------------------------
+#
+# glibc's if_nameindex() opens an AF_NETLINK socket.  The packaged unit sets
+# RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX, so inside the service it fails with EAFNOSUPPORT
+# and the search fell back to 255.255.255.255 alone.  Names now come from /sys/class/net; the
+# SIOCGIF* ioctls run on an AF_INET socket, which the sandbox allows.
+
+
+def _eafnosupport():
+    raise OSError(errno.EAFNOSUPPORT, "Address family not supported by protocol")
+
+
+def _fake_sysfs(tmp_path, entries):
+    """Build a /sys/class/net look-alike: name -> ifindex (device directories behind symlinks)."""
+    devices = tmp_path / "devices"
+    net = tmp_path / "class-net"
+    devices.mkdir()
+    net.mkdir()
+    for name, index in entries.items():
+        dev = devices / name
+        dev.mkdir()
+        (dev / "ifindex").write_text(f"{index}\n")
+        (net / name).symlink_to(dev, target_is_directory=True)
+    return net
+
+
+def _fake_ioctl(table):
+    """Answer SIOCGIFFLAGS / SIOCGIFBRDADDR from ``table``: name -> (flags, broadcast or None)."""
+
+    def ioctl(_fd, request, arg):
+        name = bytes(arg[:16]).split(b"\0", 1)[0].decode()
+        if name not in table:
+            raise OSError(errno.ENODEV, "No such device")
+        flags, broadcast = table[name]
+        out = bytearray(arg)
+        if request == lanbroadcast._SIOCGIFFLAGS:
+            struct.pack_into("H", out, 16, flags)
+        elif request == lanbroadcast._SIOCGIFBRDADDR:
+            if broadcast is None:
+                raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+            out[20:24] = socket.inet_aton(broadcast)
+        else:
+            raise AssertionError(f"unexpected ioctl {request:#x}")
+        return bytes(out)
+
+    return ioctl
+
+
+AP_HOST_IOCTL = {
+    "lo": (IFF_UP | IFF_RUNNING | IFF_LOOPBACK, None),
+    "eth0": (UP, "192.0.2.255"),
+    "wlan0": (UP, "10.207.0.255"),
+}
+
+
+@pytest.fixture
+def sandboxed(monkeypatch, tmp_path):
+    """Linux host whose if_nameindex() fails as under RestrictAddressFamilies."""
+    monkeypatch.setattr(lanbroadcast.sys, "platform", "linux")
+    monkeypatch.setattr(lanbroadcast.socket, "if_nameindex", _eafnosupport)
+    monkeypatch.setattr(lanbroadcast, "_ioctl", _fake_ioctl(AP_HOST_IOCTL))
+    monkeypatch.setattr(lanbroadcast, "_logged_fallbacks", set())
+    net = _fake_sysfs(tmp_path, {"wlan0": 3, "lo": 1, "eth0": 2})
+    monkeypatch.setattr(lanbroadcast, "SYSFS_NET", net)
+    return net
+
+
+def test_targets_include_directed_broadcasts_when_if_nameindex_is_blocked(sandboxed):
+    assert lan_broadcast_targets() == [LIMITED_BROADCAST, "192.0.2.255", "10.207.0.255"]
+
+
+def test_interface_names_come_from_sysfs_in_ifindex_order(sandboxed):
+    assert lanbroadcast.interface_names() == ["lo", "eth0", "wlan0"]
+
+
+def test_interface_names_skip_malformed_and_non_device_entries(sandboxed, tmp_path):
+    (sandboxed / "bonding_masters").write_text("")  # a regular file the bonding driver adds
+    (sandboxed / ("x" * 16)).mkdir()  # longer than IFNAMSIZ - 1
+    (sandboxed / "has space").mkdir()
+    (sandboxed / "dangling").symlink_to(tmp_path / "nowhere")
+    assert lanbroadcast.interface_names() == ["lo", "eth0", "wlan0"]
+
+
+@pytest.mark.parametrize(
+    "name, valid",
+    [
+        ("eth0", True),
+        ("x" * 15, True),
+        ("enp0s31f6", True),
+        ("", False),
+        ("x" * 16, False),
+        (".", False),
+        ("..", False),
+        ("a/b", False),
+        ("a b", False),
+        ("a\tb", False),
+        ("a:b", False),
+        ("a\0b", False),
+    ],
+)
+def test_interface_name_validation_follows_the_kernel_rules(name, valid):
+    assert lanbroadcast._valid_ifname(name) is valid
+
+
+def test_interface_names_fall_back_to_if_nameindex_without_sysfs(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(lanbroadcast, "SYSFS_NET", tmp_path / "missing")
+    monkeypatch.setattr(lanbroadcast, "_logged_fallbacks", set())
+    monkeypatch.setattr(lanbroadcast.socket, "if_nameindex", lambda: [(2, "eth0"), (1, "lo"), (3, "bad/name")])
+    with caplog.at_level(logging.DEBUG, logger=lanbroadcast.__name__):
+        assert lanbroadcast.interface_names() == ["eth0", "lo"]
+        lanbroadcast.interface_names()
+    assert len([r for r in caplog.records if "using if_nameindex()" in r.getMessage()]) == 1
+
+
+def test_targets_fall_back_once_logged_when_every_enumeration_fails(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(lanbroadcast.sys, "platform", "linux")
+    monkeypatch.setattr(lanbroadcast, "SYSFS_NET", tmp_path / "missing")
+    monkeypatch.setattr(lanbroadcast, "_logged_fallbacks", set())
+    monkeypatch.setattr(lanbroadcast.socket, "if_nameindex", _eafnosupport)
+    with caplog.at_level(logging.DEBUG, logger=lanbroadcast.__name__):
+        assert lan_broadcast_targets() == [LIMITED_BROADCAST]
+        assert lan_broadcast_targets() == [LIMITED_BROADCAST]
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert len([m for m in messages if "could not list network interfaces" in m]) == 1
+    assert len([m for m in messages if "if_nameindex" in m]) == 1
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads Linux interfaces")
+def test_linux_interfaces_on_this_host_do_not_need_if_nameindex(monkeypatch):
+    expected = lanbroadcast.linux_interfaces()
+    monkeypatch.setattr(lanbroadcast.socket, "if_nameindex", _eafnosupport)
+    assert lanbroadcast.linux_interfaces() == expected
+
+
+SYSTEMD_RUN = shutil.which("systemd-run")
+
+
+def _systemd_run_sandbox_available():
+    if not sys.platform.startswith("linux") or SYSTEMD_RUN is None:
+        return False
+    try:
+        probe = subprocess.run(
+            [SYSTEMD_RUN, "--user", "--quiet", "--wait", "--pipe", "--collect", "true"],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 0
+
+
+_SANDBOX_SCRIPT = """
+import json, socket
+from libflagship.lanbroadcast import lan_broadcast_targets
+try:
+    socket.if_nameindex()
+    blocked = False
+except OSError:
+    blocked = True
+print(json.dumps({"blocked": blocked, "targets": lan_broadcast_targets()}))
+"""
+
+
+@pytest.mark.skipif(not _systemd_run_sandbox_available(), reason="needs a systemd user manager (systemd-run --user)")
+def test_targets_under_the_packaged_units_address_family_restriction():
+    """Run the real function under the packaging unit's RestrictAddressFamilies via systemd-run."""
+    root = Path(__file__).resolve().parents[1]
+    unit = (root / "packaging/linux/ankerctl.service").read_text()
+    families = next(
+        line.split("=", 1)[1].strip() for line in unit.splitlines() if line.startswith("RestrictAddressFamilies=")
+    )
+    unrestricted = lan_broadcast_targets()
+    proc = subprocess.run(
+        [
+            SYSTEMD_RUN,
+            "--user",
+            "--quiet",
+            "--wait",
+            "--pipe",
+            "--collect",
+            "-p",
+            f"RestrictAddressFamilies={families}",
+            "-p",
+            f"WorkingDirectory={root}",
+            sys.executable,
+            "-I",
+            "-c",
+            f"import sys; sys.path.insert(0, {str(root)!r})\n" + _SANDBOX_SCRIPT,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        pytest.skip(f"systemd-run could not run the sandboxed probe: {proc.stderr.strip()[:200]}")
+    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    if not result["blocked"]:
+        pytest.skip("this systemd user manager does not enforce RestrictAddressFamilies")
+    assert result["targets"] == unrestricted
