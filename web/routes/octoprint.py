@@ -136,10 +136,16 @@ def _history():
     return getattr(mqtt, "history", None)
 
 
+def _named_printer() -> dict[str, int]:
+    """``printer_index`` for generated URLs when the client named a printer (else the active one)."""
+    return {"printer_index": runtime._requested_printer_index()} if "printer_index" in request.args else {}
+
+
 def _file_refs(relpath: str) -> tuple[str, str]:
+    named = _named_printer()
     return (
-        url_for("octoprint.app_api_octoprint_file", filename=relpath, _external=True),
-        url_for("octoprint.app_octoprint_download_file", filename=relpath, _external=True),
+        url_for("octoprint.app_api_octoprint_file", filename=relpath, _external=True, **named),
+        url_for("octoprint.app_octoprint_download_file", filename=relpath, _external=True, **named),
     )
 
 
@@ -252,7 +258,7 @@ def app_api_octoprint_settings() -> ResponseReturnValue:
     config = runtime.app.config["config"]
     uuid = web.octoprint.upnp_uuid(config.config_root)
     # A client that asked for a specific printer gets that printer's camera, not the active one.
-    named = printer_index if "printer_index" in request.args else None
+    named = _named_printer().get("printer_index")
     return web.octoprint.settings_payload(web.octoprint.webcam_settings(enabled, token, named), uuid)
 
 

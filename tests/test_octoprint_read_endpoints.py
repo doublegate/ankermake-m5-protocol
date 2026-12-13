@@ -397,6 +397,10 @@ def test_files_are_scoped_to_the_requested_printer(env, tmp_path):
         assert listing.status_code == 200, listing.get_json()
         names = [f["display"] for f in listing.get_json()["files"]]
         assert names == ["mine.gcode"]
+        refs = listing.get_json()["files"][0]["refs"]
+        for url in refs.values():  # the references keep the printer, so they reach the listed file
+            assert "printer_index=1" in url
+            assert env.client.get(url.replace("http://localhost", ""), headers=ADMIN).status_code == 200
         other = theirs["archive_relpath"]
         assert get(env, f"/api/files/local/{other}", query_string={"printer_index": 1}).status_code == 404
         assert get(env, f"/downloads/files/local/{other}", query_string={"printer_index": 1}).status_code == 404
