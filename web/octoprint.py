@@ -4,8 +4,14 @@ The routes are in `web/routes/octoprint.py`; this module builds what they answer
 2.0.3 answers clients that send no ``X-OctoPrint-Api-Version`` header (the pre-2.0 shapes).
 """
 
+import os
+import re
+import shutil
 import time
-from collections.abc import Mapping
+import uuid
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import cli.version
@@ -48,7 +54,12 @@ _COMPAT_PREFIXES = (
     "/api/printerprofiles/",
     "/plugin/appkeys/",
     "/sockjs/",
+    "/downloads/files/local/",
 )
+
+
+# The webcam GET routes, where a webcam token in the URL is accepted (ADR 0014).
+WEBCAM_PATHS = frozenset({"/webcam/", "/downloads/camera/current"})
 
 
 def is_compat_path(path: str) -> bool:
@@ -98,50 +109,272 @@ def is_online(last_message_time: float) -> bool:
     return bool(last_message_time) and time.time() - last_message_time < ONLINE_TIMEOUT_SEC
 
 
-def printer_payload(state: Mapping[str, Any], online: bool) -> dict[str, Any]:
+_FLAG_NAMES = (
+    "operational",
+    "printing",
+    "cancelling",
+    "pausing",
+    "resuming",
+    "finishing",
+    "closedOrError",
+    "error",
+    "paused",
+    "ready",
+    "sdReady",
+)
+
+
+def state_flags(text: str) -> dict[str, bool]:
+    """OctoPrint's eleven state flags for a state text; transitions the M5 does not report stay False."""
+    online = text != "Offline"
+    flags = dict.fromkeys(_FLAG_NAMES, False)
+    flags.update(
+        operational=online,
+        printing=text == "Printing",
+        paused=text == "Paused",
+        ready=text == "Operational",
+        closedOrError=not online,
+    )
+    return flags
+
+
+def printer_payload(
+    state: Mapping[str, Any], online: bool, exclude: Iterable[str] = (), history: bool = False
+) -> dict[str, Any]:
+    """``GET /api/printer``. No ``sd`` key: the M5 has no SD card OctoPrint could drive."""
     text = _state_text(state, online)
     temps = state.get("temperature", {})
-    idle = text == "Operational"
-    return {
-        "temperature": {
-            tool: {"actual": temps.get(key), "target": temps.get(f"{key}_target"), "offset": 0}
-            for tool, key in (("tool0", "nozzle"), ("bed", "bed"))
-        },
-        "sd": {"ready": False},
-        "state": {
-            "text": text,
-            "flags": {
-                "operational": online,
-                "printing": text == "Printing",
-                "paused": text == "Paused",
-                "pausing": False,
-                "cancelling": False,
-                "sdReady": False,
-                "error": False,
-                "ready": idle,
-                "closedOrError": not online,
-            },
-        },
+    temperature: dict[str, Any] = {
+        tool: {"actual": temps.get(key), "target": temps.get(f"{key}_target"), "offset": 0}
+        for tool, key in (("tool0", "nozzle"), ("bed", "bed"))
     }
+    if history:
+        temperature["history"] = []  # ankerctl keeps no temperature history for this API
+    payload: dict[str, Any] = {
+        "temperature": temperature,
+        "state": {"text": text, "flags": state_flags(text), "error": ""},
+    }
+    for key in exclude:
+        payload.pop(key, None)
+    return payload
 
 
-def job_payload(state: Mapping[str, Any], online: bool) -> dict[str, Any]:
+def job_payload(state: Mapping[str, Any], online: bool, file_info: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """``GET /api/job``; ``file_info`` (size, date) comes from the archive when the file is known."""
     text = _state_text(state, online)
     current = state.get("print", {}) if text in ("Printing", "Paused") else {}
     name = current.get("last_filename")
     elapsed, remaining = current.get("elapsed"), current.get("remaining")
     total = elapsed + remaining if elapsed is not None and remaining is not None else None
+    file_info = file_info or {}
     return {
         "job": {
-            "file": {"name": name, "path": name, "origin": "local", "size": None, "date": None},
+            "file": {
+                "name": name,
+                "path": name,
+                "display": name,
+                "origin": "local" if name else None,
+                "size": file_info.get("size"),
+                "date": file_info.get("date"),
+            },
             "estimatedPrintTime": total,
             "filament": None,
+            "user": None,
+            "lastPrintTime": None,
         },
         "progress": {
             "completion": current.get("last_progress"),
             "filepos": None,
             "printTime": elapsed,
             "printTimeLeft": remaining,
+            "printTimeLeftOrigin": "estimate" if remaining is not None else None,
         },
         "state": text,
+        "error": None,
     }
+
+
+def epoch(value: Any) -> int | None:
+    """Seconds since the epoch for a stored timestamp (naive values are UTC), or None."""
+    if value in (None, ""):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return int(parsed.timestamp())
+
+
+def server_payload() -> dict[str, Any]:
+    return {"version": COMPAT_SERVER_VERSION, "safemode": None}
+
+
+PROFILE_ID = "_default"
+PROFILE_NAME = "AnkerMake M5"
+
+
+def port_name(printer_index: int) -> str:
+    return f"ankermake-{printer_index}"
+
+
+def connection_payload(state_text: str, printer_index: int, printer_count: int) -> dict[str, Any]:
+    """``GET /api/connection``: one "port" per configured printer; ankerctl owns the connection."""
+    online = state_text != "Offline"
+    return {
+        "current": {
+            "state": state_text,
+            "port": port_name(printer_index) if online else None,
+            "baudrate": None,
+            "printerProfile": PROFILE_ID if online else None,
+        },
+        "options": {
+            "ports": [port_name(i) for i in range(printer_count)],
+            "baudrates": [],
+            "printerProfiles": [{"id": PROFILE_ID, "name": PROFILE_NAME}],
+            "portPreference": port_name(printer_index),
+            "baudratePreference": None,
+            "printerProfilePreference": PROFILE_ID,
+            "autoconnect": True,
+        },
+    }
+
+
+def printer_profile(resource: str) -> dict[str, Any]:
+    """The AnkerMake M5 as OctoPrint's single printer profile (235 x 235 x 250 mm, heated bed)."""
+    return {
+        "id": PROFILE_ID,
+        "name": PROFILE_NAME,
+        "model": "AnkerMake M5",
+        "color": "default",
+        "current": True,
+        "default": True,
+        "resource": resource,
+        "heatedBed": True,
+        "heatedChamber": False,
+        "volume": {
+            "formFactor": "rectangular",
+            "origin": "lowerleft",
+            "width": 235.0,
+            "depth": 235.0,
+            "height": 250.0,
+            "custom_box": False,
+        },
+        "axes": {
+            "x": {"speed": 6000, "inverted": False},
+            "y": {"speed": 6000, "inverted": False},
+            "z": {"speed": 200, "inverted": False},
+            "e": {"speed": 300, "inverted": False},
+        },
+        "extruder": {
+            "count": 1,
+            "offsets": [[0.0, 0.0]],
+            "nozzleDiameter": 0.4,
+            "sharedNozzle": False,
+            "defaultExtrusionLength": 5,
+        },
+    }
+
+
+def settings_payload(webcam: Mapping[str, Any], upnp_uuid: str) -> dict[str, Any]:
+    """``GET /api/settings``: the fixed subset clients read (ADR 0013); never a key."""
+    return {
+        "api": {"allowCrossOrigin": False},
+        "feature": {"sdSupport": False},
+        "gcodeAnalysis": {"runAt": "never"},
+        "plugins": {"discovery": {"upnpUuid": upnp_uuid}},
+        "webcam": dict(webcam),
+    }
+
+
+def webcam_settings(enabled: bool, token: str | None) -> dict[str, Any]:
+    query = f"&token={token}" if token else ""
+    return {
+        "webcamEnabled": bool(enabled),
+        "timelapseEnabled": False,
+        "streamUrl": f"/webcam/?action=stream{query}" if enabled else "",
+        "snapshotUrl": f"/webcam/?action=snapshot{query}" if enabled else "",
+        "flipH": False,
+        "flipV": False,
+        "rotate90": False,
+        "streamRatio": "16:9",
+    }
+
+
+ALL_SCOPES = ("read", "files", "control")
+
+
+def user_payload(name: str, permissions: list[str]) -> dict[str, Any]:
+    return {"name": name, "permissions": permissions, "groups": []}
+
+
+def upnp_uuid(config_root: Path) -> str:
+    """The installation's UUID for Home Assistant's unique ID, created once and kept."""
+    path = Path(config_root) / "octoprint_upnp_uuid"
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+        return str(uuid.UUID(value))
+    except (OSError, ValueError):
+        pass
+    value = str(uuid.uuid4())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value + "\n", encoding="utf-8")
+    return value
+
+
+# --- files: the print archive as OctoPrint's "local" storage ----------------------------------------
+
+_TIME_MARKER = re.compile(rb"^;TIME:(\d+)", re.MULTILINE)
+_HEAD_BYTES = 64 * 1024
+_estimate_cache: dict[tuple[str, int, int], int | None] = {}
+
+
+def estimated_print_time(path: str) -> int | None:
+    """The ``;TIME:`` estimate ankerctl writes near the top of every upload, or None."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if key not in _estimate_cache:
+        try:
+            with open(path, "rb") as fh:
+                match = _TIME_MARKER.search(fh.read(_HEAD_BYTES))
+        except OSError:
+            match = None
+        if len(_estimate_cache) > 256:
+            _estimate_cache.clear()
+        _estimate_cache[key] = int(match.group(1)) if match else None
+    return _estimate_cache[key]
+
+
+def file_entry(item: Mapping[str, Any], resource: str, download: str, estimate: int | None) -> dict[str, Any]:
+    """One archived file as OctoPrint lists it. ``path`` is the stored (unique) name."""
+    entry: dict[str, Any] = {
+        "name": item["relpath"],
+        "display": item.get("filename") or item["relpath"],
+        "path": item["relpath"],
+        "origin": "local",
+        "type": "machinecode",
+        "typePath": ["machinecode", "gcode"],
+        "size": item.get("size"),
+        "date": epoch(item.get("started_at")),
+        "refs": {"resource": resource, "download": download},
+    }
+    if estimate is not None:
+        entry["gcodeAnalysis"] = {"estimatedPrintTime": estimate}
+    return entry
+
+
+def storage_space(archive_dir: str | None, quota: int, used: int) -> tuple[int | None, int | None]:
+    """(free, total) bytes: the archive quota when one is set, else the file system's."""
+    if quota > 0:
+        return max(0, quota - used), quota
+    if not archive_dir:
+        return None, None
+    try:
+        usage = shutil.disk_usage(archive_dir)
+    except OSError:
+        return None, None
+    return usage.free, usage.total

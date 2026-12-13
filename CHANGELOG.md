@@ -64,6 +64,20 @@ point at that repository. 1.11.2 is the first release of this fork
   broadcast addresses) and saved through the same path as the search; authenticated and
   same-origin checked like the other Setup routes. Reload Services afterwards, as after a search.
 
+- **OctoPrint-compatible read endpoints** (T-09.2-01, T-09.2-02, T-09.2-07, ADR 0013):
+  `GET /api/server`, `/api/connection` (one port per configured printer), `/api/settings` (a
+  fixed subset with `plugins.discovery.upnpUuid`, created once per installation, and webcam URLs
+  carrying a per-application-key webcam token), `/api/printerprofiles` (the M5 as profile
+  `_default`), `/api/currentuser`, passive `POST /api/login` (`apikey` always `null`),
+  `POST /api/logout`, `GET /api/system/commands` (empty), the print archive as OctoPrint's
+  `local` storage (`GET /api/files`, `/api/files/local`, `/api/files/local/<path>`, and the file
+  itself at `/downloads/files/local/<path>`), and the camera at
+  `/webcam/?action=stream|snapshot` and `/downloads/camera/current` on the shared MJPEG stream.
+  `/api/printer` gains OctoPrint's eleven state flags, `state.error`, `exclude` and `history`
+  and loses the `sd` key (the M5 has no SD card); `/api/job` gains `display`,
+  `printTimeLeftOrigin`, `error`, `user`, `lastPrintTime` and the file's size and date from the
+  print archive. `/api/printer/chamber` and `/sd` answer 409, `POST /api/settings` 501.
+
 ### Changed
 
 - **OctoPrint-compatible routes answer 403, not 401, without a valid credential** (ADR 0014),

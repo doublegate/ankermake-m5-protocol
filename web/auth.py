@@ -585,6 +585,27 @@ def octoprint_scope_allows(scope):
     return scope in principal.get("scopes", ())
 
 
+def _webcam_token_verdict(token):
+    """The camera token (admin) or an application key's webcam token, on the webcam GET routes only."""
+    if _key_attempts_blocked():
+        return _key_lockout_response()
+    if _camera_token_valid(token):
+        g.octoprint_principal = ADMIN_PRINCIPAL
+        return None
+    store = getattr(runtime.app, "appkeys", None)
+    record = store.lookup_webcam_token(token) if store is not None else None
+    if record is None:
+        _record_key_failure()
+        return _compat_forbidden("Invalid webcam token.")
+    g.octoprint_principal = record
+    return None
+
+
+def octoprint_principal():
+    """The credential of this request on the compatibility layer: ADMIN_PRINCIPAL, a key record or None."""
+    return g.get("octoprint_principal")
+
+
 def _check_octoprint_auth(api_key):
     """Authentication on the OctoPrint-compatible routes (ADR 0014); None lets the request through.
 
@@ -613,6 +634,9 @@ def _check_octoprint_auth(api_key):
     if offered and not _session_is_authenticated() and _key_attempts_blocked():
         return _key_lockout_response()
     public = safe and path in _PUBLIC_API_GET_PATHS
+    webcam_token = request.args.get("token")
+    if not offered and webcam_token and safe and path in web.octoprint.WEBCAM_PATHS:
+        return _webcam_token_verdict(webcam_token)
     if offered:
         if secrets.compare_digest(offered, api_key):
             g.octoprint_principal = ADMIN_PRINCIPAL

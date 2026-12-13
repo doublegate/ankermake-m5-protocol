@@ -28,9 +28,36 @@ shapes served. The route is public (no key needed), as before.
 | Endpoint | Methods | Notes |
 |---|---|---|
 | `/api/version` | GET | the banner above; public |
-| `/api/printer` | GET | temperatures and state flags from the printer's MQTT state; `409` when the printer has sent nothing for 60 s |
-| `/api/job` | GET | file name, progress and times of the current print |
+| `/api/server` | GET | `{"version": "1.11.8", "safemode": null}` |
+| `/api/connection` | GET | `current.state` (`Operational`, `Printing`, `Paused`, `Offline`), one "port" `ankermake-<index>` per configured printer, profile `_default`; ankerctl owns the printer connection, so there is nothing to choose |
+| `/api/printer` | GET | nozzle (`tool0`) and bed temperatures, the state text and OctoPrint's eleven state flags, from the printer's MQTT state; `exclude=temperature,state` honoured; `history=true` adds an empty `temperature.history`; no `sd` key (the M5 has no SD card OctoPrint could drive); `409` when the printer has sent nothing for 60 s |
+| `/api/printer/chamber`, `/api/printer/sd` | GET | `409`: the M5 has neither |
+| `/api/job` | GET | file name, progress and times of the current print; size and date when the file is in the print archive; `printTimeLeftOrigin: "estimate"` |
 | `/api/files/local` | POST | upload from a slicer (`print=true` prints, the default `false` only transfers the file) |
+| `/api/files`, `/api/files/local` | GET | ankerctl's print archive as OctoPrint's flat `local` storage: `name`/`path` are the stored (unique) file name, `display` the name it was uploaded with, `size`, `date`, `type: "machinecode"`, `refs` (resource and download URLs), and `gcodeAnalysis.estimatedPrintTime` from the `;TIME:` marker ankerctl writes into each upload; `free`/`total` are the archive quota (`PRINT_HISTORY_MAX_ARCHIVE_MB`) when set, else the disk's; `recursive` is accepted (the archive has no folders) |
+| `/api/files/local/<path>` | GET | one archived file, `404` when unknown |
+| `/downloads/files/local/<path>` | GET | the archived G-code itself (the `refs.download` URL) |
+| `/api/settings` | GET | a fixed subset: `feature.sdSupport: false`, `gcodeAnalysis.runAt: "never"`, `api.allowCrossOrigin: false`, `plugins.discovery.upnpUuid` (a UUID created once per installation, in `octoprint_upnp_uuid`; Home Assistant's unique ID), and `webcam` (see below); never a key |
+| `/api/settings` | POST | `501`: settings are changed on ankerctl's Setup page |
+| `/api/printerprofiles`, `/api/printerprofiles/_default` | GET | one profile, the AnkerMake M5: 235 x 235 x 250 mm, heated bed, one 0.4 mm nozzle |
+| `/api/currentuser` | GET | `name` = the application key's name (`ankerctl` for the admin key or a session), `permissions` = the OctoPrint permissions of its scopes, `groups: []` |
+| `/api/login` | POST | `{"passive": true}` returns the same user record with `active: true` and `apikey: null` (a key is never echoed); `user`/`pass` answer 403 (ankerctl has no user accounts) |
+| `/api/logout` | POST | `204` |
+| `/api/system/commands` | GET | `{"core": [], "custom": [], "plugin": []}`: apps offer no shutdown or reboot; posting a command is `404` |
+| `/webcam/?action=stream`, `?action=snapshot` | GET | the camera on ankerctl's shared MJPEG stream, or one JPEG (mjpg-streamer's URL convention, which OctoPi uses) |
+| `/downloads/camera/current` | GET | one JPEG (OctoPrint's own snapshot route) |
+
+Not provided: OctoPrint's push socket (`/sockjs/*`, `404`): apps that need it for live state
+(OctoPod and similar) get REST snapshots only. `/api/files/sdcard` is `404`; the printer's own
+storage stays on ankerctl's native `/api/files/printer`.
+
+### Webcam URLs
+
+`webcam.streamUrl` and `snapshotUrl` in `/api/settings` are relative URLs with a `token`
+parameter, because Cura and Home Assistant fetch the camera without sending their key: an
+application key gets a **webcam token** of its own (an HMAC of its record, valid only on the two
+webcam routes and only for GET, dead once the key is revoked); the admin key and a signed-in
+session get ankerctl's existing camera token. The webcam routes also accept a normal key header.
 
 `?printer_index=N` selects the printer as on every ankerctl route; the default is the active
 printer. The code is in `web/routes/octoprint.py` (routes) and `web/octoprint.py` (payloads).
@@ -122,9 +149,18 @@ an application key in **API Key / Password** (scopes `read` + `files`, plus `con
 **Send and Print**; the admin key also works). **Test** calls `GET /api/version`; **Send** uploads
 with `POST /api/files/local`, and **Send and Print** adds `print=true`.
 
-**Cura (OctoPrint Connection plugin), Home Assistant (`octoprint` integration).** Both use the
-pairing flow above; their status pages also need routes (`/api/settings` and others) that arrive
-in the next steps of v1.19.0.
+**Home Assistant (`octoprint` integration).** Open **Setup -> OctoPrint apps -> Open pairing**
+first, then add the integration with ankerctl's host and port (and SSL and path if Caddy fronts
+it) and any user name; Home Assistant requests a key, which you approve with `read` (add `control`
+for its pause, resume and cancel buttons). It reads `/api/settings` (its unique ID is
+`plugins.discovery.upnpUuid`), polls `/api/job` and `/api/printer` (409 marks the printer
+offline) and shows the camera from the webcam URLs. Its shutdown and reboot buttons find no
+system commands. Zeroconf discovery is not offered: add the integration by hand.
+
+**Cura (OctoPrint Connection plugin).** Add the instance manually with ankerctl's address, open
+pairing, and click **Request** in Cura; approve with `read` + `files` (+ `control` to start
+prints). Cura checks the key with `/api/settings`, reads `/api/version`, a passive `/api/login`
+and `/api/printerprofiles`, and polls `/api/printer` and `/api/job`.
 
 **OctoPod (iOS) and similar apps.** OctoPod can pair the same way. Its live view needs OctoPrint's
 push socket (`/sockjs/websocket`), which ankerctl does not provide; such apps get REST snapshots only.

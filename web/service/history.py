@@ -844,6 +844,49 @@ class PrintHistory(SqliteStore):
             rows += conn.execute(self._LEGACY_PAGE, (limit - len(rows), legacy_offset)).fetchall()
         return rows
 
+    def list_archived_files(self, limit: int = 1000) -> list[dict[str, Any]]:
+        """The archived G-code files, newest first, one per stored file (OctoPrint file list).
+
+        Each item: ``relpath`` (the stored, unique name), ``filename`` (as uploaded), ``size``,
+        ``started_at``. Only files still on disk are listed.
+        """
+        if not self._archive_dir:
+            return []
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            rows = conn.execute(
+                "SELECT filename, archive_relpath, archive_size, started_at FROM print_history "
+                "WHERE archive_relpath IS NOT NULL AND archive_relpath != '' ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        seen: set[str] = set()
+        files = []
+        for row in rows:
+            relpath = row["archive_relpath"]
+            if relpath in seen or not self._plain_archive_name(relpath) or not self._regular_file_in_archive(relpath):
+                continue
+            seen.add(relpath)
+            files.append(
+                {
+                    "relpath": relpath,
+                    "filename": row["filename"] or relpath,
+                    "size": row["archive_size"],
+                    "started_at": row["started_at"],
+                }
+            )
+        return files
+
+    def archived_file_path(self, relpath: str) -> str | None:
+        """The absolute path of an archived file by its stored name, or None (never outside the archive)."""
+        if not self._archive_dir or not self._plain_archive_name(relpath):
+            return None
+        if not self._regular_file_in_archive(relpath):
+            return None
+        return os.path.join(self._archive_dir, relpath)
+
+    @property
+    def archive_dir(self) -> str | None:
+        return self._archive_dir
+
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute(
