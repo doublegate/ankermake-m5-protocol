@@ -1,8 +1,68 @@
-"""OctoPrint-compatible /api/printer and /api/job payloads (read only)."""
+"""Payload builders and path rules of the OctoPrint-compatible layer (ADR 0013).
+
+The routes are in `web/routes/octoprint.py`; this module builds what they answer, as OctoPrint
+2.0.3 answers clients that send no ``X-OctoPrint-Api-Version`` header (the pre-2.0 shapes).
+"""
 
 import time
 from collections.abc import Mapping
 from typing import Any
+
+import cli.version
+
+# The shapes served are OctoPrint's pre-2.0 ones, so the banner names the last 1.x release.
+# OrcaSlicer and PrusaSlicer require ``api`` (a string) and a ``text`` starting with "OctoPrint".
+COMPAT_API_VERSION = "0.1"
+COMPAT_SERVER_VERSION = "1.11.8"
+
+# OctoPrint's own paths. Native ankerctl routes share prefixes with them (/api/printer/*,
+# /api/files/printer, /api/settings/*), so subpaths are listed one by one rather than by prefix.
+_COMPAT_PATHS = frozenset(
+    {
+        "/api/version",
+        "/api/server",
+        "/api/connection",
+        "/api/printer",
+        "/api/printer/tool",
+        "/api/printer/bed",
+        "/api/printer/chamber",
+        "/api/printer/printhead",
+        "/api/printer/command",
+        "/api/printer/sd",
+        "/api/job",
+        "/api/files",
+        "/api/settings",
+        "/api/printerprofiles",
+        "/api/currentuser",
+        "/api/login",
+        "/api/logout",
+        "/api/system/commands",
+        "/webcam/",
+        "/downloads/camera/current",
+    }
+)
+_COMPAT_PREFIXES = (
+    "/api/files/local/",
+    "/api/files/sdcard",
+    "/api/system/commands/",
+    "/api/printerprofiles/",
+    "/plugin/appkeys/",
+    "/sockjs/",
+)
+
+
+def is_compat_path(path: str) -> bool:
+    """True for a path of the OctoPrint-compatible layer, whether or not a route serves it."""
+    return path in _COMPAT_PATHS or path == "/api/files/local" or path.startswith(_COMPAT_PREFIXES)
+
+
+def version_payload() -> dict[str, str]:
+    return {
+        "api": COMPAT_API_VERSION,
+        "server": COMPAT_SERVER_VERSION,
+        "text": f"OctoPrint {COMPAT_SERVER_VERSION} (ankerctl {cli.version.__version__})",
+    }
+
 
 # The printer answers status queries every few seconds; silence this long means it is gone.
 ONLINE_TIMEOUT_SEC = 60.0

@@ -32,6 +32,7 @@ from web.routes import filaments as filaments_routes
 from web.routes import files as files_routes
 from web.routes import health as health_routes
 from web.routes import history as history_routes
+from web.routes import octoprint as octoprint_routes
 from web.routes import printer as printer_routes
 from web.routes import settings as settings_routes
 from web.routes import timelapse as timelapse_routes
@@ -312,6 +313,7 @@ app.register_blueprint(timelapse_routes.bp)
 app.register_blueprint(history_routes.bp)
 app.register_blueprint(camera_routes.bp)
 app.register_blueprint(files_routes.bp)
+app.register_blueprint(octoprint_routes.bp)
 app.register_blueprint(printer_routes.bp)
 app.register_blueprint(health_routes.bp)
 app.register_blueprint(auth.bp)

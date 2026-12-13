@@ -335,17 +335,6 @@ def app_api_set_active_printer() -> ResponseReturnValue:
     return jsonify({"status": "ok", "printer": {"index": new_index, "name": printer.name, "sn": printer.sn}})
 
 
-@bp.get("/api/version")
-def app_api_version() -> ResponseReturnValue:
-    """
-    Returns the version details of api and server as dictionary
-
-    Returns:
-        A dictionary containing version details of api and server
-    """
-    return {"api": "0.1", "server": "1.9.0", "text": "OctoPrint 1.9.0"}
-
-
 def _queue_post_reload_flash(message: str, category: str = "info"):
     session["post_reload_flash"] = {"message": message, "category": category}
 

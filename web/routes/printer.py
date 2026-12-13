@@ -1,9 +1,9 @@
 """Printer control and status routes (blueprint `printer`).
 
 G-code console, homing, motion and light control, auto-leveling, the MQTT reconnect, Z-offset,
-bed leveling, the settings summary, the runtime state and alerts, and the OctoPrint-compatible
-`/api/printer` and `/api/job` status. Printer I/O goes through the MqttQueue or
-`web/printer_ops.py`.
+bed leveling, the settings summary, the runtime state and alerts. Printer I/O goes through the
+MqttQueue or `web/printer_ops.py`. The OctoPrint-compatible `/api/printer` and `/api/job` are in
+`web/routes/octoprint.py`.
 """
 
 import json
@@ -16,7 +16,6 @@ from flask import Blueprint, jsonify, request
 from flask.typing import ResponseReturnValue
 
 import cli.util
-import web.octoprint
 from web import logbuffers, printer_ops, runtime
 
 bp = Blueprint("printer", __name__)
@@ -303,27 +302,6 @@ def app_api_printer_settings_summary() -> ResponseReturnValue:
         return {"error": str(exc)}, 504
     except ConnectionError as exc:
         return {"error": str(exc)}, 503
-
-
-def _octoprint_status():
-    """(state, online) of the requested printer without waiting for its MQTT service."""
-    mqtt = runtime.get_mqtt_service(runtime._requested_printer_index())
-    if mqtt is None or not web.octoprint.is_online(mqtt.last_message_time):
-        return {}, False
-    return mqtt.get_state(), True
-
-
-@bp.get("/api/printer")
-def app_api_octoprint_printer() -> ResponseReturnValue:
-    state, online = _octoprint_status()
-    if not online:
-        return {"error": "Printer is not operational"}, 409
-    return web.octoprint.printer_payload(state, online)
-
-
-@bp.get("/api/job")
-def app_api_octoprint_job() -> ResponseReturnValue:
-    return web.octoprint.job_payload(*_octoprint_status())
 
 
 @bp.get("/api/printer/runtime-state")

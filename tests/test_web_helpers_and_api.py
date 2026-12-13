@@ -244,7 +244,7 @@ def test_api_health_and_version_routes():
         assert health.status_code == 200
         assert health.get_json() == {"status": "ok"}
         assert version.status_code == 200
-        assert version.get_json()["server"] == "1.9.0"
+        assert version.get_json()["server"] == "1.11.8"
     finally:
         app.config["login"] = old_login
         app.config["api_key"] = old_api_key

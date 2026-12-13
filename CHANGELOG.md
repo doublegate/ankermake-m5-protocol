@@ -15,6 +15,16 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
+- **The OctoPrint-compatible API gets its own blueprint** (OctoPrint-RPi phase 9, T-09.2-04,
+  ADR 0013). `/api/version`, `/api/printer`, `/api/job` and `POST /api/files/local` move into
+  `web/routes/octoprint.py` with unchanged paths and behaviour, apart from two things:
+  `GET /api/version` now answers `{"api": "0.1", "server": "1.11.8", "text": "OctoPrint 1.11.8
+  (ankerctl <version>)"}` instead of the fixed `OctoPrint 1.9.0` banner (still public, still
+  accepted by OrcaSlicer's and PrusaSlicer's connection test), and HTTP errors on OctoPrint's
+  paths (unknown path, wrong method, oversized upload) are JSON `{"error": ...}` rather than an
+  HTML page. The `X-OctoPrint-Api-Version` header is ignored: every client gets OctoPrint's
+  pre-2.0 shapes. New page: `documentation/octoprint-api.md`.
+
 - **An opt-in local MQTT broker** (OctoPrint-RPi phase 8, T-08.3-01). `ANKERCTL_MQTT_BROKER=local`
   connects ankerctl to a broker you run instead of Anker's cloud broker; `cloud` (the default)
   leaves the cloud path exactly as it was. The local broker's certificate is verified against a
