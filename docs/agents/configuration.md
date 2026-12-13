@@ -331,7 +331,7 @@ v1.18.0), `mqtt` and `last_message_age_sec` for that.
 
 ```json
 {
-  "status": "ok", "ready": true, "version": "1.17.0", "uptime_sec": 5231.4,
+  "status": "ok", "ready": true, "version": "1.18.0", "uptime_sec": 5231.4,
   "services": {"mqttqueue:0": {"state": "Running", "wanted": true},
                "pppp:0": {"state": "Running", "wanted": true},
                "videoqueue:0": {"state": "Stopped", "wanted": false}},
