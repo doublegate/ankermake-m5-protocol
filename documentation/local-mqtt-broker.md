@@ -91,9 +91,18 @@ Rules that hold in local mode:
 - On every connect ankerctl logs the certificate the broker presented (subject, names, expiry)
   and warns 30 days before it expires.
 
-**Switching back to the cloud** is one setting: `ANKERCTL_MQTT_BROKER=cloud` (or remove it) and
-restart ankerctl. The local settings can stay in place. Point the printer's DNS back at the
-real resolver as well, or the printer keeps looking for the local broker.
+**Switching back to the cloud** takes three steps, all of them needed:
+
+1. ankerctl: `ANKERCTL_MQTT_BROKER=cloud` (or remove it) and restart ankerctl. The local settings
+   can stay in place.
+2. **Remove the TCP 8789 redirect** (the DNAT rule on the router or on the host running the
+   printer's access point). Left in place, it keeps sending the printer to the local broker while
+   ankerctl listens on Anker's: status and controls stop working.
+3. Point the printer's DNS back at the real resolver, or put the printer back on its home network
+   (a printer on a separate access point has to rejoin the home Wi-Fi).
+
+OctoPrint-RPi's `--cloud-broker` does all three on the reference deployment, apart from the
+printer's rejoin.
 
 ## Status in the web UI and the API
 
