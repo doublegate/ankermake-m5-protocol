@@ -85,8 +85,24 @@ Costs accepted: about 13 MiB more PSS (gunicorn's master), and request bodies re
 half Werkzeug's rate. On the Pi the upload is limited by the network (100 Mbit Ethernet, Wi-Fi or
 the VPN) and by the transfer to the printer (`UPLOAD_RATE_MBPS`), not by the receive rate.
 
-**Still to measure on the Pi 3B** (v1.17.0 staging): the same benchmark, the service's memory
-with the printer on, and a 50 MiB upload through Caddy.
+On the reference Pi 3B (32-bit trixie, Python 3.13; 2026-12-12), the same benchmark (after #105,
+which counts the master and worker on kernels without `/proc/<pid>/task/<tid>/children`):
+
+| | gunicorn | Werkzeug |
+|---|---|---|
+| startup to the first `/api/health` answer | 3.04 s | 3.40 s |
+| RSS of the process tree | 71.0 MiB (2 processes) | 37.8 MiB |
+| PSS of the process tree | 37.3 MiB | 27.4 MiB |
+| SIGTERM to exit | 1.17 s | 0.47 s |
+| websocket echo, median / p95 | 994 µs / 1.36 ms | 960 µs / 1.08 ms |
+| 50 MiB multipart upload | 43 MiB/s | 69 MiB/s |
+
+The service itself (v1.17.0, printer on, not printing): idle worker at 2.6 % of a core with about
+45 MiB RSS beside a 38 MiB master; one HD camera viewer for 90 s at 39 % of a core (v1.14 under
+Werkzeug: about 47 %), first frame after 1.0 s; a 50 MiB upload through Caddy over Tailscale HTTPS
+answered 200 after 156 s with the worker's RSS peaking at 96 MiB, set by the network and
+`UPLOAD_RATE_MBPS`, not by the 43 MiB/s receive rate. The master costs about 10 MiB of PSS on
+the Pi, as on the workstation.
 
 ## Consequences
 
