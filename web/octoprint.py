@@ -176,6 +176,8 @@ def job_payload(state: Mapping[str, Any], online: bool, file_info: Mapping[str, 
                 "origin": "local" if name else None,
                 "size": file_info.get("size"),
                 "date": file_info.get("date"),
+                # OctoPrint's "printing while the upload still streams" flag; never the case here.
+                "upload": False if name else None,
             },
             "estimatedPrintTime": total,
             "filament": None,
@@ -363,6 +365,9 @@ def file_entry(item: Mapping[str, Any], resource: str, download: str, estimate: 
         "size": item.get("size"),
         "date": epoch(item.get("started_at")),
         "refs": {"resource": resource, "download": download},
+        # Present in OctoPrint's entries; ankerctl keeps no per-file print statistics or owner.
+        "user": None,
+        "statistics": {"averagePrintTime": {}, "lastPrintTime": {}},
     }
     if estimate is not None:
         entry["gcodeAnalysis"] = {"estimatedPrintTime": estimate}

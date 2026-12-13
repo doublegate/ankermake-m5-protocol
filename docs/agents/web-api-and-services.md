@@ -23,7 +23,9 @@ pre-2.0 shapes and ignore `X-OctoPrint-Api-Version`. `web.octoprint.is_compat_pa
 OctoPrint's paths one by one, because native routes share prefixes with them
 (`/api/printer/*`, `/api/files/printer`, `/api/settings/*`); on those paths HTTP errors are JSON
 `{"error": ...}` (`_compat_http_error`, app-wide so routing 404/405 are covered), elsewhere
-Flask's default pages are unchanged. User-facing description: `documentation/octoprint-api.md`.
+Flask's default pages are unchanged. User-facing description: `documentation/octoprint-api.md`. Contract tests against recorded
+OctoPrint 2.0.3 responses: `tests/test_octoprint_contract.py` (re-record with
+`scripts/record_octoprint_responses.py`); a new endpoint should get a recording and a test there.
 Authentication on those paths is `_check_octoprint_auth()` (`web/auth.py`, called from
 `_check_api_key()`): admin key, signed-in session or an application key (`web/appkeys.py`,
 blueprint `appkeys` in `web/routes/appkeys.py`) within its scope (`web.octoprint.required_scope()`;

@@ -177,6 +177,7 @@ def test_job_with_the_archived_file(env):
         "origin": "local",
         "size": 1234,
         "date": 1797069600,
+        "upload": False,
     }
     assert body["progress"]["printTimeLeftOrigin"] == "estimate"
     assert body["job"]["estimatedPrintTime"] == 150
