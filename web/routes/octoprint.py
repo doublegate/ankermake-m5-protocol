@@ -147,7 +147,7 @@ def _archived(history) -> list[dict]:
     if history is None or not hasattr(history, "list_archived_files"):
         return []
     try:
-        return history.list_archived_files()
+        return history.list_archived_files(printer_index=runtime._requested_printer_index())
     except Exception as exc:
         log.warning(f"OctoPrint file list: the print archive could not be read: {exc}")
         return []
@@ -173,7 +173,13 @@ def app_api_octoprint_files() -> ResponseReturnValue:
 
 def _archived_item(filename: str):
     history = _history()
-    item = next((i for i in _archived(history) if i["relpath"] == filename), None)
+    if history is None or not hasattr(history, "archived_file"):
+        return None, None
+    try:
+        item = history.archived_file(filename, printer_index=runtime._requested_printer_index())
+    except Exception as exc:
+        log.warning(f"OctoPrint file lookup: the print archive could not be read: {exc}")
+        return None, None
     path = history.archived_file_path(filename) if item is not None else None
     return item, path
 

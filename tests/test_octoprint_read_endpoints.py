@@ -49,7 +49,7 @@ class FakeMqtt:
 class FakeConfigManager:
     def __init__(self, root, printers=1):
         self.config_root = root
-        self._cfg = SimpleNamespace(printers=[SimpleNamespace(name=f"M5 {i}") for i in range(printers)])
+        self._cfg = SimpleNamespace(printers=[SimpleNamespace(name=f"M5 {i}", model="V8111") for i in range(printers)])
 
     def open(self):
         cfg = self._cfg
@@ -379,3 +379,46 @@ def test_webcam_urls_keep_the_requested_printer(env):
     assert "printer_index=1" in body["webcam"]["snapshotUrl"]
     default = get(env, "/api/settings").get_json()
     assert "printer_index" not in default["webcam"]["streamUrl"]  # the active printer, as before
+
+
+def test_files_are_scoped_to_the_requested_printer(env, tmp_path):
+    """Printer instances share history.db; one printer's archive must not show another's files."""
+    from web.service.history import PrintHistory
+
+    shared = str(tmp_path / "shared.db")
+    p0, p1 = PrintHistory(db_path=shared, printer_index=0), PrintHistory(db_path=shared, printer_index=1)
+    try:
+        mine = p1.archive_upload("mine.gcode", b";TIME:1\nG28\n")
+        p1.record_start("mine.gcode", task_id="m", **mine)
+        theirs = p0.archive_upload("theirs.gcode", b";TIME:1\nG28\n")
+        p0.record_start("theirs.gcode", task_id="t", **theirs)
+        env.mqtt.history = p1
+        listing = get(env, "/api/files/local", query_string={"printer_index": 1})
+        assert listing.status_code == 200, listing.get_json()
+        names = [f["display"] for f in listing.get_json()["files"]]
+        assert names == ["mine.gcode"]
+        other = theirs["archive_relpath"]
+        assert get(env, f"/api/files/local/{other}", query_string={"printer_index": 1}).status_code == 404
+        assert get(env, f"/downloads/files/local/{other}", query_string={"printer_index": 1}).status_code == 404
+    finally:
+        p0.close()
+        p1.close()
+
+
+def test_old_files_stay_reachable_beyond_any_list_limit(env, tmp_path, monkeypatch):
+    from web.service.history import PrintHistory
+
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ENTRIES", "5000")
+    history = PrintHistory(db_path=str(tmp_path / "many.db"), printer_index=0)
+    try:
+        first = history.archive_upload("first.gcode", b";TIME:1\nG28\n")
+        history.record_start("first.gcode", task_id="first", **first)
+        again = history.archive_upload("again.gcode", b";TIME:1\nG28\n")
+        for i in range(1100):  # repeated prints of one other file fill any row limit before de-duplication
+            history.record_start("again.gcode", task_id=f"a{i}", **again)
+        env.mqtt.history = history
+        relpath = first["archive_relpath"]
+        assert get(env, f"/api/files/local/{relpath}").status_code == 200
+        assert relpath in [f["path"] for f in get(env, "/api/files/local").get_json()["files"]]
+    finally:
+        history.close()
