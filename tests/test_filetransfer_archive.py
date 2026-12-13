@@ -105,5 +105,11 @@ def test_printed_upload_is_marked_print_requested(svc, tmp_path):
     svc.service.send_bytes(GCODE, "a.gcode", "t", start_print=False, printer_index=0)
     svc.service.send_bytes(GCODE, "b.gcode", "t", start_print=True, printer_index=0)
     with sqlite3.connect(tmp_path / "history.db") as conn:
-        rows = dict(conn.execute("SELECT filename, print_requested FROM archived_uploads").fetchall())
+        rows = dict(conn.execute("SELECT filename, print_requested_at IS NOT NULL FROM archived_uploads").fetchall())
     assert rows == {"a.gcode": 0, "b.gcode": 1}
+
+
+def test_starting_an_archived_file_marks_it_pending(svc):
+    first = svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=False, printer_index=0)
+    svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=True, printer_index=0, archive_info=first)
+    assert svc.history.delete_archived_file(first["archive_relpath"], printer_index=0) == "busy"

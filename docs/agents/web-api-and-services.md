@@ -242,12 +242,15 @@ unique, `filename`, `printer_index`, `archive_size`, `uploaded_at`), so an uploa
 is kept and listed. A file is kept while either table references it: the unreferenced sweep,
 `delete_entries()` and `clear()` check both (`_referenced()`); the quota's eviction orders both by
 their latest use (print start or upload); retention and the entry limit apply to upload rows
-separately (`_prune_uploads()`). Rows sent with `print=true` carry `print_requested`: the newest one
-per printer counts as active for an hour (the sweep's grace) until `record_start()` clears it, and
-a newer upload of that printer clears it too, so repeated print uploads cannot grow the archive.
-`archive_upload()` raises `ArchiveQuotaError` when the file cannot fit beside what running and
-other printers' starting prints keep; `send_bytes()` then refuses an upload-only (507 on
-`POST /api/files/local`) and prints a `print=true` upload unarchived. `list_archived_files()`/`archived_file()` read both,
+separately (`_prune_uploads()`). A requested print sets `print_requested_at` on the file's upload
+row: a `print=true` upload (`record_upload(print_requested=True)`) or a print of a file already in
+the archive (`mark_print_requested()`, from `send_bytes()` with `archive_info`: job start,
+select+print, reprint). Only the newest request per printer counts; that file is active for the
+quota and `busy` for DELETE for an hour (the sweep's grace) until `record_start()` clears it, and a
+newer print request of that printer supersedes it (an upload without print does not), so repeated
+print uploads cannot grow the archive. `archive_upload()` raises `ArchiveQuotaError` when the file
+cannot fit beside what running and starting prints keep; `send_bytes()` then refuses an upload-only
+(507 on `POST /api/files/local`) and prints a `print=true` upload unarchived. `list_archived_files()`/`archived_file()` read both,
 `delete_archived_file()` is OctoPrint's DELETE (`deleted`, `missing`, `busy` for a running
 print's file). The OctoPrint layer's file selection is in memory, per printer
 (`web.octoprint.select_file()`/`selected_file()`/`clear_selection()`).

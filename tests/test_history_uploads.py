@@ -221,7 +221,8 @@ def test_quota_keeps_the_file_of_a_print_that_is_starting(tmp_path, monkeypatch)
         stale = (datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)).isoformat()
         with sqlite3.connect(tmp_path / "history.db") as conn:
             conn.execute(
-                "UPDATE archived_uploads SET uploaded_at=? WHERE archive_relpath=?", (stale, info["archive_relpath"])
+                "UPDATE archived_uploads SET uploaded_at=?, print_requested_at=? WHERE archive_relpath=?",
+                (stale, stale, info["archive_relpath"]),
             )
         h._prune_locked()
         _settle()
@@ -271,7 +272,8 @@ def test_a_print_start_ends_the_pending_protection(tmp_path, monkeypatch):
         other = upload(h, "other.gcode")
         h.record_start("other.gcode", task_id="t1", archive_relpath=other, archive_size=5)
         with sqlite3.connect(tmp_path / "history.db") as conn:
-            assert conn.execute("SELECT SUM(print_requested) FROM archived_uploads").fetchone()[0] == 0
+            pending = "SELECT COUNT(*) FROM archived_uploads WHERE print_requested_at IS NOT NULL"
+            assert conn.execute(pending).fetchone()[0] == 0
     finally:
         h.close()
 
@@ -301,3 +303,46 @@ def test_delete_refuses_the_file_of_a_starting_print(history):
     info = history.archive_upload("p.gcode", GCODE)
     history.record_upload("p.gcode", print_requested=True, **info)
     assert history.delete_archived_file(info["archive_relpath"], printer_index=0) == "busy"
+
+
+def test_an_upload_only_keeps_the_pending_print(tmp_path, monkeypatch):
+    """Only another print supersedes a starting one; a plain upload of the same printer does not."""
+    from web.service.history import ArchiveQuotaError
+
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        info = h.archive_upload("p.gcode", b";" + b"x" * (600 * 1024), print_requested=True)
+        h.record_upload("p.gcode", print_requested=True, **info)
+        with pytest.raises(ArchiveQuotaError):
+            h.archive_upload("big.gcode", b";" + b"x" * (600 * 1024))
+        small = upload(h, "small.gcode", b";" + b"x" * (300 * 1024))
+        h._prune_locked()
+        _settle()
+        assert h.archived_file_path(info["archive_relpath"])
+        assert h.archived_file_path(small)
+        assert h.delete_archived_file(info["archive_relpath"], printer_index=0) == "busy"
+    finally:
+        h.close()
+
+
+def test_starting_an_archived_file_protects_it(tmp_path, monkeypatch):
+    """A print of a file already in the archive (job start, select+print, reprint) is pending too."""
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    other = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=1)
+    try:
+        old = h.archive_upload("old.gcode", b";" + b"x" * (600 * 1024))
+        h.record_start("old.gcode", task_id="t1", **old)
+        h.record_finish("old.gcode", task_id="t1")
+        h.mark_print_requested(old["archive_relpath"], "old.gcode", old["archive_size"])
+        assert h.delete_archived_file(old["archive_relpath"], printer_index=0) == "busy"
+        newer = other.archive_upload("newer.gcode", b";" + b"x" * (300 * 1024))
+        other.record_upload("newer.gcode", **newer)
+        h._prune_locked()
+        _settle()
+        assert h.archived_file_path(old["archive_relpath"])
+        assert [i["relpath"] for i in h.list_archived_files(printer_index=0)] == [old["archive_relpath"]]
+    finally:
+        other.close()
+        h.close()

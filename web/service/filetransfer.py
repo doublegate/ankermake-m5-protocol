@@ -132,6 +132,8 @@ class FileTransferService(Service):
         new_archive = archive_info is None
         if new_archive:
             archive_info = _archive_upload(upload_name, data, printer_index, start_print_flag)
+        elif start_print_flag and archive_info:
+            _mark_print_requested(printer_index, upload_name, archive_info)
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
@@ -271,7 +273,7 @@ def _archive_upload(
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
             if history and hasattr(history, "archive_upload"):
-                return history.archive_upload(upload_name, data)
+                return history.archive_upload(upload_name, data, print_requested=start_print)
     except ArchiveQuotaError as e:
         if not start_print:
             raise
@@ -292,6 +294,20 @@ def _record_upload(
                 history.record_upload(upload_name, print_requested=start_print, **archive_info)
     except Exception as e:
         log.warning(f"Could not list the uploaded GCode among the archived files: {e}")
+
+
+def _mark_print_requested(printer_index: int | None, upload_name: str, archive_info: dict[str, Any]) -> None:
+    """Protect an archived file that is printed again until its start is reported, best effort."""
+    relpath = archive_info.get("archive_relpath")
+    if not relpath:
+        return
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            history = getattr(mqtt, "history", None)
+            if history and hasattr(history, "mark_print_requested"):
+                history.mark_print_requested(relpath, upload_name, archive_info.get("archive_size"))
+    except Exception as e:
+        log.warning(f"Could not protect the archived GCode being printed: {e}")
 
 
 def _mark_print_pending(printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None) -> None:

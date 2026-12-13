@@ -30,7 +30,7 @@ class Mqtt:
         self.fail_meta = fail_meta
         if history:
 
-            def archive_upload(name, data):
+            def archive_upload(name, data, print_requested=False):
                 if fail_archive:
                     raise OSError("disk full")
                 trace.append(("archive", name, len(data)))

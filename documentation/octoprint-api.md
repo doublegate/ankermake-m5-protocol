@@ -147,7 +147,8 @@ needs a signed-in session).
 whether it prints or not, so `GET /api/files/local` lists it and it can be selected and printed
 later. The archive's limits apply to these files as to printed ones: `PRINT_HISTORY_MAX_ARCHIVE_MB`
 (the oldest files go first; a running print's file never, nor, for up to an hour until the
-printer reports the start, the newest `print=true` upload of each printer), `PRINT_HISTORY_RETENTION_DAYS` and
+printer reports the start, the file of each printer's newest print request: a `print=true` upload,
+a job start or a reprint), `PRINT_HISTORY_RETENTION_DAYS` and
 `PRINT_HISTORY_MAX_ENTRIES` (counted separately for uploads), and the free-space floor
 `ANKERCTL_MIN_FREE_MB` (below it the upload is sent without being archived, and is then not
 listed). A file that cannot fit in the quota beside what running and starting prints keep is not
@@ -196,8 +197,8 @@ the start requested, which can take as long as the upload did; `409` when nothin
 the selected file is no longer in the archive, `503` when the printer cannot be reached.
 
 `DELETE /api/files/local/<path>` (scope `files`) removes the file: `204`, `404` when unknown, `409`
-while it is the file of a running print or of a `print=true` upload the printer has not yet
-reported as started.
+while it is the file of a running print or of a print request the printer has not yet reported
+as started.
 
 ## Job and printer control
 
