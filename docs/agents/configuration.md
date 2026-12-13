@@ -301,12 +301,15 @@ check) that work without `ANKERCTL_DEV_MODE` (T-07.2-02, `web/health.py`). With 
 configured both need it, like every other non-public read: the `X-Api-Key` header, or
 `?apikey=` in the URL, which authorizes that one request and sets no cookie. A camera token
 does not open them. Without an API key they are open, like every other endpoint. They name
-printers by index and disks by role (`config`, `captures`), never by serial number, address,
-path or file name, and carry no print, account or network details.
+printers by index and disks by role (`config`, `captures`), never by serial number, printer
+address, path or file name, and carry no print, account or credential details. The one
+exception is `mqtt_broker` in the JSON (since v1.18.0), which names the broker ankerctl is
+configured for: its host and port, and the CA file it verifies against.
 
 `GET /api/health/details` answers 200 when ankerctl is configured and running, and 503 with
 `"status": "not_configured"` or `"stopping"` otherwise. A printer that is off does not make it
-503: watch `printers.<index>.mqtt` and `last_message_age_sec` for that.
+503: watch `printers.<index>.online` (a message from the printer in the last 60 s; since
+v1.18.0), `mqtt` and `last_message_age_sec` for that.
 
 ```json
 {
@@ -314,9 +317,10 @@ path or file name, and carry no print, account or network details.
   "services": {"mqttqueue:0": {"state": "Running", "wanted": true},
                "pppp:0": {"state": "Running", "wanted": true},
                "videoqueue:0": {"state": "Stopped", "wanted": false}},
-  "printers": {"0": {"mqtt": "Running", "last_message_age_sec": 2.1, "printing": true,
+  "printers": {"0": {"mqtt": "Running", "last_message_age_sec": 2.1, "online": true, "printing": true,
                      "progress": 42, "temperatures": {"nozzle": 210, "nozzle_target": 215,
                                                       "bed": 60, "bed_target": 60}}},
+  "mqtt_broker": {"mode": "cloud", "host": null, "port": 8789, "ca_cert": null, "error": null},
   "ffmpeg": true,
   "disk": {"config": {"free_bytes": 21474836480, "total_bytes": 31254904832},
            "captures": {"free_bytes": 21474836480, "total_bytes": 31254904832}},
@@ -328,6 +332,12 @@ A value that is not known (no MQTT message yet, no print, no temperature reading
 (or left out of `temperatures`) rather than 0. `captures` is the filesystem of each printer's
 actual timelapse folder (a saved per-printer output folder wins over `TIMELAPSE_CAPTURES_DIR`);
 with several on different filesystems, the one with the least free space.
+
+`mqtt_broker` is the same summary Setup's **Printer MQTT Broker** card shows: `mode` is `cloud`
+(the default; `host` is `null` because it follows the account's region, `ca_cert` is the
+`--mqtt-ca-cert` file or `null` for the bundled certificate) or `local` (the
+`ANKERCTL_MQTT_LOCAL_*` host, port and CA file; `error` names a missing or refused setting, see
+`documentation/local-mqtt-broker.md`). It never carries a credential.
 
 `GET /metrics` serves the same figures in the Prometheus text format 0.0.4
 (`text/plain; version=0.0.4`): `ankerctl_up`, `ankerctl_ready`, `ankerctl_info{version}`,

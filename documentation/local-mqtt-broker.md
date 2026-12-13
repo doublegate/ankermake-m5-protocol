@@ -5,11 +5,14 @@ talk to a Mosquitto you run instead, and the cloud is out of the MQTT path. This
 without the settings below, ankerctl behaves exactly as before (Anker's broker for the account's
 region, the bundled certificate, `-k` as an explicit opt-out).
 
-What is known and what is not (see [Open questions](#open-questions-printer-session)): one M5
-firmware (V8111) connected to a local broker with a certificate from a local CA
-([offline-feasibility.md](offline-feasibility.md), task T1). Whether other firmware versions
-check the issuer, the host name or the dates, and which credentials the printer sends, is still
-to be confirmed on a printer.
+**Status: verified with a printer.** On 2026-12-12 an M5 on firmware V8111 was moved to a local
+broker on the reference deployment (a Raspberry Pi 3B provisioned by
+[OctoPrint-RPi](https://doublegate.github.io/OctoPrint-RPi/operations/local-mqtt-broker.html))
+and has run on it since: live status, controls, camera, light and uploads work, and the printer comes back by itself after a power cycle and after the host
+reboots. What that session showed is under [Printer session results](#printer-session-results).
+Still open before v1.18.0 is released: a print with the cloud blocked, cutting the printer's
+internet after onboarding, the host names firmware updates use, and a one-week soak. Other
+firmware versions are untested.
 
 ## How it fits together
 
@@ -21,7 +24,21 @@ printer ──DNS: make-mqtt[-eu].ankermake.com = this host──► Mosquitto :
 
 - **DNS:** the printer must resolve Anker's MQTT names to the broker host: a DNS rewrite on the
   router or a resolver (AdGuard, Pi-hole, dnsmasq), or a separate access point for the printer.
-  ankerctl does not use those names in local mode, so the rewrite does not have to reach it.
+  The printer asks the DNS server its DHCP lease names. ankerctl does not use those names in
+  local mode, so the rewrite does not have to reach it.
+- **Redirect TCP 8789 as well:** when the name it was given does not answer, the printer falls
+  back to Anker's broker **by IP address**, which no DNS rewrite catches. Rewrite (DNAT) TCP 8789
+  from the printer to the broker host on whatever routes the printer's traffic (the router, or
+  the host running its access point).
+- **Onboarding needs internet:** the printer finishes its Wi-Fi setup through the Anker app only
+  on a network with internet access (the app and the firmware check connectivity and talk to
+  Anker's app service). A network without internet works only for a printer that has already
+  joined, and is not yet tested for daily use.
+- **Reference deployment:** OctoPrint-RPi runs all of this on the Pi's spare Wi-Fi interface: an
+  access point just for the printer, dnsmasq (DHCP, and DNS that overrides only Anker's MQTT
+  names), the TCP 8789 redirect, chrony (the printer's clock) and Mosquitto, provisioned and
+  reverted with one option each. Its [runbook](https://doublegate.github.io/OctoPrint-RPi/operations/local-mqtt-broker.html) has the steps and a troubleshooting
+  table for that setup.
 - **Finding the printer:** a printer on a separate access point is on a different network from
   the host's default route. The LAN search ("Find Printer on LAN" on the Setup tab,
   `pppp lan-search`) sends to `255.255.255.255`, which Linux sends out of the default-route
@@ -37,7 +54,8 @@ printer ──DNS: make-mqtt[-eu].ankermake.com = this host──► Mosquitto :
   TLS client checked the host name in the broker certificate, which is why the certificate from
   the local CA carries Anker's MQTT host names.
 - **Accounts:** no anonymous clients. ankerctl, the printer and the container health check each
-  have an account in Mosquitto's password file. The printer signs in as `eufy_fdm_<serial>`.
+  have an account in Mosquitto's password file. The printer signs in as `eufy_fdm_<serial>`
+  with a password that stays the same across reboots (firmware V8111).
 - **ACL, per printer:** each printer account may use only its own serial's four topic trees
   (`/phone/maker/<serial>/#`, `/device/maker/<serial>/#`, `/smart/maker/<serial>/#`,
   `/server/maker/<serial>/#`); ankerctl's account those of every printer; the health check
@@ -82,6 +100,7 @@ real resolver as well, or the printer keeps looking for the local broker.
 *Setup → Printer → Printer MQTT Broker* shows the broker in use (cloud, or the local host, port
 and CA file), whether ankerctl is connected to it (or which setting is missing), and whether the
 printer is talking to it: "Connected" when its last message is less than 60 s old.
+"Refresh" re-reads it.
 
 The same data is in `GET /api/health/details` (API key required):
 
@@ -89,6 +108,11 @@ The same data is in `GET /api/health/details` (API key required):
 "mqtt_broker": {"mode": "local", "host": "127.0.0.1", "port": 8789, "ca_cert": "/mqtt-certs/ca-cert.pem", "error": null},
 "printers": {"0": {"mqtt": "Running", "last_message_age_sec": 2.1, "online": true, ...}}
 ```
+
+`online` uses the same 60 s rule. For the cloud, `mode` is `cloud`, `host` is `null` (it follows
+the account's region) and `ca_cert` is the `--mqtt-ca-cert` file, or `null` for the bundled
+certificate. In local mode `error` names a missing or refused setting; no credential is ever
+included.
 
 ## The offline Docker stack
 
@@ -109,7 +133,9 @@ password file and the generated ACL) and ankerctl in local mode on the host netw
    [File ownership](#file-ownership)).
 3. **The printer's account** (see below), then `bash offline/setup-users.sh` once more: it keeps
    the existing accounts and adds the printer's topics to the ACL.
-4. **DNS:** rewrite `make-mqtt.ankermake.com` and `make-mqtt-eu.ankermake.com` to this host.
+4. **DNS:** rewrite `make-mqtt.ankermake.com` and `make-mqtt-eu.ankermake.com` to this host,
+   and redirect TCP 8789 from the printer to it (the printer falls back to Anker's broker by IP;
+   see [How it fits together](#how-it-fits-together)).
 5. `docker compose -f docker-compose_offline.yaml up -d`, then check the Setup tab.
 
 The Mosquitto health check is a real TLS check: `mosquitto_sub` with the CA file, the host name
@@ -167,12 +193,24 @@ silently.
 
 ### After joining the printer to a network with the Anker app
 
-Joining the printer to a network through the Anker app binds it to the account again, and the
-printer gets a new MQTT key. ankerctl's configuration still holds the old key, so it can no
-longer decrypt the printer's messages (or the printer its commands). Re-fetch the
-configuration afterwards on the Setup tab (or `./ankerctl.py config login` again). The
-printer's broker password may change with it: if Mosquitto now refuses the printer, run the
-probe again with `--replace`, then `setup-users.sh`.
+Joining the printer to a network through the Anker app (first setup, or moving it to another
+access point) can bind it to the account again and give it a **new MQTT key**. ankerctl's
+configuration still holds the old key, so it cannot decrypt the printer's messages (nor the
+printer ankerctl's commands), and logs this for every message:
+
+```text
+Failed to decode mqtt message
+ Exception: Padding is incorrect.
+```
+
+1. Fetch the configuration again: sign in on **Setup -> Account** (or import from eufyMake
+   Studio there, or `./ankerctl.py config login`), then **Reload Services**.
+2. Refresh the backup of the printer's keys, which now holds a dead key:
+   `./ankerctl.py config export --encrypt -o FILE` (or **Setup -> Account -> Backup and
+   Restore**). Keep it off the machine.
+3. The printer's broker password did not change in the V8111 session. If Mosquitto refuses the
+   printer after onboarding anyway, run the probe again with `--replace`, then
+   `setup-users.sh`, and restart Mosquitto.
 
 ### The printer's account
 
@@ -198,8 +236,8 @@ unless `--replace` is given; any other client is reported and nothing is written
 `--passwd` it only reports. Run `bash offline/setup-users.sh` (it adds the printer's topics to
 the ACL) and start Mosquitto again; the printer now signs in with its own account. `--count N` watches several connection attempts; `--timeout` sets how long it waits.
 
-If the printer sends no password, Mosquitto cannot admit it with a password file; this is one
-of the open questions below.
+An M5 on firmware V8111 sends a password. A printer that sends none cannot be admitted with a
+password file; the probe's report shows which case applies.
 
 ### Certificate lifetime and renewal
 
@@ -210,23 +248,50 @@ the same `--san` options again) and Mosquitto needs a restart to load it. ankerc
 CA, so nothing changes on its side. Certificates made before v1.18.0 do not name `127.0.0.1`;
 renew them before switching ankerctl to local mode.
 
-## Open questions (printer session)
+## Day-to-day behaviour
 
-To be answered with the printer present (OctoPrint-RPi sprint 8.1, T-08.1-01). The probe and
-the broker's own log answer each one; ankerctl's side is already verified by the tests below.
+- **Printer off:** the broker has nothing to forward, so ankerctl's MQTT watchdog reconnects after
+  90 s without a message and logs `MQTT: No messages for 90 s (connection age ..., silent_count=N)
+  — reconnecting in ... s`. The first three retries come after 1 s, then it backs off to 60 s
+  and doubles up to 5 minutes; after the fourth line they are logged at info level. This is
+  expected while the printer is off and stops once it sends again. The same happens with the
+  cloud broker.
+- **Printer power cycle:** on the reference deployment the printer was back on the local broker
+  about 40 s after power-on, with no manual step.
+- **Host reboot:** Mosquitto, the printer's DHCP/DNS, the TCP 8789 redirect and ankerctl all
+  have to come back at boot. On the reference Pi they did, the printer reconnected by itself and
+  ankerctl came back in local mode.
+- **PPPP is unaffected:** camera, light and uploads go to the printer directly over the LAN (or
+  the access point) and never touch the broker.
 
-| Question | How to answer it |
+## Troubleshooting
+
+| Symptom | Cause and fix |
 |---|---|
-| Which host name does the printer resolve for MQTT? | The DNS server's query log (the printer looks it up at boot), and the probe's "Server name asked for (SNI)". Add any other name to the certificate with `--san`. |
-| Does it accept a certificate from a local CA? | Probe: "TLS handshake: completed". A failed handshake prints the TLS alert (for example `unknown ca` or `bad certificate`). |
-| Does it check the host name? | Probe with a certificate from `setup-certs.sh --dir <scratch> --without-anker-names`: a completed handshake means it does not. |
-| Does it check the dates? | Probe with a certificate from `setup-certs.sh --dir <scratch> --days 0`, which has already expired: a completed handshake means it does not. |
-| Does it check the issuer at all? | Probe with a self-signed certificate (`openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=make-mqtt.ankermake.com ...`) rather than one from the local CA. |
-| Which TLS versions and ciphers? | Probe: "TLS:" line. Lower `tls_version` in `mosquitto.conf` only if it cannot do TLS 1.2. |
-| What does it send in CONNECT? | Probe: protocol level, client id, keepalive, username, and whether a password was sent (stored as a hash with `--passwd`). An earlier M5 log showed MQTT 3.1.1, keepalive 40 and the username `eufy_fdm_<serial>`. |
-| Is the password stable across reboots? | Run the probe twice (`--count 2`, rebooting in between): the second run replaces the first entry; if Mosquitto then refuses the printer after a later reboot, the password changes. |
-| Does it need anything else at boot (time, other hosts)? | The DNS query log of a full boot; the printer was seen asking NTP names (`time.nist.gov`, `pool.ntp.org`) and polling `make-app*.ankermake.com`. With the clock wrong, certificate dates may fail. |
-| Which topics does it publish and subscribe to? | Answered for V8111: it publishes `/phone/maker/<serial>/notice` and subscribes to `/device/maker/<serial>/command` and `/query`, `/smart/maker/<serial>/command` and `/server/maker/<serial>/command` (the ACL above). For other firmware: Mosquitto with `log_type subscribe` added for the session. |
+| `Failed to decode mqtt message` / `Padding is incorrect` for every message | The printer's MQTT key changed when it joined a network through the app: [fetch the configuration again](#after-joining-the-printer-to-a-network-with-the-anker-app) and refresh the key backup. |
+| `MQTT: No messages for 90 s` with the printer off | Expected (see above). |
+| The same with the printer on; Setup shows the printer not connected | The printer is not reaching the broker or its topics: check the DNS query log for Anker's MQTT name, the TCP 8789 redirect, and Mosquitto's log for the printer's login (`not authorised`: its account is missing or its password changed, see the probe). A printer that signs in but is missing from the ACL gets nothing through: run `setup-users.sh` and restart Mosquitto. |
+| ankerctl: certificate verify failed, or the host name does not match | `ANKERCTL_MQTT_LOCAL_CA_CERT` must be the CA that issued the broker certificate, and `ANKERCTL_MQTT_LOCAL_HOST` a name in it (`localhost`, `127.0.0.1`, `::1`, or one added with `--san`). Certificates made before v1.18.0 lack `127.0.0.1`: renew them. |
+| ankerctl: a setting is missing or refused | Setup's broker card and `/api/health/details` name it; local mode never falls back to the cloud. |
+| "Find Printer on LAN" does not find a printer on a separate access point | On Linux the search also goes to every interface's directed broadcast address (v1.18.0; inside the packaged systemd unit too). Allow incoming UDP from the printer in the host firewall (README, "Networking and firewalls"); otherwise set its IP by hand: **Setup -> Refresh Printer IP -> Save IP**, then **Reload Services**. |
+| The app's Wi-Fi setup of the printer never finishes | The printer's network has no internet; see "Onboarding needs internet" above. |
+
+## Printer session results
+
+Recorded with an M5 on firmware V8111 (OctoPrint-RPi sprint 8.1 and the switch-over, 2026-12-12).
+To check another firmware, use the probe and the broker's own log as described in the last column.
+
+| Question | V8111 | How to check another firmware |
+|---|---|---|
+| Which host name does the printer resolve for MQTT? | Anker's MQTT name for its region, from the DNS server in its DHCP lease; when that does not answer it falls back to Anker's broker by IP (hence the TCP 8789 redirect) | The DNS server's query log (the printer looks it up at boot), and the probe's "Server name asked for (SNI)". Add any other name to the certificate with `--san`. |
+| Does it accept a certificate from a local CA? | Yes | Probe: "TLS handshake: completed". A failed handshake prints the TLS alert (for example `unknown ca` or `bad certificate`). |
+| Does it check the host name? | Yes: keep Anker's MQTT names in the broker certificate | Probe with a certificate from `setup-certs.sh --dir <scratch> --without-anker-names`: a completed handshake means it does not. |
+| Does it check the dates? | - | Probe with a certificate from `setup-certs.sh --dir <scratch> --days 0`, which has already expired: a completed handshake means it does not. |
+| Which TLS versions and ciphers? | - | Probe: "TLS:" line. Lower `tls_version` in `mosquitto.conf` only if it cannot do TLS 1.2. |
+| What does it send in CONNECT? | MQTT 3.1.1, username `eufy_fdm_<serial>`, a password | Probe: protocol level, client id, keepalive, username, and whether a password was sent (stored as a hash with `--passwd`). An earlier M5 log showed keepalive 40. |
+| Is the password stable across reboots? | Yes | Run the probe twice (`--count 2`, rebooting in between): the second run replaces the first entry; if Mosquitto then refuses the printer after a later reboot, the password changes. |
+| Does it need anything else? | Internet to finish onboarding through the app; the time (the reference deployment serves it with chrony) | The DNS query log of a full boot; the printer was seen asking NTP names (`time.nist.gov`, `pool.ntp.org`) and polling `make-app*.ankermake.com`. With the clock wrong, certificate dates may fail. |
+| Which topics does it publish and subscribe to? | Publishes `/phone/maker/<serial>/notice`; subscribes to `/device/maker/<serial>/command` and `/query`, `/smart/maker/<serial>/command` and `/server/maker/<serial>/command` (the ACL above) | Mosquitto with `log_type subscribe` added for the session. |
 
 ## What the tests prove
 

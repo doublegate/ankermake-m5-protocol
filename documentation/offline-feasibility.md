@@ -18,6 +18,14 @@ cloud-runtime dependency is the MQTT broker used for telemetry and printer contr
 On the ankerctl side this is trivially redirectable. The open question is how the printer firmware
 behaves when faced with a non-Anker TLS certificate.
 
+> **Status (v1.18.0, 2026-12-12):** answered for firmware V8111. The printer accepts a broker
+> certificate from a local CA that names Anker's MQTT hosts (it checks the host name), and an M5
+> has run on a local broker since, with ankerctl in local-broker mode. Two findings refine the
+> precondition above: the printer falls back to Anker's broker **by IP address** when the name
+> does not answer, so TCP 8789 must be redirected as well as the names; and it finishes its
+> Wi-Fi onboarding through the app only on a network with internet. The setup, the results and
+> what is still open are in [local-mqtt-broker.md](local-mqtt-broker.md).
+
 ---
 
 ## 1. Current Communication Landscape
@@ -132,6 +140,10 @@ Three outcomes are possible:
 
 This is the **single gating question** for full offline operation. Everything else is solved.
 
+**Answered (2026-12-12, firmware V8111):** the first row. The printer connected to a local
+Mosquitto whose certificate comes from a local CA and names Anker's MQTT hosts; its TLS client
+checks the host name. See [local-mqtt-broker.md](local-mqtt-broker.md#printer-session-results).
+
 ### 2.3 Offline capability matrix (Scenario A, DNS rewrites given, config seeded)
 
 | Feature | Offline? | Notes |
@@ -142,7 +154,7 @@ This is the **single gating question** for full offline operation. Everything el
 | Printer LED control | Yes | PPPP |
 | LAN discovery | Yes | UDP broadcast |
 | Pause / resume / stop | Yes ✓ | MQTT `ct=1008` via local broker; verified 2026-04-28 |
-| Live temps, progress, layer, state | If broker works | MQTT telemetry; depends on firmware TLS |
+| Live temps, progress, layer, state | Yes ✓ (V8111) | MQTT telemetry via local broker; verified 2026-12-12 |
 | Interactive GCode (Home, M104, etc.) | If broker works | MQTT; depends on firmware TLS |
 | Auto-leveling | If broker works | MQTT; depends on firmware TLS |
 | Home Assistant integration | If broker works | Downstream of MQTT |
@@ -276,6 +288,13 @@ The broker just forwards opaque AES-CBC ciphertext — no knowledge of the AES k
 
 ankerctl side: run with `-k` flag or use T4 to configure a custom CA cert.
 
+**Done in v1.18.0:** the offline stack (`docker-compose_offline.yaml`, `offline/`) is TLS 1.2+
+only, with accounts from a password file, a per-printer ACL and a probe that records the
+printer's account; ankerctl uses `ANKERCTL_MQTT_BROKER=local` with a CA-verified connection
+instead of `-k`. A full deployment (access point, DNS,
+TCP 8789 redirect, time, Mosquitto) is provisioned by OctoPrint-RPi. See
+[local-mqtt-broker.md](local-mqtt-broker.md).
+
 Verification: `./ankerctl.py -k mqtt monitor` receives printer telemetry; web UI shows live
 temperatures and progress.
 
@@ -391,8 +410,10 @@ This task is a last-resort option if `default.json` was never saved before cloud
 To validate Scenario A once a local broker is running:
 
 ```bash
-# 1. Verify DNS rewrite is active
+# 1. Verify DNS rewrite is active (ask the DNS server the printer's DHCP lease names)
 dig make-mqtt.ankermake.com          # should return your local broker IP
+# ...and that TCP 8789 from the printer to any other address is redirected to the broker
+# (the printer falls back to Anker's broker by IP)
 
 # 2. Verify ankerctl connects to local broker (local-mqtt-broker.md: ANKERCTL_MQTT_BROKER=local)
 ./ankerctl.py mqtt monitor           # should receive printer messages on local broker
@@ -412,6 +433,7 @@ docker logs -f mosquitto-anker       # reboot printer; watch for its "New client
 
 # 7. Verify web UI
 # Open http://localhost:4470 -> temperatures live, progress updates, camera plays
+# Setup -> Printer -> Printer MQTT Broker: local broker, ankerctl connected, printer connected
 ```
 
 ---
@@ -421,6 +443,9 @@ docker logs -f mosquitto-anker       # reboot printer; watch for its "New client
 | File | Relevance |
 |---|---|
 | `cli/mqtt.py:14-44` | MQTT broker hostnames, TLS setup, `--insecure` flag |
+| `cli/broker.py` | Cloud or local broker (`ANKERCTL_MQTT_BROKER`), local broker settings and their checks |
+| `libflagship/lanbroadcast.py` | LAN search targets: each interface's directed broadcast address (Linux) |
+| `scripts/mqtt_broker_tool.py` | Broker accounts (`passwd`), the per-printer ACL (`acl`) and the printer probe (`probe`) |
 | `libflagship/mqttapi.py:23-95` | MQTT client init, topic subscriptions, TLS knobs |
 | `libflagship/megajank.py:11-30` | AES-256-CBC implementation, hardcoded IV |
 | `cli/model.py:158-212` | Config schema: Printer, Account, MQTT credential derivation |
