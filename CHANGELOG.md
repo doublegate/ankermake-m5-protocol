@@ -13,6 +13,21 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.19.0-rc.1] - 2026-12-13
+
+First release candidate of 1.19.0, the OctoPrint-compatible API (OctoPrint-RPi phase 9, part A).
+ankerctl answers OctoPrint's REST API as OctoPrint 2.0.3 serves it to clients that do not ask for a
+version, checked against 37 responses recorded from a real OctoPrint 2.0.3: slicers (OrcaSlicer,
+PrusaSlicer, Cura), Home Assistant and monitoring apps can use the M5 as an OctoPrint printer, each
+with its own scoped, revocable application key (paired from Setup -> OctoPrint apps).
+
+It also carries everything of the still unreleased 1.18.0: the opt-in local MQTT broker (verified
+live with an M5 on firmware V8111), LAN search on every network interface, a manual printer-IP
+field in Setup, and the offline stack's hardening. 1.18.0 is released first; this candidate is for
+staging on the reference Pi and for testing OctoPrint clients there (OctoPrint-RPi T-09.3-02).
+A pre-release: it is never marked Latest, never tagged `latest` on Docker, and the stable Home
+Assistant add-on manifest is not updated.
+
 ### Added
 
 - `PRINT_HISTORY_MAX_ARCHIVE_MB` documentation: the quota is also checked on every upload (an
