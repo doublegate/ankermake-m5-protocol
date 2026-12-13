@@ -245,7 +245,9 @@ def app_api_octoprint_settings() -> ResponseReturnValue:
         token = runtime.app.config.get("camera_token")
     config = runtime.app.config["config"]
     uuid = web.octoprint.upnp_uuid(config.config_root)
-    return web.octoprint.settings_payload(web.octoprint.webcam_settings(enabled, token), uuid)
+    # A client that asked for a specific printer gets that printer's camera, not the active one.
+    named = printer_index if "printer_index" in request.args else None
+    return web.octoprint.settings_payload(web.octoprint.webcam_settings(enabled, token, named), uuid)
 
 
 @bp.post("/api/settings")

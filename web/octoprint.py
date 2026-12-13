@@ -288,8 +288,10 @@ def settings_payload(webcam: Mapping[str, Any], upnp_uuid: str) -> dict[str, Any
     }
 
 
-def webcam_settings(enabled: bool, token: str | None) -> dict[str, Any]:
-    query = f"&token={token}" if token else ""
+def webcam_settings(enabled: bool, token: str | None, printer_index: int | None = None) -> dict[str, Any]:
+    """The webcam block; ``printer_index`` keeps a named printer's camera in the URLs."""
+    query = f"&printer_index={printer_index}" if printer_index is not None else ""
+    query += f"&token={token}" if token else ""
     return {
         "webcamEnabled": bool(enabled),
         "timelapseEnabled": False,

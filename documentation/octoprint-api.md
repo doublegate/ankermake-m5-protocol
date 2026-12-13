@@ -57,7 +57,9 @@ storage stays on ankerctl's native `/api/files/printer`.
 parameter, because Cura and Home Assistant fetch the camera without sending their key: an
 application key gets a **webcam token** of its own (an HMAC of its record, valid only on the two
 webcam routes and only for GET, dead once the key is revoked); the admin key and a signed-in
-session get ankerctl's existing camera token. The webcam routes also accept a normal key header.
+session get ankerctl's existing camera token. The webcam routes also accept a normal key header. When
+`/api/settings` was asked for a specific printer (`?printer_index=N`), the URLs carry that index,
+so they show that printer's camera rather than the active one.
 
 `?printer_index=N` selects the printer as on every ankerctl route; the default is the active
 printer. The code is in `web/routes/octoprint.py` (routes) and `web/octoprint.py` (payloads).

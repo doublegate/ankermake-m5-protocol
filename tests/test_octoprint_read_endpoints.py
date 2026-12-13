@@ -370,3 +370,12 @@ def test_files_need_the_read_scope(env, archive):
     assert env.client.get("/api/files/local").status_code == 403
     _record, key = env.store.create("dash", ["read"], source="manual")
     assert get(env, "/api/files/local", headers={"X-Api-Key": key}).status_code == 200
+
+
+def test_webcam_urls_keep_the_requested_printer(env):
+    """/api/settings?printer_index=1 must hand out URLs for printer 1's camera, not the active one."""
+    body = get(env, "/api/settings", query_string={"printer_index": 1}).get_json()
+    assert "printer_index=1" in body["webcam"]["streamUrl"]
+    assert "printer_index=1" in body["webcam"]["snapshotUrl"]
+    default = get(env, "/api/settings").get_json()
+    assert "printer_index" not in default["webcam"]["streamUrl"]  # the active printer, as before
