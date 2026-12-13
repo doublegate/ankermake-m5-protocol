@@ -154,7 +154,11 @@ def test_addon_image_is_pinned_and_labelled():
     """SEC-15 residual (T-07.3-05): the default BUILD_FROM is a released version, not :latest,
     and moves with the project version; the io.hass labels are set explicitly (BuildKit build)."""
     text = _code("hassio-addon/Dockerfile")
-    version = _version()
+    # The image tag the release publishes: SemVer, as display_version spells the git tag
+    # (1.19.0rc1 -> 1.19.0-rc.1; a final 1.19.0 stays 1.19.0), never the PEP 440 string.
+    from cli.version import display_version
+
+    version = display_version(_version()).removeprefix("v")
     assert f"ARG BUILD_FROM=ghcr.io/doublegate/ankermake-m5-protocol:{version}\n" in text
     assert f"ARG BUILD_VERSION={version}\n" in text
     assert ":latest" not in text

@@ -7,7 +7,7 @@ updates both.
 
 import re
 
-__version__ = "1.17.0"
+__version__ = "1.19.0rc1"
 
 _PRE = {"a": "alpha", "b": "beta", "rc": "rc"}
 
