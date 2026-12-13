@@ -2,10 +2,10 @@
 # passes BUILD_FROM as the same release's versioned image; the default is pinned to a released
 # version too (never :latest), so a local build is reproducible. Bump it with pyproject.toml and
 # config.yaml (tests/test_release_manifests.py).
-ARG BUILD_FROM=ghcr.io/doublegate/ankermake-m5-protocol:1.17.0
+ARG BUILD_FROM=ghcr.io/doublegate/ankermake-m5-protocol:1.19.0-rc.1
 FROM ${BUILD_FROM}
 
-ARG BUILD_VERSION=1.17.0
+ARG BUILD_VERSION=1.19.0-rc.1
 ARG GIT_COMMIT=unknown
 
 # The legacy Home Assistant builder added the io.hass.* labels itself; a plain BuildKit build must
