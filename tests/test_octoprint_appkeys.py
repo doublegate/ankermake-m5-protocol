@@ -3,6 +3,7 @@
 T-09.2-05 (store, credentials, scopes, 403 on the layer) and T-09.2-06 (the app-key flow).
 """
 
+import io
 import json
 import logging
 import os
@@ -433,3 +434,38 @@ def test_no_key_reaches_the_log(client, store, caplog):
 )
 def test_the_new_tokens_are_redacted(line):
     assert "SECRETTOKEN" not in cli.redact.redact(line)
+
+
+def test_a_proxys_basic_header_does_not_hide_the_session(client):
+    """Behind Caddy's basic auth the browser sends Authorization: Basic beside its cookie."""
+    _sign_in(client)
+    basic = {"Authorization": "Basic dXNlcjpwYXNz"}
+    assert client.post("/api/octoprint/pairing", headers=basic).status_code == 200
+    _request_key(client)
+    pending = client.get("/api/octoprint/appkeys", headers=basic).get_json()["pairing"]["pending"]
+    assert pending and "user_token" in pending[0]
+    resp = client.post(f"/plugin/appkeys/decision/{pending[0]['user_token']}", json={"decision": False}, headers=basic)
+    assert resp.status_code == 204
+    # A Bearer key is still not a person.
+    bearer = {"Authorization": f"Bearer {ADMIN_KEY}"}
+    assert client.post("/api/octoprint/pairing", headers=bearer).status_code == 403
+
+
+def test_the_request_body_cap_holds_without_a_content_length(client):
+    """A chunked body has no Content-Length; the 4 KB cap must still apply while reading."""
+    _open_window(client)
+
+    body = b'{"app": "' + b"x" * 65536 + b'"}'
+    resp = client.post(
+        "/plugin/appkeys/request",
+        input_stream=io.BytesIO(body),
+        headers={"Content-Type": "application/json", "Transfer-Encoding": "chunked"},
+        # What gunicorn sets for a chunked body; without it Werkzeug reads nothing at all.
+        environ_overrides={"wsgi.input_terminated": True},
+    )
+    assert resp.status_code == 413
+
+
+def test_a_closed_window_refuses_before_reading_the_body(client):
+    resp = client.post("/plugin/appkeys/request", data="not json", content_type="application/json")
+    assert resp.status_code == 403

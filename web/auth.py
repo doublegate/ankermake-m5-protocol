@@ -565,7 +565,12 @@ def human_session_ok():
     """
     if not runtime.app.config.get("api_key"):
         return True
-    if request.headers.get("X-Api-Key") or request.headers.get("Authorization"):
+    if request.headers.get("X-Api-Key"):
+        return False
+    # A reverse proxy's Basic credentials travel beside the browser's cookie and are ignored;
+    # any other Authorization scheme (Bearer) is a client presenting a key, not a person.
+    scheme = (request.headers.get("Authorization") or "").strip().partition(" ")[0].lower()
+    if scheme and scheme != "basic":
         return False
     return _session_is_authenticated()
 

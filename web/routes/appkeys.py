@@ -13,6 +13,7 @@ Two groups of routes:
 Storage and the pairing state are in `web/appkeys.py`.
 """
 
+import json
 import logging
 
 from flask import Blueprint, redirect, request, url_for
@@ -57,9 +58,23 @@ def app_appkeys_probe() -> ResponseReturnValue:
 def app_appkeys_request() -> ResponseReturnValue:
     if auth._key_attempts_blocked():
         return auth._key_lockout_response()
+    if not _pairing().is_open():
+        # Refused before the body is read (outside the window nobody may make the server parse).
+        auth._record_key_failure()
+        return {"error": "Pairing is not open. Open it in ankerctl: Setup -> OctoPrint apps."}, 403
     if (request.content_length or 0) > appkeys.MAX_REQUEST_BODY:
         return {"error": "Request body too large"}, 413
-    payload = _json_object()
+    # Read at most one byte past the cap ourselves, so a chunked body (no Content-Length) is
+    # bounded too instead of being read whole under the global upload limit.
+    raw = request.stream.read(appkeys.MAX_REQUEST_BODY + 1)
+    if len(raw) > appkeys.MAX_REQUEST_BODY:
+        return {"error": "Request body too large"}, 413
+    try:
+        payload = json.loads(raw) if raw else None
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        payload = None
     if payload is None or "app" not in payload:
         return {"error": "Expected a JSON object with 'app'"}, 400
     try:
