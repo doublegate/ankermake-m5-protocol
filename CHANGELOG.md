@@ -46,18 +46,22 @@ point at that repository. 1.11.2 is the first release of this fork
   (FORK-03, T-08.2-02); ankerctl signs in with its own broker account
   (`ANKERCTL_MQTT_LOCAL_USERNAME`, `ANKERCTL_MQTT_LOCAL_PASSWORD_FILE`), not the Anker
   credentials, and needs no Anker account for MQTT. On connect it logs the broker's certificate
-  and warns 30 days before it expires. See `documentation/local-mqtt-broker.md`.
+  and warns 30 days before it expires. Verified with an M5 on firmware V8111 (2026-12-12): the
+  printer accepts the local CA's certificate, and status, controls, camera, light and uploads
+  work on the local broker, also after a printer power cycle and a host reboot. See
+  `documentation/local-mqtt-broker.md`.
 - **Setup -> Printer -> Printer MQTT Broker** shows the broker in use, whether ankerctl is
   connected (or which setting is missing) and whether the printer is talking to it;
   `GET /api/health/details` gains `mqtt_broker` and a per-printer `online` flag.
 - `scripts/mqtt_broker_tool.py`: `passwd` adds broker accounts to a Mosquitto password file
-  (passwords generated into 0600 files, never printed); `probe` reports what a connecting
-  printer presents (TLS handshake result, server name, TLS version, MQTT CONNECT fields) for the
-  printer session of sprint 8.1, and can store the printer's account: only the expected one
-  (`--printer-sn`/`--expect-user`), never `ankerctl` or `healthcheck`, an existing entry only
-  with `--replace`, on an explicit `--bind` address, optionally from `--allow-ip` only.
-- `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts.
-
+  (passwords generated into 0600 files, never printed); `acl` writes the per-printer ACL;
+  `probe` reports what a connecting printer presents (TLS handshake result, server name, TLS
+  version, MQTT CONNECT fields), to check a printer's firmware against a local broker, and can
+  store the printer's account: only the expected one (`--printer-sn`/`--expect-user`), never
+  `ankerctl` or `healthcheck`, an existing entry only with `--replace`, on an explicit `--bind`
+  address, optionally from `--allow-ip` only.
+- `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts and
+  the per-printer ACL.
 - **Setup -> Refresh Printer IP** can save the active printer's IPv4 address by hand (`POST
   /api/printers/ip`, JSON `{"ip_addr": "..."}`), for a printer the LAN search cannot reach. The
   address is validated server-side (IPv4 only, no host names, IPv6, loopback, multicast or
@@ -93,33 +97,48 @@ point at that repository. 1.11.2 is the first release of this fork
   key in `X-Api-Key`, as slicers do. ankerctl's own routes are unchanged.
 - The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
   is current when opened.
-- **The offline Mosquitto stack is hardened** (OPS-19): TLS 1.2 or later only, no anonymous
-  clients (accounts from a password file, including one for the printer made with the probe),
-  an ACL limiting every account to the printer topics, connection notices logged to stdout
-  only (no unrotated log file). `offline/setup-certs.sh` makes a CA with proper CA extensions
-  (10 years) and a broker certificate (825 days) naming Anker's MQTT hosts plus `localhost`,
-  `127.0.0.1` and `::1`, with `--san`, `--renew` (new broker certificate from the same CA) and
-  `--check` (expiry warning); keys are 0600 (CA) and 0640 (broker). The compose health check now
-  verifies the certificate and host name and signs in (FORK-03), and ankerctl runs there in
-  local mode with only the CA certificate mounted. **Upgrading the offline stack:** run
-  `offline/setup-certs.sh --renew`, `offline/setup-users.sh` and the printer probe
-  (documentation/local-mqtt-broker.md) before `docker compose up`.
-- **The offline broker keeps each printer to its own topics, and loads its accounts without
-  permission warnings** (T-08.2-09, OPS-19; from the sprint 8.1 printer session).
-  `offline/setup-users.sh` now also writes `offline/mosquitto/config/acl.generated` from the
-  printer accounts in the password file (`scripts/mqtt_broker_tool.py acl`): each
-  `eufy_fdm_<serial>` account may use only its own serial's `/phone`, `/device`, `/smart` and
-  `/server` `maker` trees, ankerctl's account every printer's, the health check the broker
-  uptime; the shipped `acl` is now a deny-by-default fallback, and the global `pattern` rules are
-  gone. Serials must be ASCII letters and digits (also for the probe's `--printer-sn`). The
-  Mosquitto container starts through `offline/mosquitto/entrypoint.sh`, which copies the password
-  file and ACL into a tmpfs owned by Mosquitto's user (1883) with mode 0600, so Mosquitto no
-  longer warns that they are root-owned or world-readable ("future versions will refuse"), and
-  the host files stay the operator's, 0600, with no `sudo chgrp`. **Upgrading:** run
-  `bash offline/setup-users.sh` again (after the printer's account exists) and recreate the
-  stack (`docker compose -f docker-compose_offline.yaml up -d`). The documentation adds that
-  joining the printer to a network through the Anker app gives it a new MQTT key (re-fetch the
-  configuration on the Setup tab afterwards).
+- **The offline Mosquitto stack is hardened** (OPS-19, T-08.2-09): TLS 1.2 or later only, no
+  anonymous clients (accounts from a password file, including one for the printer made with the
+  probe), connection notices logged to stdout only (no unrotated log file).
+  - **Each printer is kept to its own topics.** `offline/setup-users.sh` writes
+    `offline/mosquitto/config/acl.generated` from the printer accounts in the password file
+    (`scripts/mqtt_broker_tool.py acl`): each `eufy_fdm_<serial>` account may use only its own
+    serial's `/phone`, `/device`, `/smart` and `/server` `maker` trees, ankerctl's account every
+    printer's, the health check the broker uptime. The shipped `acl` is now a deny-by-default
+    fallback, and the global `pattern` rules are gone. Serials must be ASCII letters and digits
+    (also for the probe's `--printer-sn`).
+  - **No permission warnings.** The Mosquitto container starts through
+    `offline/mosquitto/entrypoint.sh`, which copies the password file and ACL into a tmpfs owned
+    by Mosquitto's user (1883) with mode 0600, so Mosquitto no longer warns that they are
+    root-owned or world-readable ("future versions will refuse"), and the host files stay the
+    operator's, 0600, with no `sudo chgrp`.
+  - **Certificates.** `offline/setup-certs.sh` makes a CA with proper CA extensions (10 years)
+    and a broker certificate (825 days) naming Anker's MQTT hosts plus `localhost`, `127.0.0.1`
+    and `::1`, with `--san`, `--renew` (new broker certificate from the same CA) and `--check`
+    (expiry warning); keys are 0600 (CA) and 0640 (broker).
+  - The compose health check verifies the certificate and host name and signs in (FORK-03), and
+    ankerctl runs there in local mode with only the CA certificate mounted.
+  - **Upgrading the offline stack:** run `offline/setup-certs.sh --renew`, the printer probe
+    (documentation/local-mqtt-broker.md), then `bash offline/setup-users.sh` (after the
+    printer's account exists), and recreate the stack
+    (`docker compose -f docker-compose_offline.yaml up -d`).
+- **Setup -> Printer lays its cards out in two independent columns** (Reload Services, Upload
+  Speed, Hotend | Printer MQTT Broker, Refresh Printer IP) with the settings snapshot full width
+  below; narrow screens show one column in that order. In rows of two, a row was as tall as its
+  taller card, so the grown "Refresh Printer IP" left a large gap under "Upload Speed" and pushed
+  "Hotend" down.
+- **Documentation:** `documentation/local-mqtt-broker.md` now reads end to end with the results
+  of the 2026-12-12 printer sessions (firmware V8111): the printer needs internet to finish its
+  Wi-Fi setup in the Anker app, falls back to Anker's broker by IP (so TCP 8789 is redirected as
+  well as the names), and may get a new MQTT key when it joins through the app (`Padding is
+  incorrect` in the log: fetch the configuration again, then refresh the key backup with
+  `config export --encrypt`); day-to-day behaviour (the watchdog's "No messages for 90 s" lines
+  while the printer is off, back on the broker about 40 s after a power cycle, a host reboot);
+  a troubleshooting table; the reference deployment on OctoPrint-RPi. README,
+  `documentation/offline-feasibility.md` (the firmware TLS question answered),
+  `docs/agents/` (`mqtt_broker` and `online` in the monitoring reference, the printer-address
+  routes, feature notes) and the AGENTS.md module map (`cli/broker.py`,
+  `libflagship/lanbroadcast.py`) follow. ADR 0001 records the Pi 3B web-server numbers.
 
 ### Fixed
 
@@ -130,21 +149,13 @@ point at that repository. 1.11.2 is the first release of this fork
   eth0) never answered. On Linux the search now also goes to the directed broadcast address of
   every interface that is up, running and broadcast-capable (loopback and point-to-point links
   such as Tailscale excluded, at most 16), read with the standard library (`SIOCGIFFLAGS`,
-  `SIOCGIFBRDADDR`). Other platforms keep `255.255.255.255` alone. Retries now broadcast again
-  instead of going to the printer that answered the first attempt.
-- **The LAN search still only broadcast to `255.255.255.255` inside the packaged systemd
-  service.** Interface names came from `socket.if_nameindex()`, which glibc implements with a
-  netlink socket; the unit's `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` refuses it
-  (`EAFNOSUPPORT`), so in the service the search fell back to the limited broadcast and "Find
-  Printer on LAN" missed a printer on a second network. Names now come from `/sys/class/net`
-  (validated with the kernel's interface-name rules), with `if_nameindex()` only when sysfs is
-  unavailable; the ioctls already ran on an `AF_INET` socket. The unit's address families are
-  unchanged. A fallback is logged once at debug level.
-- **Setup -> Printer left a large gap under "Upload Speed".** The cards sat in rows of two, so a
-  row was as tall as its taller card; "Refresh Printer IP" grew and pushed "Hotend" down. The
-  cards now form two independent column stacks (Reload Services, Upload Speed, Hotend | Printer
-  MQTT Broker, Refresh Printer IP) with the settings snapshot full width below; narrow screens
-  show one column in that order.
+  `SIOCGIFBRDADDR` on an `AF_INET` socket). Interface names come from `/sys/class/net`
+  (validated with the kernel's interface-name rules), so this works inside the packaged systemd
+  service too: `socket.if_nameindex()`, used only when sysfs is unavailable, is implemented by
+  glibc with a netlink socket, which the unit's `RestrictAddressFamilies=AF_INET AF_INET6
+  AF_UNIX` refuses (`EAFNOSUPPORT`). The unit's address families are unchanged; a fallback is
+  logged once at debug level. Other platforms keep `255.255.255.255` alone. Retries now
+  broadcast again instead of going to the printer that answered the first attempt.
 
 ### Changed (internal)
 

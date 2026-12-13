@@ -14,7 +14,7 @@
 # The broker certificate names Anker's MQTT hosts, which the printer resolves to this broker,
 # plus localhost, 127.0.0.1 and ::1, which ankerctl connects to with hostname verification on.
 # Add names with --san (repeatable), e.g. --san DNS:broker.example --san IP:192.0.2.10.
-# For the printer session only: --without-anker-names leaves Anker's names out (does the printer
+# For checking a printer's firmware only: --without-anker-names leaves Anker's names out (does the printer
 # check the name?) and --days 0 makes a certificate that has already expired (the dates?).
 #
 # Lifetimes: CA 10 years, broker certificate 825 days. --renew issues a new broker certificate

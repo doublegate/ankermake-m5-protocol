@@ -79,6 +79,23 @@ record) via `_webcam_token_verdict()`; views read the credential with `auth.octo
   `confirm_overwrite`, validated by `cli.config.build_manual_config`. 400 carries `field`, never
   the value; 409 `confirm_required` before replacing a config; success returns the reload URL.
   Neither echoes or logs key values or the passphrase. Format: `cli/backup.py`.
+- **Printer address** (Setup "Refresh Printer IP"; auth + same-origin like the other Setup
+  routes). `POST /api/printers/lan-search` runs `cli.pppp.lan_search()`: it sends the PPPP LAN
+  search to `255.255.255.255` and, on Linux, to the directed broadcast address of every
+  interface that is up and broadcast-capable (`libflagship/lanbroadcast.py`; names from
+  `/sys/class/net`, so it works inside the systemd unit's `RestrictAddressFamilies` sandbox, with
+  `socket.if_nameindex()` only as a fallback), so a multi-homed host also reaches a printer on a
+  second network such as a Pi-hosted access point. It saves the addresses of configured
+  printers that answer and returns `discovered`, `saved_count` and `active_printer`; 404 when
+  nothing answered. `POST /api/printers/ip` (JSON `{"ip_addr": "..."}`, since v1.18.0) saves the
+  active printer's address by hand for a printer the search cannot reach: unicast IPv4 only
+  (no host names, IPv6, loopback, multicast or broadcast; 400 otherwise), saved through the same
+  `cli.pppp.persist_printer_ip()` as the search. Either way the PPPP services pick the address
+  up on **Reload Services**.
+- **MQTT broker status:** Setup's "Printer MQTT Broker" card reads `GET /api/health/details`
+  (`mqtt_broker` from `cli.broker.summary()`, and `printers.<index>.online`); there is no
+  separate route. See `docs/agents/configuration.md` (Monitoring) and
+  `documentation/local-mqtt-broker.md`.
 
 ### Endpoint list
 
