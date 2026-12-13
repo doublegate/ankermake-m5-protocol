@@ -143,6 +143,19 @@ the request (offline, busy), `400` for invalid input. Routes elsewhere in ankerc
 own error pages. The upload's own refusals (`503` when the printer cannot be reached) stay plain
 text, because PrusaSlicer and OrcaSlicer show that text to the user.
 
+## Compatibility testing
+
+`tests/test_octoprint_contract.py` compares every implemented endpoint with responses recorded
+from a real **OctoPrint 2.0.3** (its bundled virtual printer, no version header), stored
+sanitised in `tests/data/octoprint_2_0_3_responses.json`: same status code, no key OctoPrint
+does not send, the same JSON types, and, where clients need it, every key OctoPrint sends. A
+second set pins what each client checks: OrcaSlicer's and PrusaSlicer's `/api/version` rule,
+Home Assistant's exact 204/201 app-key statuses, `upnpUuid`, 409 and 403, and Cura's 409 and
+the fields it reads. Known, deliberate differences: `POST /api/logout` answers 204 (OctoPrint
+2.0.3 answers 200, its docs say 204); `gcodeAnalysis` carries only `estimatedPrintTime`;
+`/api/settings` is a subset. `scripts/record_octoprint_responses.py` records the fixture again
+(only responses are stored, never OctoPrint's AGPL code).
+
 ## Client setup
 
 **OrcaSlicer and PrusaSlicer.** Add a physical printer with the host type **OctoPrint**, the

@@ -78,6 +78,13 @@ point at that repository. 1.11.2 is the first release of this fork
   `printTimeLeftOrigin`, `error`, `user`, `lastPrintTime` and the file's size and date from the
   print archive. `/api/printer/chamber` and `/sd` answer 409, `POST /api/settings` 501.
 
+- **Contract tests for the OctoPrint-compatible API** (T-09.2-03): every implemented endpoint
+  is compared by status, key set and JSON type with responses recorded from a real OctoPrint
+  2.0.3 (`tests/data/octoprint_2_0_3_responses.json`, sanitised; recorder
+  `scripts/record_octoprint_responses.py`), plus the checks OrcaSlicer, PrusaSlicer, Home
+  Assistant and Cura make. They found three gaps, now closed: `job.file.upload`, and `user`
+  and `statistics` in file entries, which OctoPrint sends.
+
 ### Changed
 
 - **OctoPrint-compatible routes answer 403, not 401, without a valid credential** (ADR 0014),

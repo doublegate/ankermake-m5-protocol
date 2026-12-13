@@ -1,0 +1,374 @@
+"""Contract tests: ankerctl's OctoPrint-compatible API against a real OctoPrint 2.0.3 (T-09.2-03).
+
+``tests/data/octoprint_2_0_3_responses.json`` holds responses recorded from OctoPrint 2.0.3 with
+its bundled virtual printer, requested with no ``X-OctoPrint-Api-Version`` header (the shapes
+ADR 0013 serves), sanitised (see its ``_recorded`` block). Only responses were recorded; no
+OctoPrint code is used. Values differ by nature (another printer, another time), so the
+comparison is by status code, key set and JSON type:
+
+- every key ankerctl sends must exist in OctoPrint's response, with the same type (``null`` is
+  compatible with any type, as OctoPrint itself sends ``null`` for unknown values);
+- where a client needs the full set (``FULL``), every key of OctoPrint's response must be there.
+
+The second part pins what each client checks, from the clients' source (OctoPrint-RPi
+``ref-docs/octoprint-2.0-findings.md``).
+"""
+
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import web
+import web.appkeys
+import web.auth
+
+FIXTURES = json.loads((Path(__file__).parent / "data" / "octoprint_2_0_3_responses.json").read_text(encoding="utf-8"))[
+    "responses"
+]
+ADMIN_KEY = "admin-key-0123456789abcdef0123456789"
+ADMIN = {"X-Api-Key": ADMIN_KEY}
+
+IDLE = {"temperature": {"nozzle": 25, "nozzle_target": 0, "bed": 24, "bed_target": 0}}
+PRINTING = {
+    "print": {
+        "print_state": "printing",
+        "last_filename": "cube.gcode",
+        "last_progress": 40,
+        "elapsed": 60,
+        "remaining": 90,
+    },
+    "temperature": {"nozzle": 210, "nozzle_target": 215, "bed": 60, "bed_target": 60},
+}
+PAUSED = {**PRINTING, "print": {**PRINTING["print"], "print_state": "paused"}}
+
+
+def _kind(value):
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    return type(value).__name__
+
+
+def assert_compatible(ours, theirs, where="body", full=False, ignore=()):
+    """``ours`` uses only keys and types ``theirs`` has; with ``full`` it also has all of theirs."""
+    if ours is None or theirs is None:
+        return
+    assert _kind(ours) == _kind(theirs), f"{where}: {_kind(ours)} where OctoPrint has {_kind(theirs)}"
+    if isinstance(ours, dict):
+        extra = set(ours) - set(theirs) - set(ignore)
+        assert not extra, f"{where}: keys OctoPrint does not send: {sorted(extra)}"
+        if full:
+            missing = set(theirs) - set(ours) - set(ignore)
+            assert not missing, f"{where}: keys OctoPrint sends that ankerctl lacks: {sorted(missing)}"
+        for key in ours:
+            if key in theirs and key not in ignore:
+                assert_compatible(ours[key], theirs[key], f"{where}.{key}", full=full)
+    elif isinstance(ours, list) and ours and theirs:
+        assert_compatible(ours[0], theirs[0], f"{where}[0]", full=full)
+
+
+class FakeMqtt:
+    def __init__(self, state, online=True, history=None):
+        self.state = state
+        self.last_message_time = time.time() if online else 0.0
+        self.history = history
+
+    def get_state(self):
+        return self.state
+
+
+class FakeConfigManager:
+    def __init__(self, root):
+        self.config_root = root
+        self._cfg = SimpleNamespace(printers=[SimpleNamespace(name="M5")])
+
+    def open(self):
+        cfg = self._cfg
+
+        class _Ctx:
+            def __enter__(self):
+                return cfg
+
+            def __exit__(self, *exc):
+                return False
+
+        return _Ctx()
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    from web.service.history import PrintHistory
+
+    monkeypatch.setitem(web.app.config, "api_key", ADMIN_KEY)
+    monkeypatch.setitem(web.app.config, "camera_token", "camera-token-0123456789")
+    monkeypatch.setitem(web.app.config, "login", True)
+    monkeypatch.setitem(web.app.config, "unsupported_device", False)
+    monkeypatch.setitem(web.app.config, "printer_index", 0)
+    monkeypatch.setitem(web.app.config, "config", FakeConfigManager(tmp_path))
+    store = web.appkeys.AppKeyStore(tmp_path / "octoprint_app_keys.json", "s" * 43)
+    monkeypatch.setattr(web.app, "appkeys", store, raising=False)
+    monkeypatch.setattr(web.app, "pairing", web.appkeys.Pairing())
+    monkeypatch.setattr(
+        web.runtime,
+        "_resolve_camera_settings",
+        lambda cfg=None, printer_index=None: {"feature_available": True, "effective_source": "printer"},
+    )
+    history = PrintHistory(db_path=str(tmp_path / "history.db"))
+    info = history.archive_upload("cube.gcode", b";TIME:600\nG28\nG1 X10\n")
+    history.record_start("cube.gcode", task_id="t1", **info)
+    mqtt = FakeMqtt(IDLE, history=history)
+    monkeypatch.setattr(web.runtime, "get_mqtt_service", lambda *_: mqtt)
+    web.auth._KEY_FAILURES.clear()
+    yield SimpleNamespace(client=web.app.test_client(), mqtt=mqtt, info=info, store=store)
+    web.auth._KEY_FAILURES.clear()
+    history.close()
+
+
+def _set(env, state, online=True):
+    env.mqtt.state = state
+    env.mqtt.last_message_time = time.time() if online else 0.0
+
+
+def _check(resp, name, **kw):
+    fixture = FIXTURES[name]
+    assert resp.status_code == fixture["status"], f"{name}: {resp.status_code} vs OctoPrint {fixture['status']}"
+    if fixture["body"] is not None:
+        assert resp.is_json, f"{name}: not JSON"
+        assert_compatible(resp.get_json(), fixture["body"], name, **kw)
+    return resp.get_json()
+
+
+# --- status, connection, printer, job ---------------------------------------------------------------
+
+
+def test_version(env):
+    _check(env.client.get("/api/version", headers=ADMIN), "version", full=True)
+
+
+def test_server(env):
+    _check(env.client.get("/api/server", headers=ADMIN), "server", full=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "state", "online"),
+    [
+        ("connection_closed", {}, False),
+        ("connection_operational", IDLE, True),
+        ("connection_printing", PRINTING, True),
+    ],
+)
+def test_connection(env, name, state, online):
+    _set(env, state, online)
+    body = _check(env.client.get("/api/connection", headers=ADMIN), name, full=True)
+    assert body["current"]["state"] == FIXTURES[name]["body"]["current"]["state"]
+
+
+@pytest.mark.parametrize(
+    ("name", "state"),
+    [("printer_operational", IDLE), ("printer_printing", PRINTING), ("printer_paused", PAUSED)],
+)
+def test_printer(env, name, state):
+    _set(env, state)
+    # The virtual printer reports no temperatures until heated, so its "temperature" is {} while
+    # idle; ankerctl always has the nozzle and bed (compared against the printing recording).
+    body = _check(env.client.get("/api/printer", headers=ADMIN), name, ignore=("temperature",))
+    assert_compatible(body["state"], FIXTURES[name]["body"]["state"], f"{name}.state", full=True)
+    assert body["state"]["flags"] == FIXTURES[name]["body"]["state"]["flags"] | {"sdReady": False}
+    assert_compatible(body["temperature"], FIXTURES["printer_printing"]["body"]["temperature"], full=True)
+
+
+def test_printer_history_and_exclude(env):
+    body = _check(
+        env.client.get("/api/printer?history=true", headers=ADMIN), "printer_history", ignore=("temperature",)
+    )
+    # OctoPrint lists its recent samples; ankerctl keeps none for this API, so the list is empty.
+    assert isinstance(FIXTURES["printer_history"]["body"]["temperature"]["history"], list)
+    assert body["temperature"]["history"] == []
+    body = _check(env.client.get("/api/printer?exclude=temperature,sd", headers=ADMIN), "printer_exclude", full=True)
+    assert set(body) == set(FIXTURES["printer_exclude"]["body"]) == {"state"}
+
+
+def test_printer_offline_and_missing_chamber(env):
+    _set(env, {}, online=False)
+    _check(env.client.get("/api/printer", headers=ADMIN), "printer_offline", full=True)
+    _check(env.client.get("/api/printer/chamber", headers=ADMIN), "printer_chamber", full=True)
+
+
+@pytest.mark.parametrize(
+    ("name", "state", "online"),
+    [
+        ("job_offline", {}, False),
+        ("job_operational", IDLE, True),
+        ("job_printing", PRINTING, True),
+        ("job_paused", PAUSED, True),
+    ],
+)
+def test_job(env, name, state, online):
+    _set(env, state, online)
+    body = _check(env.client.get("/api/job", headers=ADMIN), name)
+    fixture = FIXTURES[name]["body"]
+    assert_compatible(body, fixture, name, full=True)
+    assert body["state"] == fixture["state"]
+
+
+# --- settings, user, profiles, system ------------------------------------------------------------
+
+
+def test_settings(env):
+    body = _check(env.client.get("/api/settings", headers=ADMIN), "settings")
+    fixture = FIXTURES["settings"]["body"]
+    assert set(body) == set(fixture)  # the recording is trimmed to the sections ankerctl serves
+    for key in ("webcamEnabled", "streamUrl", "snapshotUrl", "flipH", "flipV", "rotate90", "streamRatio"):
+        assert key in body["webcam"] and key in fixture["webcam"]
+
+
+def test_currentuser(env):
+    _check(env.client.get("/api/currentuser", headers=ADMIN), "currentuser", full=True)
+
+
+def test_passive_login(env):
+    body = _check(env.client.post("/api/login", headers=ADMIN, json={"passive": True}), "login_passive")
+    for key in ("name", "active", "apikey", "groups", "permissions"):
+        assert key in body
+    assert body["apikey"] is None and FIXTURES["login_passive"]["body"]["apikey"] is None
+
+
+def test_logout_differs_on_purpose(env):
+    """OctoPrint 2.0.3 answers 200 with the anonymous user, its docs say 204; ankerctl answers 204
+    (ADR 0013). No client surveyed reads the body."""
+    assert FIXTURES["logout"]["status"] == 200
+    assert env.client.post("/api/logout", headers=ADMIN).status_code == 204
+
+
+def test_printer_profiles(env):
+    body = _check(env.client.get("/api/printerprofiles", headers=ADMIN), "printerprofiles")
+    assert_compatible(
+        body["profiles"]["_default"], FIXTURES["printerprofiles"]["body"]["profiles"]["_default"], full=True
+    )
+    _check(env.client.get("/api/printerprofiles/_default", headers=ADMIN), "printerprofile_default", full=True)
+
+
+def test_system_commands(env):
+    _check(env.client.get("/api/system/commands", headers=ADMIN), "system_commands", full=True)
+    _check(env.client.post("/api/system/commands/core/nosuchthing", headers=ADMIN), "system_command_unknown")
+
+
+# --- files ---------------------------------------------------------------------------------------
+
+
+# OctoPrint's own G-code analysis, which ankerctl does not run: only its estimatedPrintTime is
+# served (from the ;TIME: marker), so that object is compared as a subset.
+_ANALYSIS = ("gcodeAnalysis",)
+
+
+@pytest.mark.parametrize(("name", "path"), [("files", "/api/files"), ("files_local", "/api/files/local")])
+def test_file_lists(env, name, path):
+    resp = env.client.get(path, headers=ADMIN)
+    assert resp.status_code == FIXTURES[name]["status"] == 200
+    body = resp.get_json()
+    assert set(body) == set(FIXTURES[name]["body"]) == {"files", "free", "total"}
+    assert _kind(body["free"]) == _kind(FIXTURES[name]["body"]["free"])
+    ours, theirs = body["files"][0], FIXTURES[name]["body"]["files"][0]
+    # "prints" (null here) appears in OctoPrint's /api/files/local list only, not in /api/files or
+    # the single-file answer; ankerctl leaves it out everywhere.
+    assert_compatible(ours, theirs, f"{name}.files[0]", full=True, ignore=(*_ANALYSIS, "prints"))
+    # Compared with the /api/files/local recording: in the /api/files one OctoPrint's analysis had
+    # not finished, so its estimatedPrintTime was not there yet.
+    analysis = FIXTURES["files_local"]["body"]["files"][0]["gcodeAnalysis"]
+    assert_compatible(ours["gcodeAnalysis"], analysis, f"{name}.gcodeAnalysis")
+
+
+def test_one_file(env):
+    relpath = env.info["archive_relpath"]
+    body = _check(env.client.get(f"/api/files/local/{relpath}", headers=ADMIN), "file_local", ignore=_ANALYSIS)
+    assert_compatible(body, FIXTURES["file_local"]["body"], "file_local", full=True, ignore=_ANALYSIS)
+
+
+def test_missing_files_and_sdcard(env):
+    _check(env.client.get("/api/files/local/missing.gcode", headers=ADMIN), "file_local_missing", full=True)
+    _check(env.client.get("/api/files/sdcard", headers=ADMIN), "files_sdcard", full=True)
+
+
+# --- authentication and errors ----------------------------------------------------------------------
+
+
+def test_refusals_are_403_json(env):
+    _check(env.client.get("/api/printer"), "printer_no_key", full=True)
+    _check(env.client.get("/api/printer", headers={"X-Api-Key": "wrong"}), "printer_wrong_key", full=True)
+
+
+def test_wrong_method(env):
+    resp = _check(env.client.delete("/api/version", headers=ADMIN), "method_not_allowed", full=True)
+    assert resp["error"]
+
+
+# --- the app-key flow ---------------------------------------------------------------------------------
+
+
+def test_appkey_flow_status_codes(env):
+    web.app.pairing.open("192.0.2.1")
+    _check(env.client.get("/plugin/appkeys/probe"), "appkeys_probe")
+    resp = env.client.post("/plugin/appkeys/request", json={"app": "Recorder", "user": "recorder"})
+    body = _check(resp, "appkeys_request", full=True)
+    token = body["app_token"]
+    assert resp.headers["Location"].rsplit("/", 1)[1] == token
+    assert set(FIXTURES["appkeys_request"]["headers"]) == {"Location"}
+    _check(env.client.get(f"/plugin/appkeys/request/{token}"), "appkeys_poll_pending")
+    _check(env.client.get("/plugin/appkeys/request/unknowntoken"), "appkeys_poll_unknown")
+
+
+# --- what each client checks ----------------------------------------------------------------------
+
+
+def test_orcaslicer_and_prusaslicer_connection_test(env):
+    """``api`` must exist (PrusaSlicer 3.0: as a string) and ``text`` must start with "OctoPrint"."""
+    for client_headers in ({}, ADMIN):
+        body = env.client.get("/api/version", headers=client_headers).get_json()
+        assert isinstance(body["api"], str)
+        assert body["text"].startswith("OctoPrint")
+
+
+def test_home_assistant_checks(env):
+    """Probe exactly 204, request exactly 201 with the token as Location's last segment,
+    plugins.discovery.upnpUuid present, 409 = printer offline, 403 = unauthorised."""
+    web.app.pairing.open("192.0.2.1")
+    assert env.client.get("/plugin/appkeys/probe").status_code == 204
+    resp = env.client.post("/plugin/appkeys/request", json={"app": "Home Assistant", "user": "ha"})
+    assert resp.status_code == 201
+    assert resp.headers["Location"].rsplit("/", 1)[1] == resp.get_json()["app_token"]
+    settings = env.client.get("/api/settings", headers=ADMIN).get_json()
+    assert settings["plugins"]["discovery"]["upnpUuid"]
+    for key in ("webcamEnabled", "streamUrl", "snapshotUrl", "flipH", "flipV"):
+        assert key in settings["webcam"]
+    _set(env, {}, online=False)
+    assert env.client.get("/api/printer", headers=ADMIN).status_code == 409
+    assert env.client.get("/api/job").status_code == 403
+    assert env.client.get("/api/printer", headers={"X-Api-Key": "nope"}).status_code == 403
+
+
+def test_cura_checks(env):
+    """Cura: 409 on /api/printer means "printer not connected"; it reads the state flags and the
+    tool0/bed temperatures, and from /api/job the state, file name, completion and times; its app-key
+    request accepts 201 or 202; it validates a key with GET /api/settings (200)."""
+    _set(env, {}, online=False)
+    assert env.client.get("/api/printer", headers=ADMIN).status_code == 409
+    _set(env, PRINTING)
+    printer = env.client.get("/api/printer", headers=ADMIN).get_json()
+    for flag in ("operational", "printing", "paused", "ready", "error", "closedOrError", "cancelling", "pausing"):
+        assert isinstance(printer["state"]["flags"][flag], bool)
+    for tool in ("tool0", "bed"):
+        assert {"actual", "target"} <= set(printer["temperature"][tool])
+    job = env.client.get("/api/job", headers=ADMIN).get_json()
+    assert job["state"] == "Printing" and job["job"]["file"]["name"] == "cube.gcode"
+    assert {"completion", "printTime", "printTimeLeft"} <= set(job["progress"])
+    _record, key = env.store.create("Cura", ["read"], source="approval")
+    assert env.client.get("/api/settings", headers={"X-Api-Key": key}).status_code == 200
+    web.app.pairing.open("192.0.2.1")
+    resp = env.client.post("/plugin/appkeys/request", json={"app": "Cura"})
+    assert resp.status_code in (201, 202)

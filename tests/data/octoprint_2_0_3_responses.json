@@ -1,0 +1,1235 @@
+{
+ "_recorded": {
+  "note": "Recorded responses only; no OctoPrint code. Compared by key set, types and status codes (tests/test_octoprint_contract.py).",
+  "recorder": "scripts/record_octoprint_responses.py",
+  "request_headers": "X-Api-Key with the global key (none or a wrong one where the name says so); no X-OctoPrint-Api-Version header",
+  "sanitised": "host -> http://octoprint.invalid; app tokens, session and credential timestamps replaced; file dates and free/total replaced by constants; /api/settings trimmed to the sections ankerctl serves, api.key removed",
+  "server": "OctoPrint 2.0.3 (PyPI) with its bundled virtual printer, local and loopback-only"
+ },
+ "responses": {
+  "appkeys_poll_pending": {
+   "body": {
+    "message": "Awaiting decision"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/plugin/appkeys/request/APP_TOKEN",
+   "status": 202
+  },
+  "appkeys_poll_unknown": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/plugin/appkeys/request/APP_TOKEN",
+   "status": 404
+  },
+  "appkeys_probe": {
+   "body": null,
+   "headers": {},
+   "method": "GET",
+   "path": "/plugin/appkeys/probe",
+   "status": 204
+  },
+  "appkeys_request": {
+   "body": {
+    "app_token": "APP_TOKEN",
+    "auth_dialog": "http://octoprint.invalid/plugin/appkeys/auth/APP_TOKEN"
+   },
+   "headers": {
+    "Location": "http://octoprint.invalid/plugin/appkeys/request/APP_TOKEN"
+   },
+   "method": "POST",
+   "path": "/plugin/appkeys/request",
+   "status": 201
+  },
+  "connection_closed": {
+   "body": {
+    "current": {
+     "baudrate": null,
+     "port": null,
+     "printerProfile": null,
+     "state": "Offline"
+    },
+    "options": {
+     "autoconnect": false,
+     "baudratePreference": null,
+     "baudrates": [
+      115200,
+      250000,
+      230400,
+      57600,
+      38400,
+      19200,
+      9600
+     ],
+     "portPreference": null,
+     "ports": [
+      "/dev/ttyS31",
+      "/dev/ttyS30",
+      "/dev/ttyS29",
+      "/dev/ttyS28",
+      "/dev/ttyS27",
+      "/dev/ttyS26",
+      "/dev/ttyS25",
+      "/dev/ttyS24",
+      "/dev/ttyS23",
+      "/dev/ttyS22",
+      "/dev/ttyS21",
+      "/dev/ttyS20",
+      "/dev/ttyS19",
+      "/dev/ttyS18",
+      "/dev/ttyS17",
+      "/dev/ttyS16",
+      "/dev/ttyS15",
+      "/dev/ttyS14",
+      "/dev/ttyS13",
+      "/dev/ttyS12",
+      "/dev/ttyS11",
+      "/dev/ttyS10",
+      "/dev/ttyS9",
+      "/dev/ttyS8",
+      "/dev/ttyS7",
+      "/dev/ttyS6",
+      "/dev/ttyS5",
+      "/dev/ttyS4",
+      "/dev/ttyS3",
+      "/dev/ttyS2",
+      "/dev/ttyS1",
+      "/dev/ttyS0",
+      "VIRTUAL"
+     ],
+     "printerProfilePreference": "_default",
+     "printerProfiles": [
+      {
+       "id": "_default",
+       "name": "Default"
+      }
+     ]
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/connection",
+   "status": 200
+  },
+  "connection_operational": {
+   "body": {
+    "current": {
+     "baudrate": 115200,
+     "port": "VIRTUAL",
+     "printerProfile": "_default",
+     "state": "Operational"
+    },
+    "options": {
+     "autoconnect": false,
+     "baudratePreference": null,
+     "baudrates": [
+      115200,
+      250000,
+      230400,
+      57600,
+      38400,
+      19200,
+      9600
+     ],
+     "portPreference": null,
+     "ports": [
+      "/dev/ttyS31",
+      "/dev/ttyS30",
+      "/dev/ttyS29",
+      "/dev/ttyS28",
+      "/dev/ttyS27",
+      "/dev/ttyS26",
+      "/dev/ttyS25",
+      "/dev/ttyS24",
+      "/dev/ttyS23",
+      "/dev/ttyS22",
+      "/dev/ttyS21",
+      "/dev/ttyS20",
+      "/dev/ttyS19",
+      "/dev/ttyS18",
+      "/dev/ttyS17",
+      "/dev/ttyS16",
+      "/dev/ttyS15",
+      "/dev/ttyS14",
+      "/dev/ttyS13",
+      "/dev/ttyS12",
+      "/dev/ttyS11",
+      "/dev/ttyS10",
+      "/dev/ttyS9",
+      "/dev/ttyS8",
+      "/dev/ttyS7",
+      "/dev/ttyS6",
+      "/dev/ttyS5",
+      "/dev/ttyS4",
+      "/dev/ttyS3",
+      "/dev/ttyS2",
+      "/dev/ttyS1",
+      "/dev/ttyS0",
+      "VIRTUAL"
+     ],
+     "printerProfilePreference": "_default",
+     "printerProfiles": [
+      {
+       "id": "_default",
+       "name": "Default"
+      }
+     ]
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/connection",
+   "status": 200
+  },
+  "connection_printing": {
+   "body": {
+    "current": {
+     "baudrate": 115200,
+     "port": "VIRTUAL",
+     "printerProfile": "_default",
+     "state": "Printing"
+    },
+    "options": {
+     "autoconnect": false,
+     "baudratePreference": null,
+     "baudrates": [
+      115200,
+      250000,
+      230400,
+      57600,
+      38400,
+      19200,
+      9600
+     ],
+     "portPreference": null,
+     "ports": [
+      "/dev/ttyS31",
+      "/dev/ttyS30",
+      "/dev/ttyS29",
+      "/dev/ttyS28",
+      "/dev/ttyS27",
+      "/dev/ttyS26",
+      "/dev/ttyS25",
+      "/dev/ttyS24",
+      "/dev/ttyS23",
+      "/dev/ttyS22",
+      "/dev/ttyS21",
+      "/dev/ttyS20",
+      "/dev/ttyS19",
+      "/dev/ttyS18",
+      "/dev/ttyS17",
+      "/dev/ttyS16",
+      "/dev/ttyS15",
+      "/dev/ttyS14",
+      "/dev/ttyS13",
+      "/dev/ttyS12",
+      "/dev/ttyS11",
+      "/dev/ttyS10",
+      "/dev/ttyS9",
+      "/dev/ttyS8",
+      "/dev/ttyS7",
+      "/dev/ttyS6",
+      "/dev/ttyS5",
+      "/dev/ttyS4",
+      "/dev/ttyS3",
+      "/dev/ttyS2",
+      "/dev/ttyS1",
+      "/dev/ttyS0",
+      "VIRTUAL"
+     ],
+     "printerProfilePreference": "_default",
+     "printerProfiles": [
+      {
+       "id": "_default",
+       "name": "Default"
+      }
+     ]
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/connection",
+   "status": 200
+  },
+  "currentuser": {
+   "body": {
+    "groups": [
+     "admins",
+     "users"
+    ],
+    "name": "_api",
+    "permissions": [
+     "ADMIN",
+     "STATUS",
+     "CONNECTION",
+     "WEBCAM",
+     "SYSTEM",
+     "FILES_LIST",
+     "FILES_UPLOAD",
+     "FILES_DOWNLOAD",
+     "FILES_DELETE",
+     "FILES_SELECT",
+     "PRINT",
+     "GCODE_VIEWER",
+     "MONITOR_TERMINAL",
+     "CONTROL",
+     "SLICE",
+     "TIMELAPSE_LIST",
+     "TIMELAPSE_DOWNLOAD",
+     "TIMELAPSE_DELETE",
+     "TIMELAPSE_MANAGE_UNRENDERED",
+     "TIMELAPSE_ADMIN",
+     "SETTINGS_READ",
+     "SETTINGS",
+     "PLUGIN_ACHIEVEMENTS_VIEW",
+     "PLUGIN_ACHIEVEMENTS_RESET",
+     "PLUGIN_ACTION_COMMAND_NOTIFICATION_SHOW",
+     "PLUGIN_ACTION_COMMAND_NOTIFICATION_CLEAR",
+     "PLUGIN_ACTION_COMMAND_PROMPT_INTERACT",
+     "PLUGIN_ANNOUNCEMENTS_READ",
+     "PLUGIN_ANNOUNCEMENTS_MANAGE",
+     "PLUGIN_APPKEYS_ADMIN",
+     "PLUGIN_APPKEYS_GRANT",
+     "PLUGIN_BACKUP_CREATE",
+     "PLUGIN_FILE_CHECK_RUN",
+     "PLUGIN_FIRMWARE_CHECK_DISPLAY",
+     "PLUGIN_HEALTH_CHECK_CHECK",
+     "PLUGIN_LOGGING_MANAGE",
+     "PLUGIN_PLUGINMANAGER_LIST",
+     "PLUGIN_PLUGINMANAGER_MANAGE",
+     "PLUGIN_PLUGINMANAGER_INSTALL",
+     "PLUGIN_SOFTWAREUPDATE_CHECK",
+     "PLUGIN_SOFTWAREUPDATE_UPDATE",
+     "PLUGIN_SOFTWAREUPDATE_CONFIGURE"
+    ]
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/currentuser",
+   "status": 200
+  },
+  "file_local": {
+   "body": {
+    "date": 1700000000,
+    "display": "cube.gcode",
+    "gcodeAnalysis": {
+     "_empty": true,
+     "dimensions": {
+      "depth": 0.0,
+      "height": 0.0,
+      "width": 0.0
+     },
+     "filament": {},
+     "printingArea": {
+      "maxX": 0.0,
+      "maxY": 0.0,
+      "maxZ": 0.0,
+      "minX": 0.0,
+      "minY": 0.0,
+      "minZ": 0.0
+     },
+     "travelArea": {
+      "maxX": 0.0,
+      "maxY": 0.0,
+      "maxZ": 0.0,
+      "minX": 0.0,
+      "minY": 0.0,
+      "minZ": 0.0
+     },
+     "travelDimensions": {
+      "depth": 0.0,
+      "height": 0.0,
+      "width": 0.0
+     }
+    },
+    "name": "cube.gcode",
+    "origin": "local",
+    "path": "cube.gcode",
+    "refs": {
+     "download": "http://octoprint.invalid/downloads/files/local/cube.gcode",
+     "resource": "http://octoprint.invalid/api/files/local/cube.gcode"
+    },
+    "size": 10018,
+    "statistics": {
+     "averagePrintTime": {},
+     "lastPrintTime": {}
+    },
+    "type": "machinecode",
+    "typePath": [
+     "machinecode",
+     "gcode"
+    ],
+    "user": "_api"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/files/local/cube.gcode",
+   "status": 200
+  },
+  "file_local_missing": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/files/local/missing.gcode",
+   "status": 404
+  },
+  "files": {
+   "body": {
+    "files": [
+     {
+      "date": 1700000000,
+      "display": "cube.gcode",
+      "gcodeAnalysis": {
+       "_empty": true,
+       "dimensions": {
+        "depth": 0.0,
+        "height": 0.0,
+        "width": 0.0
+       },
+       "filament": {},
+       "printingArea": {
+        "maxX": 0.0,
+        "maxY": 0.0,
+        "maxZ": 0.0,
+        "minX": 0.0,
+        "minY": 0.0,
+        "minZ": 0.0
+       },
+       "travelArea": {
+        "maxX": 0.0,
+        "maxY": 0.0,
+        "maxZ": 0.0,
+        "minX": 0.0,
+        "minY": 0.0,
+        "minZ": 0.0
+       },
+       "travelDimensions": {
+        "depth": 0.0,
+        "height": 0.0,
+        "width": 0.0
+       }
+      },
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "refs": {
+       "download": "http://octoprint.invalid/downloads/files/local/cube.gcode",
+       "resource": "http://octoprint.invalid/api/files/local/cube.gcode"
+      },
+      "size": 10018,
+      "statistics": {
+       "averagePrintTime": {},
+       "lastPrintTime": {}
+      },
+      "type": "machinecode",
+      "typePath": [
+       "machinecode",
+       "gcode"
+      ],
+      "user": "_api"
+     }
+    ],
+    "free": 1000000000,
+    "total": 1000000000
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/files",
+   "status": 200
+  },
+  "files_local": {
+   "body": {
+    "files": [
+     {
+      "date": 1700000000,
+      "display": "cube.gcode",
+      "gcodeAnalysis": {
+       "_empty": true,
+       "dimensions": {
+        "depth": 0.0,
+        "height": 0.0,
+        "width": 0.0
+       },
+       "estimatedPrintTime": null,
+       "filament": {},
+       "printingArea": {
+        "maxX": 0.0,
+        "maxY": 0.0,
+        "maxZ": 0.0,
+        "minX": 0.0,
+        "minY": 0.0,
+        "minZ": 0.0
+       },
+       "travelArea": {
+        "maxX": 0.0,
+        "maxY": 0.0,
+        "maxZ": 0.0,
+        "minX": 0.0,
+        "minY": 0.0,
+        "minZ": 0.0
+       },
+       "travelDimensions": {
+        "depth": 0.0,
+        "height": 0.0,
+        "width": 0.0
+       }
+      },
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "prints": null,
+      "refs": {
+       "download": "http://octoprint.invalid/downloads/files/local/cube.gcode",
+       "resource": "http://octoprint.invalid/api/files/local/cube.gcode"
+      },
+      "size": 10018,
+      "statistics": {
+       "averagePrintTime": {},
+       "lastPrintTime": {}
+      },
+      "type": "machinecode",
+      "typePath": [
+       "machinecode",
+       "gcode"
+      ],
+      "user": "_api"
+     }
+    ],
+    "free": 1000000000,
+    "total": 1000000000
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/files/local",
+   "status": 200
+  },
+  "files_sdcard": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/files/sdcard",
+   "status": 404
+  },
+  "job_offline": {
+   "body": {
+    "error": null,
+    "job": {
+     "estimatedPrintTime": null,
+     "filament": null,
+     "file": {
+      "date": null,
+      "display": null,
+      "name": null,
+      "origin": null,
+      "path": null,
+      "size": null,
+      "upload": null
+     },
+     "lastPrintTime": null,
+     "user": null
+    },
+    "progress": {
+     "completion": null,
+     "filepos": null,
+     "printTime": null,
+     "printTimeLeft": null,
+     "printTimeLeftOrigin": null
+    },
+    "state": "Offline"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/job",
+   "status": 200
+  },
+  "job_operational": {
+   "body": {
+    "error": null,
+    "job": {
+     "estimatedPrintTime": null,
+     "filament": null,
+     "file": {
+      "date": null,
+      "display": null,
+      "name": null,
+      "origin": null,
+      "path": null,
+      "size": null,
+      "upload": null
+     },
+     "lastPrintTime": null,
+     "user": null
+    },
+    "progress": {
+     "completion": null,
+     "filepos": null,
+     "printTime": null,
+     "printTimeLeft": null,
+     "printTimeLeftOrigin": null
+    },
+    "state": "Operational"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/job",
+   "status": 200
+  },
+  "job_paused": {
+   "body": {
+    "error": null,
+    "job": {
+     "estimatedPrintTime": null,
+     "filament": null,
+     "file": {
+      "date": 1700000000,
+      "display": "cube.gcode",
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "size": 10018,
+      "upload": false
+     },
+     "lastPrintTime": null,
+     "user": "_api"
+    },
+    "progress": {
+     "completion": 2.1361549211419444,
+     "filepos": 214,
+     "printTime": 3,
+     "printTimeLeft": null,
+     "printTimeLeftOrigin": "linear"
+    },
+    "state": "Paused"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/job",
+   "status": 200
+  },
+  "job_printing": {
+   "body": {
+    "error": null,
+    "job": {
+     "estimatedPrintTime": null,
+     "filament": null,
+     "file": {
+      "date": 1700000000,
+      "display": "cube.gcode",
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "size": 10018,
+      "upload": false
+     },
+     "lastPrintTime": null,
+     "user": "_api"
+    },
+    "progress": {
+     "completion": 2.1361549211419444,
+     "filepos": 214,
+     "printTime": 3,
+     "printTimeLeft": null,
+     "printTimeLeftOrigin": "linear"
+    },
+    "state": "Printing"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/job",
+   "status": 200
+  },
+  "login_passive": {
+   "body": {
+    "_credentials_recheck_supported": false,
+    "_credentials_seen": "GENERATED",
+    "_is_external_client": false,
+    "_login_mechanism": "apikey",
+    "active": true,
+    "apikey": null,
+    "groups": [
+     "admins",
+     "users"
+    ],
+    "has_password": true,
+    "name": "_api",
+    "needs": {
+     "group": [
+      "users",
+      "admins"
+     ],
+     "role": [
+      "timelapse_admin",
+      "plugin_action_command_notification_clear",
+      "files_select",
+      "plugin_announcements_manage",
+      "files_list",
+      "plugin_softwareupdate_check",
+      "plugin_file_check_run",
+      "plugin_softwareupdate_update",
+      "settings",
+      "plugin_logging_manage",
+      "plugin_announcements_read",
+      "plugin_pluginmanager_list",
+      "admin",
+      "plugin_action_command_prompt_interact",
+      "timelapse_delete",
+      "webcam",
+      "plugin_backup_create",
+      "plugin_pluginmanager_install",
+      "plugin_achievements_reset",
+      "timelapse_manage_unrendered",
+      "timelapse_download",
+      "connection",
+      "files_download",
+      "plugin_appkeys_user",
+      "slice",
+      "plugin_action_command_notification_show",
+      "plugin_achievements_view",
+      "gcodeviewer",
+      "files_upload",
+      "system",
+      "monitor_terminal",
+      "plugin_softwareupdate_configure",
+      "plugin_firmware_check_display",
+      "plugin_appkeys_admin",
+      "status",
+      "files_delete",
+      "print",
+      "settings_read",
+      "plugin_health_check_check",
+      "timelapse_list",
+      "control",
+      "plugin_pluginmanager_manage"
+     ]
+    },
+    "permissions": [],
+    "session": "GENERATED",
+    "settings": {}
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/login",
+   "status": 200
+  },
+  "logout": {
+   "body": {
+    "needs": {
+     "group": [
+      "guests"
+     ]
+    }
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/logout",
+   "status": 200
+  },
+  "method_not_allowed": {
+   "body": {
+    "error": "The method is not allowed for the requested URL."
+   },
+   "headers": {},
+   "method": "DELETE",
+   "path": "/api/version",
+   "status": 405
+  },
+  "printer_chamber": {
+   "body": {
+    "error": "Printer does not have a heated chamber"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer/chamber",
+   "status": 409
+  },
+  "printer_exclude": {
+   "body": {
+    "state": {
+     "error": "",
+     "flags": {
+      "cancelling": false,
+      "closedOrError": false,
+      "error": false,
+      "finishing": false,
+      "operational": true,
+      "paused": false,
+      "pausing": false,
+      "printing": false,
+      "ready": true,
+      "resuming": false,
+      "sdReady": true
+     },
+     "text": "Operational"
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer?exclude=temperature,sd",
+   "status": 200
+  },
+  "printer_history": {
+   "body": {
+    "sd": {
+     "ready": true
+    },
+    "state": {
+     "error": "",
+     "flags": {
+      "cancelling": false,
+      "closedOrError": false,
+      "error": false,
+      "finishing": false,
+      "operational": true,
+      "paused": false,
+      "pausing": false,
+      "printing": false,
+      "ready": true,
+      "resuming": false,
+      "sdReady": true
+     },
+     "text": "Operational"
+    },
+    "temperature": {
+     "history": [
+      {
+       "bed": {
+        "actual": 21.3,
+        "target": 0.0
+       },
+       "time": 1797137700,
+       "tool0": {
+        "actual": 21.3,
+        "target": 0.0
+       }
+      },
+      {
+       "time": 1797137700
+      }
+     ]
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer?history=true&limit=2",
+   "status": 200
+  },
+  "printer_no_key": {
+   "body": {
+    "error": "You don't have the permission to access the requested resource. It is either read-protected or not readable by the server."
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 403
+  },
+  "printer_offline": {
+   "body": {
+    "error": "Printer is not operational"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 409
+  },
+  "printer_operational": {
+   "body": {
+    "sd": {
+     "ready": true
+    },
+    "state": {
+     "error": "",
+     "flags": {
+      "cancelling": false,
+      "closedOrError": false,
+      "error": false,
+      "finishing": false,
+      "operational": true,
+      "paused": false,
+      "pausing": false,
+      "printing": false,
+      "ready": true,
+      "resuming": false,
+      "sdReady": true
+     },
+     "text": "Operational"
+    },
+    "temperature": {}
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 200
+  },
+  "printer_paused": {
+   "body": {
+    "sd": {
+     "ready": true
+    },
+    "state": {
+     "error": "",
+     "flags": {
+      "cancelling": false,
+      "closedOrError": false,
+      "error": false,
+      "finishing": false,
+      "operational": true,
+      "paused": true,
+      "pausing": false,
+      "printing": false,
+      "ready": false,
+      "resuming": false,
+      "sdReady": true
+     },
+     "text": "Paused"
+    },
+    "temperature": {
+     "bed": {
+      "actual": 21.3,
+      "offset": 0,
+      "target": 0.0
+     },
+     "tool0": {
+      "actual": 21.3,
+      "offset": 0,
+      "target": 0.0
+     }
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 200
+  },
+  "printer_printing": {
+   "body": {
+    "sd": {
+     "ready": true
+    },
+    "state": {
+     "error": "",
+     "flags": {
+      "cancelling": false,
+      "closedOrError": false,
+      "error": false,
+      "finishing": false,
+      "operational": true,
+      "paused": false,
+      "pausing": false,
+      "printing": true,
+      "ready": false,
+      "resuming": false,
+      "sdReady": true
+     },
+     "text": "Printing"
+    },
+    "temperature": {
+     "bed": {
+      "actual": 21.3,
+      "offset": 0,
+      "target": 0.0
+     },
+     "tool0": {
+      "actual": 21.3,
+      "offset": 0,
+      "target": 0.0
+     }
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 200
+  },
+  "printer_wrong_key": {
+   "body": {
+    "error": "You don't have the permission to access the requested resource. It is either read-protected or not readable by the server."
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printer",
+   "status": 403
+  },
+  "printerprofile_default": {
+   "body": {
+    "axes": {
+     "e": {
+      "inverted": false,
+      "speed": 300
+     },
+     "x": {
+      "inverted": false,
+      "speed": 6000
+     },
+     "y": {
+      "inverted": false,
+      "speed": 6000
+     },
+     "z": {
+      "inverted": false,
+      "speed": 200
+     }
+    },
+    "color": "default",
+    "current": true,
+    "default": true,
+    "extruder": {
+     "count": 1,
+     "defaultExtrusionLength": 5,
+     "nozzleDiameter": 0.4,
+     "offsets": [
+      [
+       0.0,
+       0.0
+      ]
+     ],
+     "sharedNozzle": false
+    },
+    "heatedBed": true,
+    "heatedChamber": false,
+    "id": "_default",
+    "model": "Generic RepRap Printer",
+    "name": "Default",
+    "resource": "http://octoprint.invalid/api/printerprofiles/_default",
+    "volume": {
+     "custom_box": false,
+     "depth": 200.0,
+     "formFactor": "rectangular",
+     "height": 200.0,
+     "origin": "lowerleft",
+     "width": 200.0
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printerprofiles/_default",
+   "status": 200
+  },
+  "printerprofiles": {
+   "body": {
+    "profiles": {
+     "_default": {
+      "axes": {
+       "e": {
+        "inverted": false,
+        "speed": 300
+       },
+       "x": {
+        "inverted": false,
+        "speed": 6000
+       },
+       "y": {
+        "inverted": false,
+        "speed": 6000
+       },
+       "z": {
+        "inverted": false,
+        "speed": 200
+       }
+      },
+      "color": "default",
+      "current": true,
+      "default": true,
+      "extruder": {
+       "count": 1,
+       "defaultExtrusionLength": 5,
+       "nozzleDiameter": 0.4,
+       "offsets": [
+        [
+         0.0,
+         0.0
+        ]
+       ],
+       "sharedNozzle": false
+      },
+      "heatedBed": true,
+      "heatedChamber": false,
+      "id": "_default",
+      "model": "Generic RepRap Printer",
+      "name": "Default",
+      "resource": "http://octoprint.invalid/api/printerprofiles/_default",
+      "volume": {
+       "custom_box": false,
+       "depth": 200.0,
+       "formFactor": "rectangular",
+       "height": 200.0,
+       "origin": "lowerleft",
+       "width": 200.0
+      }
+     }
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/printerprofiles",
+   "status": 200
+  },
+  "server": {
+   "body": {
+    "safemode": null,
+    "version": "2.0.3"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/server",
+   "status": 200
+  },
+  "settings": {
+   "body": {
+    "api": {
+     "allowCrossOrigin": false
+    },
+    "feature": {
+     "autoUppercaseBlacklist": [
+      "M117",
+      "M118",
+      "M707",
+      "M708"
+     ],
+     "enableDragDropUpload": true,
+     "fileDeleteConfirmation": true,
+     "g90InfluencesExtruder": false,
+     "keyboardControl": true,
+     "modelSizeDetection": true,
+     "notifySuppressedCommands": "warn",
+     "pollWatched": false,
+     "printCancelConfirmation": true,
+     "printStartConfirmation": false,
+     "rememberFileFolder": false,
+     "sdSupport": true,
+     "temperatureGraph": true,
+     "uploadOverwriteConfirmation": true
+    },
+    "gcodeAnalysis": {
+     "bedZ": 0.0,
+     "runAt": "idle"
+    },
+    "plugins": {
+     "discovery": {
+      "addresses": null,
+      "httpPassword": null,
+      "httpUsername": null,
+      "ignoredAddresses": null,
+      "ignoredInterfaces": null,
+      "interfaces": null,
+      "model": {
+       "description": null,
+       "name": "OctoPrint",
+       "number": null,
+       "serial": null,
+       "url": null,
+       "vendor": null,
+       "vendorUrl": null
+      },
+      "pathPrefix": null,
+      "publicHost": "127.0.0.1",
+      "publicPort": null,
+      "upnpUuid": "00000000-0000-4000-8000-000000000000",
+      "zeroConf": []
+     }
+    },
+    "webcam": {
+     "bitrate": "10000k",
+     "cacheBuster": false,
+     "defaultWebcam": "classic",
+     "ffmpegCommandline": "{ffmpeg} -framerate {fps} -i \"{input}\" -vcodec {videocodec} -threads {threads} -b:v {bitrate} -f {containerformat} -y {filters} \"{output}\"",
+     "ffmpegPath": null,
+     "ffmpegPathConfigured": false,
+     "ffmpegThreads": 1,
+     "ffmpegVideoCodec": "libx264",
+     "flipH": false,
+     "flipV": false,
+     "renderAfterPrintDelay": 0,
+     "rotate90": false,
+     "snapshotSslValidation": true,
+     "snapshotTimeout": 5,
+     "snapshotUrl": "",
+     "snapshotWebcam": "classic",
+     "streamRatio": "16:9",
+     "streamTimeout": 5,
+     "streamUrl": "",
+     "streamWebrtcIceServers": [
+      "stun:stun.l.google.com:19302"
+     ],
+     "timelapseEnabled": true,
+     "watermark": true,
+     "webcamEnabled": true,
+     "webcams": [
+      {
+       "canSnapshot": false,
+       "compat": {
+        "cacheBuster": false,
+        "snapshot": "",
+        "snapshotSslValidation": true,
+        "snapshotTimeout": 5,
+        "stream": "",
+        "streamRatio": "16:9",
+        "streamTimeout": 5,
+        "streamWebrtcIceServers": [
+         "stun:stun.l.google.com:19302"
+        ]
+       },
+       "displayName": "Classic Webcam",
+       "extras": {
+        "cacheBuster": false,
+        "stream": "",
+        "streamRatio": "16:9",
+        "streamTimeout": 5,
+        "streamWebrtcIceServers": [
+         "stun:stun.l.google.com:19302"
+        ]
+       },
+       "flipH": false,
+       "flipV": false,
+       "name": "classic",
+       "provider": "classicwebcam",
+       "rotate90": false,
+       "snapshotDisplay": ""
+      }
+     ]
+    }
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/settings",
+   "status": 200
+  },
+  "system_command_unknown": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/system/commands/core/nosuchthing",
+   "status": 404
+  },
+  "system_commands": {
+   "body": {
+    "core": [],
+    "custom": [],
+    "plugin": []
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/system/commands",
+   "status": 200
+  },
+  "version": {
+   "body": {
+    "api": "0.1",
+    "server": "2.0.3",
+    "text": "OctoPrint 2.0.3"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/version",
+   "status": 200
+  }
+ }
+}

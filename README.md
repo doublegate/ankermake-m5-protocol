@@ -475,6 +475,11 @@ every push and PR, and
 fails when statement coverage drops below the floor (`COVERAGE_FLOOR` in the `Makefile`, 83%)
 or when `make lint` finds a ruff finding or an unformatted file, or `make typecheck` a type error.
 
+The OctoPrint-compatible API is checked against responses recorded from a real OctoPrint 2.0.3
+(`tests/test_octoprint_contract.py`, fixture `tests/data/octoprint_2_0_3_responses.json`); to
+record them again, run `scripts/record_octoprint_responses.py` against a throwaway, loopback-only
+OctoPrint (setup in its docstring; keep that environment outside the repository).
+
 Some files are **generated, not hand-written** — `libflagship/pppp.py`, `libflagship/mqtt.py`,
 `libflagship/amtypes.py` and the web UI's `static/js/core/mqtt-msg-type.js` (the MQTT command
 types) are produced by [`transwarp`](https://github.com/chrivers/transwarp) from
