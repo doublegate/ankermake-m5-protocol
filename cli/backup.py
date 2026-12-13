@@ -953,9 +953,31 @@ def restore(
                 ) from None
             raise BackupError(f"Restore failed ({reason}); nothing was changed.{kept}") from None
 
+    app_keys, notice = _installed_keys_notice(members)
+    if notice:
+        log.warning(notice)
     return {
         "files": sorted(members),
         "printers": len(cfg.printers),
         "previous_backup": previous,
         "skipped": skipped,
+        "app_keys": app_keys,
+        "app_keys_notice": notice,
     }
+
+
+def _installed_keys_notice(members: dict[str, bytes]) -> tuple[list[dict[str, str]], str | None]:
+    """The application keys a restore installed (id and name only, never a hash or the secret).
+
+    Importing a backup trusts everything in it, these keys included, so the restore says which
+    ones it installed for the user to review.
+    """
+    if APP_KEYS_MEMBER not in members:
+        return [], None
+    keys = [{"id": rec["id"], "name": rec["name"]} for rec in json.loads(members[APP_KEYS_MEMBER])["keys"]]
+    listed = ", ".join(f"{key['id']} ({key['name']})" for key in keys) or "none"
+    plural = "" if len(keys) == 1 else "s"
+    return keys, (
+        f"Restored {len(keys)} OctoPrint application key{plural} from the backup: {listed}. "
+        "Review them in Setup -> OctoPrint apps and revoke any you do not recognise."
+    )

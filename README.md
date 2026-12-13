@@ -222,7 +222,9 @@ background: `docs/agents/cloud-issued-credentials.md`. It also holds `octoprint_
 Assistant's ID for ankerctl), and, **only when encrypted**, the OctoPrint application keys
 (`octoprint_app_keys.json` and its secret): an unencrypted archive never carries or installs
 them, so after restoring one, pair the apps again. `camera_token.key` and `flask_secret.key` are
-never backed up (they are regenerated).
+never backed up (they are regenerated). Importing a backup trusts everything in it, including its
+application keys: only import your own backups. The import lists the keys it installed (ID and
+name); review them afterwards under Setup -> OctoPrint apps and revoke any you don't recognise.
 
 Restore it on a fresh install, or after a mistake, with no cloud call:
 

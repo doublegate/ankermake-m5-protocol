@@ -111,7 +111,10 @@ web export): there the store and its secret are included, and restoring brings t
 still valid. An unencrypted archive never carries them, and restoring one keeps the keys already
 installed. The web restore applies restored keys at once (a key revoked in the backup stops
 working); after `config import` on the command line, restart ankerctl. `octoprint_upnp_uuid` is
-in every backup, so Home Assistant keeps recognising the instance.
+in every backup, so Home Assistant keeps recognising the instance. Importing a backup trusts
+everything in it, including its application keys: only import your own backups. The import logs
+and shows each key it installed (ID and name, never the key); review them afterwards under
+**Setup -> OctoPrint apps** and revoke any you don't recognise.
 
 ### Creating keys
 

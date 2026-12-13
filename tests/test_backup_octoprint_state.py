@@ -254,3 +254,66 @@ def test_web_restore_reloads_the_running_key_store(tmp_path, monkeypatch):
         assert resp.status_code == 200, resp.get_json()
         assert client.get("/api/currentuser", headers={"X-Api-Key": revoked}).status_code == 403
         assert client.get("/api/currentuser", headers={"X-Api-Key": kept}).status_code == 200
+        assert "Restored 1 OctoPrint application key" in resp.get_json()["app_keys_notice"]
+
+
+def test_restored_keys_are_listed_in_the_log_and_summary(root, target, caplog):
+    """Importing trusts the archive's keys; the restore says which ones it installed (no secret)."""
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="cli.backup"):
+        summary = backup.restore(target, backup.export_bytes(root, PASSPHRASE), passphrase=PASSPHRASE)
+    record = json.loads((root / KEYS).read_text())["keys"][0]
+    assert summary["app_keys"] == [{"id": record["id"], "name": "Cura"}]
+    assert "Restored 1 OctoPrint application key" in summary["app_keys_notice"]
+    assert f"{record['id']} (Cura)" in summary["app_keys_notice"]
+    assert "Setup -> OctoPrint apps" in summary["app_keys_notice"]
+    assert summary["app_keys_notice"] in caplog.text
+    assert record["hash"] not in caplog.text and "s" * 43 not in caplog.text
+
+
+def test_no_key_notice_without_keys(root, target):
+    summary = backup.restore(target, backup.export_bytes(root))
+    assert summary["app_keys"] == [] and summary["app_keys_notice"] is None
+
+
+def test_a_key_use_during_the_restore_cannot_write_the_old_keys_back(tmp_path, monkeypatch):
+    """Codex review: an OctoPrint client's touch() between the file replacement and the reload
+    used to persist the old in-memory records over the restored store."""
+    import io
+    import threading
+
+    from test_web_backup import IMPORT, _auth, backup_web
+
+    from web import app
+
+    with backup_web(tmp_path) as env:
+        (env.root / SECRET).write_text("s" * 43 + "\n")
+        live = web.appkeys.AppKeyStore(env.root / KEYS, "s" * 43)
+        live.create("Kept", ["read"], "manual")
+        blob = backup.export_bytes(env.root, PASSPHRASE)
+        revoked_record, revoked = live.create("Revoked", ["read"], "manual")
+        monkeypatch.setattr(app, "appkeys", live, raising=False)
+        real_restore = backup.restore
+        racers = []
+
+        def restore_then_race(*args, **kwargs):
+            summary = real_restore(*args, **kwargs)
+            racer = threading.Thread(target=live.touch, args=(revoked_record["id"], "192.0.2.7"))
+            racer.start()
+            racer.join(0.3)  # blocked until the reload: the store is held across restore and reload
+            racers.append(racer)
+            return summary
+
+        monkeypatch.setattr(backup, "restore", restore_then_race)
+        resp = env.client.post(
+            IMPORT,
+            data={"backup_file": (io.BytesIO(blob), "b.ankerctl"), "passphrase": PASSPHRASE, "confirm_overwrite": "1"},
+            headers=_auth(),
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200, resp.get_json()
+        racers[0].join(5)
+        stored = json.loads((env.root / KEYS).read_text())["keys"]
+        assert [rec["name"] for rec in stored] == ["Kept"]
+        assert env.client.get("/api/currentuser", headers={"X-Api-Key": revoked}).status_code == 403

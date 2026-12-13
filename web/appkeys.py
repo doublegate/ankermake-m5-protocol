@@ -10,6 +10,7 @@ a pairing window that a signed-in user opens, and issues a key only after that u
 request in ankerctl's UI. No key is ever issued without that decision.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -78,9 +79,17 @@ class AppKeyStore:
     def __init__(self, path: Path | str, secret: str) -> None:
         self._path = Path(path)
         self._secret = secret.encode()
-        self._lock = threading.Lock()
+        # Reentrant: held() keeps it across a backup restore and the reload that follows.
+        self._lock = threading.RLock()
         self._records: list[dict[str, Any]] = self._load()
         self._persisted_use: dict[str, float] = {}
+
+    @contextlib.contextmanager
+    def held(self):
+        """Hold every read and write of the store, for a backup restore that replaces its files
+        and then reload()s: a use recorded in between would write the old records back."""
+        with self._lock:
+            yield
 
     def reload(self, secret_path: Path | str) -> None:
         """Read the store and its secret again (after a backup restore replaced both files)."""
