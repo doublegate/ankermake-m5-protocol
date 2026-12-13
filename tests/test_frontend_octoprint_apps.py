@@ -1,4 +1,4 @@
-"""Setup -> OctoPrint apps (T-09.2-05/06): the pane, its module and the CSP rules it keeps."""
+"""Setup -> OctoPrint Apps (T-09.2-05/06): the pane, its module and the CSP rules it keeps."""
 
 import json
 import re

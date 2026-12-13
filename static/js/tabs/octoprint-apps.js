@@ -1,4 +1,4 @@
-// Setup -> OctoPrint apps: the pairing window, pending app-key requests, and the application keys
+// Setup -> OctoPrint Apps: the pairing window, pending app-key requests, and the application keys
 // of the OctoPrint-compatible API (ADR 0014). Everything is built with DOM APIs and textContent:
 // application names and User-Agents come from the network, and the CSP allows no inline handlers.
 import { apiFetch } from "../core/http.js";

@@ -61,7 +61,7 @@ def app_appkeys_request() -> ResponseReturnValue:
     if not _pairing().is_open():
         # Refused before the body is read (outside the window nobody may make the server parse).
         auth._record_key_failure()
-        return {"error": "Pairing is not open. Open it in ankerctl: Setup -> OctoPrint apps."}, 403
+        return {"error": "Pairing is not open. Open it in ankerctl: Setup -> OctoPrint Apps."}, 403
     if (request.content_length or 0) > appkeys.MAX_REQUEST_BODY:
         return {"error": "Request body too large"}, 413
     # Read at most one byte past the cap ourselves, so a chunked body (no Content-Length) is
@@ -146,7 +146,7 @@ def app_appkeys_decision(user_token: str) -> ResponseReturnValue:
     return "", 204
 
 
-# --- ankerctl's management routes (Setup -> OctoPrint apps) ----------------------------------------
+# --- ankerctl's management routes (Setup -> OctoPrint Apps) ----------------------------------------
 
 
 @bp.get("/api/octoprint/appkeys")
