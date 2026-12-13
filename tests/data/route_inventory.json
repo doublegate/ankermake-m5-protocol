@@ -43,6 +43,9 @@
     "history": [
       "_default_template_ctx_processor"
     ],
+    "octoprint": [
+      "_default_template_ctx_processor"
+    ],
     "printer": [
       "_default_template_ctx_processor"
     ],
@@ -57,6 +60,12 @@
     ]
   },
   "error_handlers": [
+    {
+      "blueprint": null,
+      "code": null,
+      "exception": "HTTPException",
+      "handler": "_compat_http_error"
+    },
     {
       "blueprint": null,
       "code": null,
@@ -258,7 +267,7 @@
       "websocket": false
     },
     {
-      "endpoint": "files.app_api_files_local",
+      "endpoint": "octoprint.app_api_files_local",
       "methods": [
         "POST"
       ],
@@ -346,7 +355,7 @@
       "websocket": false
     },
     {
-      "endpoint": "printer.app_api_octoprint_job",
+      "endpoint": "octoprint.app_api_octoprint_job",
       "methods": [
         "GET"
       ],
@@ -386,7 +395,7 @@
       "websocket": false
     },
     {
-      "endpoint": "printer.app_api_octoprint_printer",
+      "endpoint": "octoprint.app_api_octoprint_printer",
       "methods": [
         "GET"
       ],
@@ -722,7 +731,7 @@
       "websocket": false
     },
     {
-      "endpoint": "config.app_api_version",
+      "endpoint": "octoprint.app_api_version",
       "methods": [
         "GET"
       ],

@@ -16,6 +16,15 @@ configured printer, independent of whichever printer is globally "active" in the
 prefer this over assuming the active printer — several past bugs (see project memory / CHANGELOG)
 came from endpoints silently falling back to the global active index instead of the requested one.
 
+**OctoPrint-compatible API:** OctoPrint's routes (`/api/version`, `/api/printer`, `/api/job`,
+`POST /api/files/local`, and the rest of ADR 0013 as they land) are in the `octoprint` blueprint
+(`web/routes/octoprint.py`), payloads in `web/octoprint.py`. They serve OctoPrint 2.0.3's
+pre-2.0 shapes and ignore `X-OctoPrint-Api-Version`. `web.octoprint.is_compat_path()` names
+OctoPrint's paths one by one, because native routes share prefixes with them
+(`/api/printer/*`, `/api/files/printer`, `/api/settings/*`); on those paths HTTP errors are JSON
+`{"error": ...}` (`_compat_http_error`, app-wide so routing 404/405 are covered), elsewhere
+Flask's default pages are unchanged. User-facing description: `documentation/octoprint-api.md`.
+
 ### Authentication Rules
 
 - **GET/HEAD/OPTIONS requests** are unauthenticated by default (read-only).

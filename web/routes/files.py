@@ -1,5 +1,6 @@
-"""File routes (blueprint `files`): the OctoPrint-compatible upload `/api/files/local`, the
-printer's storage file list and thumbnails, and printing a file already on the printer.
+"""File routes (blueprint `files`): the printer's storage file list and thumbnails, and printing
+a file already on the printer. The OctoPrint-compatible upload `/api/files/local` is in
+`web/routes/octoprint.py`.
 """
 
 import logging
@@ -10,87 +11,10 @@ from flask.typing import ResponseReturnValue
 
 import cli.mqtt
 import cli.util
-from libflagship.ppppapi import FileUploadInfo
 from web import previews, printer_ops, runtime
-from web.lib.service import ServiceUnavailableError
 
 log = logging.getLogger("web")
 bp = Blueprint("files", __name__)
-
-
-@bp.post("/api/files/local")
-def app_api_files_local() -> ResponseReturnValue:
-    """
-    Handles the uploading of files to Flask server
-
-    Returns:
-        A dictionary containing file details
-    """
-    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
-
-    try:
-        no_act = not cli.util.parse_http_bool(request.form.get("print", "false"))
-    except ValueError:
-        return {"error": "Invalid value for 'print' field"}, 400
-
-    fd = request.files.get("file")
-    if fd is None:
-        return {"error": "The upload has no file"}, 400
-    # Refused here (T-07.6-05): FileUploadInfo would otherwise send a file whose name is empty
-    # once sanitized ("", "..", a bare directory) to the printer.
-    if not FileUploadInfo.sanitize_filename(os.path.basename(fd.filename or "")):
-        return {"error": "The upload has no file name"}, 400
-    # Snapshot the requested printer index at request time so the upload targets
-    # the page's printer even if another tab switches the global active printer.
-    printer_index = runtime._requested_printer_index()
-
-    # Upload-only requests are harmless during a print; only block requests
-    # that would start a new print on top of the active job.
-    if not no_act:
-        try:
-            with runtime.borrow_mqtt(printer_index) as mqtt:
-                if mqtt is None:
-                    raise ServiceUnavailableError("no MQTT service for this printer")
-                if mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print:
-                    return {"error": "Printer is already busy with another print job"}, 409
-        except ServiceUnavailableError as err:
-            log.warning(f"Upload with print refused: {err}")
-            # Shown by slicers such as PrusaSlicer and OrcaSlicer.
-            cli.util.http_abort(
-                503,
-                "Print not started: the printer's status is unavailable (no MQTT connection), "
-                "so ankerctl cannot check that the printer is idle.\n"
-                "\n"
-                "Upload the file without printing and start it on the printer.",
-            )
-
-    with runtime.app.config["config"].open() as cfg:
-        rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
-
-    transfer_failed = False
-    with runtime.app.svc.borrow("filetransfer") as ft:
-        try:
-            ft.send_file(
-                fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=not no_act, printer_index=printer_index
-            )
-        except ConnectionError as E:
-            log.error(f"Connection error: {E}")
-            transfer_failed = True
-    if transfer_failed:
-        # Answered outside the except block (T-05.2-05): raising there kept the exception in
-        # this frame, and its traceback held the upload buffer until the next GC pass.
-        # This message will be shown in i.e. PrusaSlicer, so attempt to
-        # provide a readable explanation.
-        cli.util.http_abort(
-            503,
-            "Cannot connect to printer!\n\nPlease verify that printer is online, and on the same network as ankerctl.",
-        )
-
-    return {
-        "status": "ok",
-        "upload_rate_mbps": rate_limit_mbps,
-        "upload_rate_source": rate_limit_source,
-    }
 
 
 @bp.get("/api/files/printer")

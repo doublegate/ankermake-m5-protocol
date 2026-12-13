@@ -280,6 +280,10 @@ Configure your slicer's print host to point at `ankerctl`, then use **Send and P
 jobs are uploaded for immediate printing rather than stored for later. Per-slicer setup
 lives on the **Instructions** page inside the web UI.
 
+ankerctl answers the slicers as an OctoPrint server would (host type **OctoPrint**). Which
+parts of OctoPrint's REST API it serves, how errors look and how each client is set up:
+[`documentation/octoprint-api.md`](documentation/octoprint-api.md).
+
 ![Screenshot of PrusaSlicer](/static/img/setup/prusaslicer-2.png "PrusaSlicer host setup")
 
 ### From the command line
