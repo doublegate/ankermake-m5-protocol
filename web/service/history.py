@@ -59,7 +59,9 @@ CREATE TABLE IF NOT EXISTS archived_uploads (
     filename        TEXT NOT NULL,
     printer_index   INTEGER,
     archive_size    INTEGER,
-    uploaded_at     TEXT NOT NULL
+    uploaded_at     TEXT NOT NULL,
+    -- Sent with print=true: kept from the quota until the print's history row protects it.
+    print_requested INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_archived_uploads_printer ON archived_uploads(printer_index, uploaded_at);
 """
@@ -296,6 +298,12 @@ class PrintHistory(SqliteStore):
         # After the commit: a failed transaction must not leave rows pointing at deleted files.
         self._delete_archive_relpaths(evicted)
 
+    @staticmethod
+    def _pending_cutoff():
+        """Uploads sent with print=true after this time count as active: the printer has not yet
+        reported the start that gives them a history row (the unreferenced sweep's grace)."""
+        return (datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=_PENDING_ARCHIVE_GRACE_SECONDS)).isoformat()
+
     def _prune_uploads(self, conn):
         """Apply the history's retention and entry limits to the upload rows; returns their files."""
         dropped = []
@@ -310,8 +318,9 @@ class PrintHistory(SqliteStore):
             conn.execute("DELETE FROM archived_uploads WHERE uploaded_at < ?", (cutoff,))
         if self._max_entries > 0:
             excess = conn.execute(
-                "SELECT archive_relpath FROM archived_uploads ORDER BY uploaded_at DESC, id DESC LIMIT -1 OFFSET ?",
-                (self._max_entries,),
+                "SELECT archive_relpath FROM archived_uploads WHERE NOT (print_requested = 1 AND uploaded_at >= ?) "
+                "ORDER BY uploaded_at DESC, id DESC LIMIT -1 OFFSET ?",
+                (self._pending_cutoff(), self._max_entries),
             ).fetchall()
             for row in excess:
                 dropped.append(row[0])
@@ -359,8 +368,10 @@ class PrintHistory(SqliteStore):
             "SELECT archive_relpath, started_at AS newest, "
             "CASE WHEN status = 'started' THEN 1 ELSE 0 END AS active "
             "FROM print_history WHERE archive_relpath IS NOT NULL AND archive_relpath != '' "
-            "UNION ALL SELECT archive_relpath, uploaded_at, 0 FROM archived_uploads"
-            ") GROUP BY archive_relpath ORDER BY newest DESC"
+            "UNION ALL SELECT archive_relpath, uploaded_at, "
+            "CASE WHEN print_requested = 1 AND uploaded_at >= ? THEN 1 ELSE 0 END FROM archived_uploads"
+            ") GROUP BY archive_relpath ORDER BY newest DESC",
+            (self._pending_cutoff(),),
         ).fetchall()
         sizes = {row["archive_relpath"]: self._archive_bytes(row["archive_relpath"]) for row in rows}
         total = sum(sizes[row["archive_relpath"]] for row in rows if row["active"])
@@ -973,18 +984,30 @@ class PrintHistory(SqliteStore):
             return None
         return os.path.join(self._archive_dir, relpath)
 
-    def record_upload(self, filename: str | None, archive_relpath: str, archive_size: int | None = None) -> None:
-        """Keep an archived upload that was not printed (T-09.3-03), within the archive's limits."""
+    def record_upload(
+        self,
+        filename: str | None,
+        archive_relpath: str,
+        archive_size: int | None = None,
+        print_requested: bool = False,
+    ) -> None:
+        """List an archived upload as a file (T-09.3-03), within the archive's limits.
+
+        ``print_requested``: the upload also starts a print; its file is kept from the quota for
+        the grace period, until the start's history row protects it.
+        """
         with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO archived_uploads "
-                "(archive_relpath, filename, printer_index, archive_size, uploaded_at) VALUES (?, ?, ?, ?, ?)",
+                "(archive_relpath, filename, printer_index, archive_size, uploaded_at, print_requested) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     archive_relpath,
                     filename or archive_relpath,
                     self._printer_index,
                     archive_size,
                     datetime.now(UTC).replace(tzinfo=None).isoformat(),
+                    1 if print_requested else 0,
                 ),
             )
         threading.Thread(target=self._prune, daemon=True, name="history-prune").start()

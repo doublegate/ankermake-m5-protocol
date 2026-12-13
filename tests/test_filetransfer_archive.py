@@ -97,3 +97,13 @@ def test_upload_still_goes_out_when_archiving_fails(svc, monkeypatch):
     monkeypatch.setattr(svc.history, "archive_upload", full)
     assert svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=False, printer_index=0) is None
     assert svc.sent == ["cube.gcode"]
+
+
+def test_printed_upload_is_marked_print_requested(svc, tmp_path):
+    import sqlite3
+
+    svc.service.send_bytes(GCODE, "a.gcode", "t", start_print=False, printer_index=0)
+    svc.service.send_bytes(GCODE, "b.gcode", "t", start_print=True, printer_index=0)
+    with sqlite3.connect(tmp_path / "history.db") as conn:
+        rows = dict(conn.execute("SELECT filename, print_requested FROM archived_uploads").fetchall())
+    assert rows == {"a.gcode": 0, "b.gcode": 1}

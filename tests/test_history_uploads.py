@@ -191,3 +191,24 @@ def test_clearing_history_without_uploads_still_empties_the_archive(history):
     history.record_finish("cube.gcode", task_id="t1")
     history.clear()
     assert not os.path.isdir(history.archive_dir) or os.listdir(history.archive_dir) == []
+
+
+def test_quota_keeps_the_file_of_a_print_that_is_starting(tmp_path, monkeypatch):
+    """An upload with print=true has no history row until the printer reports the start; its
+    archive must survive a prune in between (the upload row is marked as print-requested)."""
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        chunk = b";" + b"x" * (1200 * 1024)
+        info = h.archive_upload("big.gcode", chunk)
+        h.record_upload("big.gcode", print_requested=True, **info)
+        h._prune_locked()
+        assert h.archived_file_path(info["archive_relpath"])
+        # Once that window has passed without a start, the quota applies again.
+        stale = (datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)).isoformat()
+        with sqlite3.connect(tmp_path / "history.db") as conn:
+            conn.execute("UPDATE archived_uploads SET uploaded_at=?", (stale,))
+        h._prune_locked()
+        assert h.archived_file_path(info["archive_relpath"]) is None
+    finally:
+        h.close()

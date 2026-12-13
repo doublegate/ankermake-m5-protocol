@@ -357,3 +357,30 @@ def test_selection_is_per_printer(env):
     relpath = stored(upload(env, select="true"))
     assert web.octoprint.selected_file(0) == relpath
     assert web.octoprint.selected_file(1) is None
+
+
+def test_a_failed_start_keeps_no_copy_of_the_file(env):
+    """Like the upload (T-05.2-05): the 503 is answered without keeping the exception, whose
+    traceback would hold the route's frame and the archived G-code until the next GC pass."""
+    import gc
+    import tracemalloc
+
+    size = 2 * 1024 * 1024
+    upload(env, select="true", data=b"G1 X1 Y1\n" * (size // 9))
+    env.ft.fail = True
+    gc.collect()
+    gc.disable()
+    try:
+        tracemalloc.start()
+        base = tracemalloc.get_traced_memory()[0]
+        resp = env.client.post("/api/job", json={"command": "start"}, headers=ADMIN)
+        status = resp.status_code
+        resp.close()
+        del resp
+        held = tracemalloc.get_traced_memory()[0] - base
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+        gc.collect()
+    assert status == 503
+    assert held < size / 4, f"{held / 1e6:.1f} MB still held"

@@ -582,7 +582,9 @@ def _start_archived(printer_index: int, relpath: str) -> ResponseReturnValue:
     user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
     with runtime.app.config["config"].open() as cfg:
         rate_limit_mbps, _source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
-    failed = None
+    # A flag, not the exception: its traceback would keep this frame, and the G-code in ``data``,
+    # alive until the next GC pass (T-05.2-05).
+    failed = False
     with runtime.app.svc.borrow("filetransfer") as ft:
         try:
             ft.send_bytes(
@@ -596,8 +598,8 @@ def _start_archived(printer_index: int, relpath: str) -> ResponseReturnValue:
             )
         except ConnectionError as exc:
             log.error(f"OctoPrint job start: connection error: {exc}")
-            failed = exc
-    if failed is not None:
+            failed = True
+    if failed:
         return {"error": "Cannot connect to the printer; the print was not started."}, 503
     return "", 204
 

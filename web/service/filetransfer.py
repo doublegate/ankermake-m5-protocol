@@ -196,7 +196,7 @@ class FileTransferService(Service):
                 raise
             else:
                 if new_archive and archive_info:
-                    _record_upload(printer_index, upload_name, archive_info)
+                    _record_upload(printer_index, upload_name, archive_info, start_print_flag)
                 if start_print:
                     log.info("Successfully sent print job")
                 else:
@@ -270,13 +270,15 @@ def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: in
     return None
 
 
-def _record_upload(printer_index: int | None, upload_name: str, archive_info: dict[str, Any]) -> None:
+def _record_upload(
+    printer_index: int | None, upload_name: str, archive_info: dict[str, Any], start_print: bool
+) -> None:
     """List a sent upload among the archive's files (OctoPrint's ``local`` storage), best effort."""
     try:
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
             if history and hasattr(history, "record_upload"):
-                history.record_upload(upload_name, **archive_info)
+                history.record_upload(upload_name, print_requested=start_print, **archive_info)
     except Exception as e:
         log.warning(f"Could not list the uploaded GCode among the archived files: {e}")
 
