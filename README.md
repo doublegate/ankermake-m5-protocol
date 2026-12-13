@@ -218,7 +218,11 @@ The archive holds `default.json`, the print history and the filament profiles (c
 SQLite's online backup API, so it is safe while the web server runs). It is created with mode
 0600 and never overwrites an existing file. `--encrypt` asks for a passphrase (or reads
 `ANKERCTL_BACKUP_PASSPHRASE`); without it the keys are stored in clear. Field-by-field
-background: `docs/agents/cloud-issued-credentials.md`.
+background: `docs/agents/cloud-issued-credentials.md`. It also holds `octoprint_upnp_uuid` (Home
+Assistant's ID for ankerctl), and, **only when encrypted**, the OctoPrint application keys
+(`octoprint_app_keys.json` and its secret): an unencrypted archive never carries or installs
+them, so after restoring one, pair the apps again. `camera_token.key` and `flask_secret.key` are
+never backed up (they are regenerated).
 
 Restore it on a fresh install, or after a mistake, with no cloud call:
 

@@ -583,6 +583,12 @@ def app_api_ankerctl_config_import() -> ResponseReturnValue:
         # cookie-less API client never follows). Still under the lock, so another import or a
         # manual save cannot rewrite the files while they are re-opened.
         failures = lifecycle._reinit_databases()
+        # The running key store must see the restored keys now: a key revoked in the backup stops
+        # working at once, and the restored ones (under the restored secret) work.
+        if any(name in summary["files"] for name in cli.backup.SECRET_FILE_MEMBERS):
+            store = getattr(runtime.app, "appkeys", None)
+            if store is not None:
+                store.reload(runtime.app.config["config"].config_root / cli.backup.APP_KEYS_SECRET_MEMBER)
     except cli.backup.ConfirmationRequired as err:
         return {"error": str(err), "confirm_required": True}, 409
     except cli.backup.BackupError as err:

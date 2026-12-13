@@ -15,6 +15,14 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
+- **Backups carry the OctoPrint layer's state** (ADR 0014). `octoprint_upnp_uuid` (Home
+  Assistant's unique ID) is in every archive. The application keys (`octoprint_app_keys.json` and
+  its secret) move **only in encrypted backups** (`config export --encrypt`, every web export):
+  a plain archive never carries them, and on restore their copy in a plain archive is ignored with
+  a warning (it could otherwise plant keys) while the installed keys stay. Every restored key
+  record is validated, or the whole store is refused. The web restore reloads the running key
+  store at once, so a key revoked in the backup stops working; `config import` needs a restart.
+  `camera_token.key` and `flask_secret.key` stay out of every archive, as before.
 - **Uploads and files on the OctoPrint-compatible API** (OctoPrint-RPi T-09.3-03, FEAT-04, ADR
   0013). **Every upload is now archived**, printed or not (before, only printed uploads were), in
   the print archive and within its limits (`PRINT_HISTORY_MAX_ARCHIVE_MB`, retention, entry count,

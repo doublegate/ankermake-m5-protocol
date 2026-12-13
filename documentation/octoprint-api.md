@@ -106,6 +106,13 @@ ankerctl stores only an HMAC-SHA256 of each key (under a secret of its own,
 `octoprint_app_keys.json` in the configuration directory (both 0600). At most 32 keys. The key is
 shown once and never again; revoking it takes effect on the next request.
 
+**Backups.** The keys move only in **encrypted** backups (`config export --encrypt`, and every
+web export): there the store and its secret are included, and restoring brings the keys back,
+still valid. An unencrypted archive never carries them, and restoring one keeps the keys already
+installed. The web restore applies restored keys at once (a key revoked in the backup stops
+working); after `config import` on the command line, restart ankerctl. `octoprint_upnp_uuid` is
+in every backup, so Home Assistant keeps recognising the instance.
+
 ### Creating keys
 
 **Setup -> OctoPrint apps** in the web UI:

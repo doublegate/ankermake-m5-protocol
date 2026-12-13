@@ -760,6 +760,8 @@ def _config_restore(env: Environment, backup_file: BinaryIO, yes: bool) -> None:
         f"Restored {', '.join(summary['files'])} with {summary['printers']} printer(s). "
         "Restart the web server (or use Setup -> Reload Services) to use it."
     )
+    if any(name in summary["files"] for name in cli.backup.SECRET_FILE_MEMBERS):
+        log.info("OctoPrint application keys restored: restart ankerctl for them to take effect.")
 
 
 @config.command("manual")

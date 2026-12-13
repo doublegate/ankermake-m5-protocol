@@ -82,6 +82,15 @@ class AppKeyStore:
         self._records: list[dict[str, Any]] = self._load()
         self._persisted_use: dict[str, float] = {}
 
+    def reload(self, secret_path: Path | str) -> None:
+        """Read the store and its secret again (after a backup restore replaced both files)."""
+        secret = Path(secret_path).read_text(encoding="utf-8").strip()
+        with self._lock:
+            self._secret = secret.encode()
+            self._records = self._load()
+            self._persisted_use = {}
+        log.info("OctoPrint application keys reloaded (%d key(s))", len(self._records))
+
     def _load(self) -> list[dict[str, Any]]:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
