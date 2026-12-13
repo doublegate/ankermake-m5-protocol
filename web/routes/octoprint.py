@@ -13,6 +13,7 @@ paths, no ``url_prefix``, because they must match OctoPrint's exactly.
 import json
 import logging
 import os
+from typing import Any
 
 from flask import Blueprint, request, send_file, url_for
 from flask.typing import ResponseReturnValue
@@ -136,7 +137,7 @@ def _history():
     return getattr(mqtt, "history", None)
 
 
-def _named_printer() -> dict[str, int]:
+def _named_printer() -> dict[str, Any]:
     """``printer_index`` for generated URLs when the client named a printer (else the active one)."""
     return {"printer_index": runtime._requested_printer_index()} if "printer_index" in request.args else {}
 
