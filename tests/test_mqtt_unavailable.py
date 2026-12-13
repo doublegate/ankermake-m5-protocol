@@ -254,7 +254,7 @@ def test_upload_without_print_still_works_while_mqtt_is_down(monkeypatch):
         headers={"X-Api-Key": API_KEY},
         content_type="multipart/form-data",
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 201
     assert len(sent) == 1 and sent[0]["start_print"] is False
 
 

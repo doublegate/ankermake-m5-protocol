@@ -291,7 +291,7 @@ async function uploadGCodeFileWithLog(file, startPrint = true) {
     const action = startPrint ? "Uploading print job" : "Uploading file";
     gcodeLog(`» ${action}: ${file.name} (${formatBytes(file.size)})`);
 
-    // The success answer is JSON, a failure may be plain text: the body is read below.
+    // The answer is JSON (201 on success); a proxy in front may answer with text: read below.
     const { resp } = await apiFetch(withActivePrinterQuery("/api/files/local"), {
         method: "POST",
         body: formData,
@@ -311,8 +311,18 @@ async function uploadGCodeFileWithLog(file, startPrint = true) {
         return true;
     }
 
+    // Refusals are JSON ({"error": ...}); anything else (a proxy's page) is shown as text.
     const text = (await resp.text()).trim();
-    gcodeLog(`✗ Error ${resp.status}: ${text || "Upload failed"}`);
+    let message = text;
+    try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.error === "string") {
+            message = parsed.error;
+        }
+    } catch {
+        // not JSON
+    }
+    gcodeLog(`✗ Error ${resp.status}: ${message || "Upload failed"}`);
     return false;
 }
 

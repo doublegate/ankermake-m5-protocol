@@ -8,6 +8,7 @@ import math
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Mapping
@@ -161,11 +162,22 @@ def printer_payload(
     return payload
 
 
-def job_payload(state: Mapping[str, Any], online: bool, file_info: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """``GET /api/job``; ``file_info`` (size, date) comes from the archive when the file is known."""
+def job_payload(
+    state: Mapping[str, Any],
+    online: bool,
+    file_info: Mapping[str, Any] | None = None,
+    selected: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """``GET /api/job``; ``file_info`` (size, date) comes from the archive when the file is known.
+
+    ``selected`` (an archive item) is the selected file, shown while no print runs, as OctoPrint
+    shows its selection.
+    """
     text = _state_text(state, online)
     current = state.get("print", {}) if text in ("Printing", "Paused") else {}
     name = current.get("last_filename")
+    if not current and selected is not None:
+        return _selected_job(text, selected)
     elapsed, remaining = current.get("elapsed"), current.get("remaining")
     total = elapsed + remaining if elapsed is not None and remaining is not None else None
     file_info = file_info or {}
@@ -196,6 +208,21 @@ def job_payload(state: Mapping[str, Any], online: bool, file_info: Mapping[str, 
         "state": text,
         "error": None,
     }
+
+
+def _selected_job(text: str, item: Mapping[str, Any]) -> dict[str, Any]:
+    payload = job_payload({}, text != "Offline")
+    payload["state"] = text
+    payload["job"]["file"] = {
+        "name": item["relpath"],
+        "path": item["relpath"],
+        "display": item.get("filename") or item["relpath"],
+        "origin": "local",
+        "size": item.get("size"),
+        "date": epoch(item.get("started_at")),
+        "upload": False,
+    }
+    return payload
 
 
 def epoch(value: Any) -> int | None:
@@ -508,3 +535,72 @@ def command_lines(body: Any) -> list[str]:
     if not lines:
         raise CommandError(400, "No executable G-code lines found")
     return lines
+
+
+# --- files: selection and upload names (T-09.3-03) -----------------------------------------------------
+
+# The selected file per printer index (the archive's stored name), as OctoPrint keeps its
+# selection: in memory, until unselected, deleted or replaced.
+_selection: dict[int, str] = {}
+_selection_lock = threading.Lock()
+
+
+def _index(printer_index: int | None) -> int:
+    return int(printer_index or 0)
+
+
+def select_file(printer_index: int | None, relpath: str) -> None:
+    with _selection_lock:
+        _selection[_index(printer_index)] = relpath
+
+
+def selected_file(printer_index: int | None) -> str | None:
+    with _selection_lock:
+        return _selection.get(_index(printer_index))
+
+
+def clear_selection(printer_index: int | None = None, relpath: str | None = None) -> None:
+    """Unselect one printer's file, every printer's selection of ``relpath``, or (no arguments) all."""
+    with _selection_lock:
+        for index in list(_selection):
+            if (printer_index is None or index == _index(printer_index)) and (relpath in (None, _selection[index])):
+                del _selection[index]
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def upload_name_error(value: str, what: str, allow_absolute: bool = False) -> str | None:
+    """Why ``value`` is refused as an upload's ``path`` or file name, or None (OctoPrint 2.0.3's fix).
+
+    Control characters (CR, LF, NUL, ...), a ``..`` component and, unless ``allow_absolute``, an
+    absolute path (``/x``, ``\\\\server``, ``C:``) are refused.
+    """
+    if _CONTROL_CHARS.search(value):
+        return f"{what} contains control characters"
+    if ".." in re.split(r"[\\/]", value):
+        return f"{what} must not contain '..'"
+    if not allow_absolute and (value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value)):
+        return f"{what} must be a relative path"
+    return None
+
+
+def upload_reply(
+    relpath: str, display: str, resource: str, download: str, selected: bool, printed: bool
+) -> dict[str, Any]:
+    """OctoPrint's 201 upload reply (``files.local``, ``done``, ``effectiveSelect``, ``effectivePrint``)."""
+    return {
+        "files": {
+            "local": {
+                "name": relpath,
+                "display": display,
+                "origin": "local",
+                "path": relpath,
+                "refs": {"resource": resource, "download": download},
+            }
+        },
+        "folder": None,
+        "done": True,
+        "effectiveSelect": selected,
+        "effectivePrint": printed,
+    }

@@ -49,6 +49,16 @@ def _fresh_ffmpeg_lookup():
 
 
 @pytest.fixture(autouse=True)
+def _no_octoprint_selection():
+    """The OctoPrint layer's file selection is process state; no test sees another's."""
+    import web.octoprint
+
+    web.octoprint.clear_selection()
+    yield
+    web.octoprint.clear_selection()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_shared_mjpeg_streams(monkeypatch):
     """Each test gets its own shared-stream registry with a short grace period, so a stream
     one test leaves behind cannot be reused by the next."""

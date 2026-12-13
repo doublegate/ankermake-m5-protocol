@@ -30,7 +30,7 @@ class Mqtt:
         self.fail_meta = fail_meta
         if history:
 
-            def archive_upload(name, data):
+            def archive_upload(name, data, print_requested=False):
                 if fail_archive:
                     raise OSError("disk full")
                 trace.append(("archive", name, len(data)))
@@ -168,7 +168,8 @@ def test_send_bytes_trace(run, scenario):
     assert run(**SCENARIOS[scenario]) == EXPECTED[scenario]
 
 
-# Recorded from send_bytes before T-07.6-02: (trace, log lines, raised error).
+# Recorded from send_bytes before T-07.6-02: (trace, log lines, raised error). Since T-09.3-03 every
+# upload is archived (upload-only too) and, once sent, listed as a file (the second borrow_mqtt).
 EXPECTED: dict = {
     "print": (
         [
@@ -213,6 +214,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -235,6 +237,8 @@ EXPECTED: dict = {
             ("borrow_mqtt", 1),
             ("layers", 12),
             ("filament", (("type", "PLA"), ("vendor", "Generic"))),
+            ("borrow_mqtt", 1),
+            ("archive", "part_one.gcode", 189),
             ("ws", (("name", "part_one.gcode"), ("size", 189), ("start_print", False), ("status", "start"))),
             ("open", 1, 60.0),
             ("send", "part_one.gcode", 189, "user-9", 8),
@@ -268,6 +272,7 @@ EXPECTED: dict = {
                     ("status", "progress"),
                 ),
             ),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", False), ("status", "done")),
@@ -307,6 +312,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             ("ws", (("name", "part_one.gcode"), ("sent", 10), ("size", 10), ("start_print", True), ("status", "done"))),
             ("close",),
             ("apprise", "part_one.gcode", 10, True, 1),
@@ -424,6 +430,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -483,6 +490,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", None),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -602,6 +610,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -788,6 +797,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             ("ws", (("name", "part_one.gcode"), ("sent", 43), ("size", 43), ("start_print", True), ("status", "done"))),
             ("close",),
             ("apprise", "part_one.gcode", 43, True, 1),
@@ -825,6 +835,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             ("ws", (("name", "part_one.gcode"), ("sent", 27), ("size", 27), ("start_print", True), ("status", "done"))),
             ("close",),
             ("apprise", "part_one.gcode", 27, True, 1),
@@ -881,6 +892,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -1002,6 +1014,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),
@@ -1051,6 +1064,7 @@ EXPECTED: dict = {
             ("aabb", "END", 15.0),
             ("borrow_mqtt", 1),
             ("pending", "part_one.gcode", {"id": 7}),
+            ("borrow_mqtt", 1),
             (
                 "ws",
                 (("name", "part_one.gcode"), ("sent", 189), ("size", 189), ("start_print", True), ("status", "done")),

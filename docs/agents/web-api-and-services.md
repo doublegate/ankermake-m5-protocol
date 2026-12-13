@@ -236,6 +236,24 @@ Status values: `started`, `finished`, `failed`, `interrupted`.
 Placeholder filenames ignored: `"unknown"`, `"unknown.gcode"`, `""`.
 `archive_upload()` saves the uploaded GCode + a thumbnail (`get_archive_path()`/`get_thumbnail_path()`);
 `POST /api/history/<id>/reprint` re-sends the archived GCode through `FileTransferService`.
+Every upload is archived (T-09.3-03): `FileTransferService.send_bytes()` archives before sending and,
+once sent, `record_upload()` adds a row to the second table, `archived_uploads` (`archive_relpath`
+unique, `filename`, `printer_index`, `archive_size`, `uploaded_at`), so an upload without a print
+is kept and listed. A file is kept while either table references it: the unreferenced sweep,
+`delete_entries()` and `clear()` check both (`_referenced()`); the quota's eviction orders both by
+their latest use (print start or upload); retention and the entry limit apply to upload rows
+separately (`_prune_uploads()`). A requested print sets `print_requested_at` on the file's upload
+row: a `print=true` upload (`record_upload(print_requested=True)`) or a print of a file already in
+the archive (`mark_print_requested()`, from `send_bytes()` with `archive_info`: job start,
+select+print, reprint). Only the newest request per printer counts; that file is active for the
+quota and `busy` for DELETE for an hour (the sweep's grace) until `record_start()` clears it, and a
+newer print request of that printer supersedes it (an upload without print does not), so repeated
+print uploads cannot grow the archive. `archive_upload()` raises `ArchiveQuotaError` when the file
+cannot fit beside what running and starting prints keep; `send_bytes()` then refuses an upload-only
+(507 on `POST /api/files/local`) and prints a `print=true` upload unarchived. `list_archived_files()`/`archived_file()` read both,
+`delete_archived_file()` is OctoPrint's DELETE (`deleted`, `missing`, `busy` for a running
+print's file). The OctoPrint layer's file selection is in memory, per printer
+(`web.octoprint.select_file()`/`selected_file()`/`clear_selection()`).
 Because all configured printers share one history DB, most read/write methods accept a
 `printer_index` filter — always scope by it explicitly rather than assuming a single-printer DB.
 

@@ -28,6 +28,7 @@ from web.lib import storage
 from web.lib.service import ServiceUnavailableError
 from web.routes import camera as camera_routes
 from web.routes import printer as printer_routes
+from web.service.history import ArchiveQuotaError
 
 log = logging.getLogger("web")
 bp = Blueprint("octoprint", __name__)
@@ -131,7 +132,19 @@ def _job_file_info(name: str | None) -> dict | None:
 def app_api_octoprint_job() -> ResponseReturnValue:
     state, online = _octoprint_status()
     name = state.get("print", {}).get("last_filename") if online else None
-    return web.octoprint.job_payload(state, online, _job_file_info(name))
+    return web.octoprint.job_payload(state, online, _job_file_info(name), _selected_item())
+
+
+def _selected_item():
+    """The archive item of the requested printer's selected file, or None (and unselect a lost one)."""
+    relpath = web.octoprint.selected_file(runtime._requested_printer_index())
+    if relpath is None:
+        return None
+    item, path = _archived_item(relpath)
+    if item is None or path is None:
+        web.octoprint.clear_selection(relpath=relpath)
+        return None
+    return item
 
 
 def _history():
@@ -351,14 +364,18 @@ def app_api_octoprint_job_command() -> ResponseReturnValue:
     if command == "pause" and action not in ("pause", "resume", "toggle"):
         raise web.octoprint.CommandError(400, "action must be pause, resume or toggle")
     printer_index = _require_operational()
-    with runtime.borrow_request_mqtt(printer_index) as mqtt:
-        text = web.octoprint._state_text(mqtt.get_state(), True)
-        if command == "start":
-            if _busy(mqtt) or text in ("Printing", "Paused"):
-                raise web.octoprint.CommandError(409, "Printer already has an active print job")
+    if command == "start":
+        relpath = web.octoprint.selected_file(printer_index)
+        if relpath is None:
+            with runtime.borrow_request_mqtt(printer_index) as mqtt:
+                if _busy(mqtt) or web.octoprint._state_text(mqtt.get_state(), True) in ("Printing", "Paused"):
+                    raise web.octoprint.CommandError(409, "Printer already has an active print job")
             raise web.octoprint.CommandError(
                 409, "No file is selected; select an uploaded file first (POST /api/files/local/<path>)"
             )
+        return _start_archived(printer_index, relpath)
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        text = web.octoprint._state_text(mqtt.get_state(), True)
         if command == "cancel":
             if not (_busy(mqtt) or text in ("Printing", "Paused")):
                 raise web.octoprint.CommandError(409, "Printer is neither printing nor paused, nothing to cancel")
@@ -444,22 +461,41 @@ def app_api_octoprint_command() -> ResponseReturnValue:
     return "", 204
 
 
+def _upload_name_errors() -> str | None:
+    """OctoPrint 2.0.3 refuses control characters, ``..`` and absolute paths in upload names."""
+    fd = request.files.get("file")
+    checks = [(request.form.get("path"), "path", False), (request.form.get("filename"), "filename", False)]
+    # The file's own name may be a Windows path (BUG-19: only its last part is used).
+    checks.append((fd.filename if fd is not None else None, "The file name", True))
+    for value, what, allow_absolute in checks:
+        if value:
+            error = web.octoprint.upload_name_error(value, what, allow_absolute=allow_absolute)
+            if error:
+                return error
+    return None
+
+
+def _form_flag(name: str) -> bool:
+    try:
+        return cli.util.parse_http_bool(request.form.get(name, "false"))
+    except ValueError:
+        raise web.octoprint.CommandError(400, f"Invalid value for {name!r} field") from None
+
+
 @bp.post("/api/files/local")
 def app_api_files_local() -> ResponseReturnValue:
-    """
-    Handles the uploading of files to Flask server
+    """A slicer's upload (ADR 0013): archived, sent to the printer, optionally selected or printed.
 
-    Returns:
-        A dictionary containing file details
+    Answers OctoPrint's 201 reply with ``Location``; ankerctl's own keys (``status``,
+    ``upload_rate_mbps``, ``upload_rate_source``) stay in it. ``print`` defaults to false.
+    Refusals are JSON with a one-line ``error``: slicers show the body as it is.
     """
     user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
 
-    try:
-        no_act = not cli.util.parse_http_bool(request.form.get("print", "false"))
-    except ValueError:
-        return {"error": "Invalid value for 'print' field"}, 400
+    start_print = _form_flag("print")
+    select = _form_flag("select")
 
-    if not no_act and not auth.octoprint_scope_allows("control"):
+    if start_print and not auth.octoprint_scope_allows("control"):
         # An application key with the files scope may upload, but starting a print needs control.
         return {"error": "This application key lacks the 'control' scope needed to print."}, 403
 
@@ -468,15 +504,19 @@ def app_api_files_local() -> ResponseReturnValue:
         return {"error": "The upload has no file"}, 400
     # Refused here (T-07.6-05): FileUploadInfo would otherwise send a file whose name is empty
     # once sanitized ("", "..", a bare directory) to the printer.
-    if not FileUploadInfo.sanitize_filename(os.path.basename(fd.filename or "")):
+    display = FileUploadInfo.sanitize_filename(os.path.basename(fd.filename or ""))
+    if not display:
         return {"error": "The upload has no file name"}, 400
+    name_error = _upload_name_errors()
+    if name_error:
+        return {"error": name_error}, 400
     # Snapshot the requested printer index at request time so the upload targets
     # the page's printer even if another tab switches the global active printer.
     printer_index = runtime._requested_printer_index()
 
     # Upload-only requests are harmless during a print; only block requests
     # that would start a new print on top of the active job.
-    if not no_act:
+    if start_print:
         try:
             with runtime.borrow_mqtt(printer_index) as mqtt:
                 if mqtt is None:
@@ -485,39 +525,134 @@ def app_api_files_local() -> ResponseReturnValue:
                     return {"error": "Printer is already busy with another print job"}, 409
         except ServiceUnavailableError as err:
             log.warning(f"Upload with print refused: {err}")
-            # Shown by slicers such as PrusaSlicer and OrcaSlicer.
-            cli.util.http_abort(
-                503,
-                "Print not started: the printer's status is unavailable (no MQTT connection), "
-                "so ankerctl cannot check that the printer is idle.\n"
-                "\n"
-                "Upload the file without printing and start it on the printer.",
-            )
+            return {
+                "error": "Print not started: the printer's status is unavailable (no MQTT connection), so "
+                "ankerctl cannot check that the printer is idle. Upload the file without printing and "
+                "start it on the printer."
+            }, 503
 
     with runtime.app.config["config"].open() as cfg:
         rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
 
-    transfer_failed = False
+    transfer_failed = archive_full = False
+    archive_info = None
     with runtime.app.svc.borrow("filetransfer") as ft:
         try:
-            ft.send_file(
-                fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=not no_act, printer_index=printer_index
+            archive_info = ft.send_file(
+                fd, user_name, rate_limit_mbps=rate_limit_mbps, start_print=start_print, printer_index=printer_index
             )
         except ConnectionError as E:
             log.error(f"Connection error: {E}")
             transfer_failed = True
+        except ArchiveQuotaError as E:
+            log.warning(f"Upload refused: {E}")
+            archive_full = True
+    if archive_full:
+        # Only an upload without print: it exists to be stored, so it is refused before sending.
+        return {
+            "error": "The print archive is full (PRINT_HISTORY_MAX_ARCHIVE_MB): running or starting prints "
+            "keep the space this file needs. Try again after they finish, or raise the quota."
+        }, 507
     if transfer_failed:
         # Answered outside the except block (T-05.2-05): raising there kept the exception in
         # this frame, and its traceback held the upload buffer until the next GC pass.
-        # This message will be shown in i.e. PrusaSlicer, so attempt to
-        # provide a readable explanation.
-        cli.util.http_abort(
-            503,
-            "Cannot connect to printer!\n\nPlease verify that printer is online, and on the same network as ankerctl.",
-        )
+        # Slicers such as PrusaSlicer and OrcaSlicer show this text.
+        return {
+            "error": "Cannot connect to the printer. Please verify that the printer is online and on the "
+            "same network as ankerctl."
+        }, 503
 
-    return {
-        "status": "ok",
-        "upload_rate_mbps": rate_limit_mbps,
-        "upload_rate_source": rate_limit_source,
-    }
+    stored = archive_info.get("archive_relpath") if isinstance(archive_info, dict) else None
+    archived = isinstance(stored, str) and bool(stored)
+    relpath: str = stored if isinstance(stored, str) and stored else display
+    selected = archived and (select or start_print)
+    if selected:
+        web.octoprint.select_file(printer_index, relpath)
+    resource, download = _file_refs(relpath)
+    reply = web.octoprint.upload_reply(relpath, display, resource, download, selected, start_print)
+    reply.update(status="ok", upload_rate_mbps=rate_limit_mbps, upload_rate_source=rate_limit_source)
+    return reply, 201, {"Location": resource}
+
+
+def _start_archived(printer_index: int, relpath: str) -> ResponseReturnValue:
+    """Print an archived file: sent to the printer again and started, as the history's reprint does."""
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        if _busy(mqtt) or web.octoprint._state_text(mqtt.get_state(), True) in ("Printing", "Paused"):
+            raise web.octoprint.CommandError(409, "Printer already has an active print job")
+    item, path = _archived_item(relpath)
+    if item is None or path is None:
+        web.octoprint.clear_selection(relpath=relpath)
+        raise web.octoprint.CommandError(409, "The selected file is no longer in the archive")
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        web.octoprint.clear_selection(relpath=relpath)
+        raise web.octoprint.CommandError(409, "The selected file is no longer in the archive") from None
+    user_name = request.headers.get("User-Agent", "ankerctl").split(url_for("config.app_root"))[0]
+    with runtime.app.config["config"].open() as cfg:
+        rate_limit_mbps, _source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
+    # A flag, not the exception: its traceback would keep this frame, and the G-code in ``data``,
+    # alive until the next GC pass (T-05.2-05).
+    failed = False
+    with runtime.app.svc.borrow("filetransfer") as ft:
+        try:
+            ft.send_bytes(
+                data,
+                item["filename"],
+                user_name,
+                rate_limit_mbps=rate_limit_mbps,
+                start_print=True,
+                printer_index=printer_index,
+                archive_info={"archive_relpath": relpath, "archive_size": item.get("size")},
+            )
+        except ConnectionError as exc:
+            log.error(f"OctoPrint job start: connection error: {exc}")
+            failed = True
+    if failed:
+        return {"error": "Cannot connect to the printer; the print was not started."}, 503
+    return "", 204
+
+
+@bp.post("/api/files/local/<path:filename>")
+def app_api_octoprint_file_command(filename: str) -> ResponseReturnValue:
+    """``select`` (``print: true`` also starts it, scope control) and ``unselect``."""
+    body = _json_body()
+    command = web.octoprint.command_of(
+        body,
+        ("select", "unselect"),
+        unsupported=("slice", "analyse", "copy", "move", "refresh_thumbnails", "uploadSd"),
+    )
+    start = body.get("print", False)
+    if not isinstance(start, bool):
+        raise web.octoprint.CommandError(400, "print must be true or false")
+    printer_index = runtime._requested_printer_index()
+    item, _path = _archived_item(filename)
+    if item is None:
+        return {"error": "File not found"}, 404
+    if command == "unselect":
+        web.octoprint.clear_selection(printer_index, relpath=filename)
+        return "", 204
+    if start and not auth.octoprint_scope_allows("control"):
+        return {"error": "This application key lacks the 'control' scope needed to print."}, 403
+    if start:
+        _require_operational()
+    web.octoprint.select_file(printer_index, filename)
+    if start:
+        return _start_archived(printer_index, filename)
+    return "", 204
+
+
+@bp.delete("/api/files/local/<path:filename>")
+def app_api_octoprint_file_delete(filename: str) -> ResponseReturnValue:
+    """Remove an archived file; the file of a running print is refused (409)."""
+    history = _history()
+    if history is None or not hasattr(history, "delete_archived_file"):
+        return {"error": "File not found"}, 404
+    result = history.delete_archived_file(filename, printer_index=runtime._requested_printer_index())
+    if result == "missing":
+        return {"error": "File not found"}, 404
+    if result == "busy":
+        return {"error": "Trying to delete a file that is currently in use"}, 409
+    web.octoprint.clear_selection(relpath=filename)
+    return "", 204

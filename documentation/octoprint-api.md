@@ -32,15 +32,17 @@ shapes served. The route is public (no key needed), as before.
 | `/api/connection` | GET | `current.state` (`Operational`, `Printing`, `Paused`, `Offline`), one "port" `ankermake-<index>` per configured printer, profile `_default`; ankerctl owns the printer connection, so there is nothing to choose |
 | `/api/printer` | GET | nozzle (`tool0`) and bed temperatures, the state text and OctoPrint's eleven state flags, from the printer's MQTT state; `exclude=temperature,state` honoured; `history=true` adds an empty `temperature.history`; no `sd` key (the M5 has no SD card OctoPrint could drive); `409` when the printer has sent nothing for 60 s |
 | `/api/printer/chamber`, `/api/printer/sd` | GET | `409`: the M5 has neither |
-| `/api/job` | GET | file name, progress and times of the current print; size and date when the file is in the print archive; `printTimeLeftOrigin: "estimate"` |
+| `/api/job` | GET | file name, progress and times of the current print; size and date when the file is in the print archive; `printTimeLeftOrigin: "estimate"`; while nothing prints, the selected file (see [Uploads and files](#uploads-and-files)) |
 | `/api/connection` | POST | `connect`: `204` when ankerctl holds the printer's MQTT connection (nothing is opened; ankerctl owns it), `409` otherwise; `disconnect`, `repair`: `501` |
-| `/api/job` | POST | `pause` with `action` `pause`, `resume` or `toggle` (the default), `cancel`, `start`; see [Job and printer control](#job-and-printer-control) |
+| `/api/job` | POST | `pause` with `action` `pause`, `resume` or `toggle` (the default), `cancel`, `start` (prints the selected file); see [Job and printer control](#job-and-printer-control) |
 | `/api/printer/tool`, `/api/printer/bed` | POST | `target` temperatures, clamped; see below |
 | `/api/printer/printhead` | POST | `home` and `jog`; see below |
 | `/api/printer/command` | POST | G-code, with the console's guard; see below |
-| `/api/files/local` | POST | upload from a slicer (`print=true` prints, the default `false` only transfers the file) |
+| `/api/files/local` | POST | upload from a slicer: `201` with OctoPrint's reply; `print=true` prints, the default `false` only transfers the file; `select=true` selects it; see [Uploads and files](#uploads-and-files) |
 | `/api/files`, `/api/files/local` | GET | ankerctl's print archive as OctoPrint's flat `local` storage: `name`/`path` are the stored (unique) file name, `display` the name it was uploaded with, `size`, `date`, `type: "machinecode"`, `refs` (resource and download URLs), and `gcodeAnalysis.estimatedPrintTime` from the `;TIME:` marker ankerctl writes into each upload; `free`/`total` are the archive quota (`PRINT_HISTORY_MAX_ARCHIVE_MB`) when set, else the disk's; `recursive` is accepted (the archive has no folders); with `?printer_index=N` only that printer's files (and files archived before ankerctl recorded printers) |
 | `/api/files/local/<path>` | GET | one archived file, `404` when unknown |
+| `/api/files/local/<path>` | POST | `select` (with `"print": true` also prints it), `unselect`; see below |
+| `/api/files/local/<path>` | DELETE | removes the file from the archive; `409` while it prints |
 | `/downloads/files/local/<path>` | GET | the archived G-code itself (the `refs.download` URL) |
 | `/api/settings` | GET | a fixed subset: `feature.sdSupport: false`, `gcodeAnalysis.runAt: "never"`, `api.allowCrossOrigin: false`, `plugins.discovery.upnpUuid` (a UUID created once per installation, in `octoprint_upnp_uuid`; Home Assistant's unique ID), and `webcam` (see below); never a key |
 | `/api/settings` | POST | `501`: settings are changed on ankerctl's Setup page |
@@ -139,6 +141,65 @@ The Setup page uses ankerctl's own routes, `GET`/`POST /api/octoprint/appkeys`,
 `DELETE /api/octoprint/appkeys/<id>` and `POST`/`DELETE /api/octoprint/pairing` (opening pairing
 needs a signed-in session).
 
+## Uploads and files
+
+**Every upload is archived** in ankerctl's print archive (`gcode_archive/` beside `history.db`),
+whether it prints or not, so `GET /api/files/local` lists it and it can be selected and printed
+later. The archive's limits apply to these files as to printed ones: `PRINT_HISTORY_MAX_ARCHIVE_MB`
+(the oldest files go first; a running print's file never, nor, for up to an hour until the
+printer reports the start, the file of each printer's newest print request: a `print=true` upload,
+a job start or a reprint), `PRINT_HISTORY_RETENTION_DAYS` and
+`PRINT_HISTORY_MAX_ENTRIES` (counted separately for uploads), and the free-space floor
+`ANKERCTL_MIN_FREE_MB` (below it the upload is sent without being archived, and is then not
+listed). A file that cannot fit in the quota beside what running and starting prints keep is not
+archived: an upload without `print` is then refused with **507** before anything is sent (it exists
+only to be stored), one with `print=true` still prints, unarchived. Clearing the print history keeps uploaded files; deleting a file keeps the history entries
+that printed it, without their stored G-code (no reprint).
+
+`POST /api/files/local` (multipart, scope `files`; `print=true` also needs `control`):
+
+| Field | Meaning |
+|---|---|
+| `file` | the G-code |
+| `print` | `true` sends and starts the print (`409` while the printer is busy, `503` when its status is unknown); default `false`: the file is only transferred to the printer |
+| `select` | `true` selects the file, so `POST /api/job {"command": "start"}` prints it; printing selects it too |
+| `path`, `filename` | refused (`400`) with control characters (CR, LF, NUL, ...), a `..` component or an absolute path (`/x`, `\\server`, `C:`); otherwise ignored (the archive has no folders). The uploaded file's own name is checked for control characters and `..` too |
+| others | ignored (OrcaSlicer's `plateindex`, `userdata`) |
+
+The reply is OctoPrint's, **201** with `Location` (the file's resource URL), plus ankerctl's own
+keys for scripts that read them:
+
+```json
+{"files": {"local": {"name": "20261213_120000_1a2b3c4d_cube.gcode", "display": "cube.gcode",
+  "origin": "local", "path": "20261213_120000_1a2b3c4d_cube.gcode",
+  "refs": {"resource": ".../api/files/local/20261213_...", "download": ".../downloads/files/local/20261213_..."}}},
+ "folder": null, "done": true, "effectiveSelect": false, "effectivePrint": false,
+ "status": "ok", "upload_rate_mbps": 10, "upload_rate_source": "default"}
+```
+
+`name` and `path` are the stored, unique name; `display` is the name the file was uploaded with.
+`done` is always true (the transfer is finished when ankerctl answers). If archiving failed, `name`
+is the uploaded name, the file is not listed and `effectiveSelect` is false.
+
+`POST /api/files/local/<path>` (JSON, scope `files`):
+
+| Command | Effect |
+|---|---|
+| `{"command": "select"}` | selects the file for `POST /api/job start` and `GET /api/job` |
+| `{"command": "select", "print": true}` | also prints it (needs `control`): the archived file is sent to the printer again and started, as the history's **Reprint** does; `409` while a print is active or starting, or when the printer is offline |
+| `{"command": "unselect"}` | clears the selection |
+| `slice`, `analyse`, `copy`, `move`, `refresh_thumbnails`, `uploadSd` | `501` |
+
+`404` for an unknown file, `400` for another command. The selection is per printer, kept in
+memory (as OctoPrint keeps it) until it is unselected, the file is deleted or ankerctl restarts.
+`POST /api/job {"command": "start"}` with a selected file answers once the file has been sent and
+the start requested, which can take as long as the upload did; `409` when nothing is selected or
+the selected file is no longer in the archive, `503` when the printer cannot be reached.
+
+`DELETE /api/files/local/<path>` (scope `files`) removes the file: `204`, `404` when unknown, `409`
+while it is the file of a running print or of a print request the printer has not yet reported
+as started.
+
 ## Job and printer control
 
 All of these need the `control` scope, answer `204` with no body on success, and answer `409`
@@ -150,7 +211,7 @@ buttons and console, so the native guards apply.
 |---|---|---|
 | `POST /api/job {"command": "pause", "action": "pause"\|"resume"\|"toggle"}` | print control 2 (pause) or 3 (resume); `toggle` (the default) pauses a running print and resumes a paused one; a pause of a paused print or a resume of a running one sends nothing (`204`, as OctoPrint) | `409` when nothing prints; `400` for another `action` |
 | `POST /api/job {"command": "cancel"}` | print control 4 (stop), also while a print is starting | `409` when nothing prints |
-| `POST /api/job {"command": "start"}` | prints the selected file | `409` while a print is active or starting, `409` when no file is selected (OctoPrint 2.0.3 answers `204` and does nothing) |
+| `POST /api/job {"command": "start"}` | prints the selected file (see [Uploads and files](#uploads-and-files)) | `409` while a print is active or starting, `409` when no file is selected (OctoPrint 2.0.3 answers `204` and does nothing) or it left the archive; `503` when the printer cannot be reached |
 | `POST /api/job {"command": "restart"}` | | `501`: the M5 cannot restart a job from the beginning |
 | `POST /api/printer/tool {"command": "target", "targets": {"tool0": 210}}` | `M104 S<t>`, rounded to whole degrees and clamped to 0..260 °C (300 °C with an all-metal hotend: the per-printer Setup option, or a model that ships with one), as the filament paths clamp | `400` for any tool but `tool0` (the M5 has one extruder; OctoPrint ignores unknown tools) or a non-numeric target; `select`, `offset`, `extrude`, `flowrate`: `501` |
 | `POST /api/printer/bed {"command": "target", "target": 60}` | `M140 S<t>`, clamped to 0..100 °C | `400` for a non-numeric target; `offset`: `501` |
@@ -169,8 +230,10 @@ an unknown path or file, `405` for a wrong method, `409` when the printer's stat
 the request (offline, busy), `400` for invalid input or unknown commands, `501` for a command
 OctoPrint knows that the M5 or ankerctl cannot carry out (`restart`, `disconnect`, tool offsets,
 scripts), `503` when ankerctl's MQTT service for the printer is not available. Routes elsewhere in ankerctl keep their
-own error pages. The upload's own refusals (`503` when the printer cannot be reached) stay plain
-text, because PrusaSlicer and OrcaSlicer show that text to the user.
+own error pages. The upload's refusals are JSON too (since v1.19.0; before, its `503`s were plain
+text). PrusaSlicer and OrcaSlicer show an upload error as `HTTP <status>: <body>`, so each `error`
+is one readable sentence without line breaks, for example `HTTP 503: {"error": "Cannot connect to
+the printer. Please verify that the printer is online and on the same network as ankerctl."}`.
 
 ## Compatibility testing
 
@@ -182,7 +245,9 @@ second set pins what each client checks: OrcaSlicer's and PrusaSlicer's `/api/ve
 Home Assistant's exact 204/201 app-key statuses, `upnpUuid`, 409 and 403, and Cura's 409 and
 the fields it reads. The write side is compared by status code and error body for every command recorded. Known,
 deliberate differences: `POST /api/job {"command": "start"}` with nothing selected and a target for
-a tool other than `tool0` answer 409 and 400 (OctoPrint 2.0.3: 204, ignored); `POST /api/logout` answers 204 (OctoPrint
+a tool other than `tool0` answer 409 and 400 (OctoPrint 2.0.3: 204, ignored); an upload whose `path`
+or `filename` holds `..` or a control character answers 400 (OctoPrint 2.0.3 strips them and answers
+201); the upload reply keeps ankerctl's `status` and `upload_rate_*` keys; `POST /api/logout` answers 204 (OctoPrint
 2.0.3 answers 200, its docs say 204); `gcodeAnalysis` carries only `estimatedPrintTime`;
 `/api/settings` is a subset. `scripts/record_octoprint_responses.py` records the fixture again
 (only responses are stored, never OctoPrint's AGPL code).

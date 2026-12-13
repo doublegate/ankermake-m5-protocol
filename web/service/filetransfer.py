@@ -13,6 +13,7 @@ from web import runtime
 
 from ..lib.service import Service
 from ..notifications import AppriseNotifier, format_bytes
+from .history import ArchiveQuotaError
 from .pppp import reserve_session
 
 if TYPE_CHECKING:
@@ -81,7 +82,7 @@ class FileTransferService(Service):
         rate_limit_mbps: int | None = None,
         start_print: bool = True,
         printer_index: int | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
         # Werkzeug spools large uploads to a temporary file.  Read it once, straight into a
         # buffer of the final size with the ;TIME: marker already spliced in, instead of
         # holding the raw upload and a patched copy at the same time (send_bytes' own
@@ -109,7 +110,14 @@ class FileTransferService(Service):
         start_print: bool = True,
         printer_index: int | None = None,
         archive_info: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> dict[str, Any] | None:
+        """Send ``raw`` to the printer (and start it with ``start_print``).
+
+        Every upload is archived first (T-09.3-03), printed or not, and kept as a file of the
+        OctoPrint-compatible API once the transfer succeeded. Returns the archive's
+        ``archive_relpath``/``archive_size`` (the given ``archive_info`` for a reprint), or None
+        when archiving failed; the transfer goes ahead either way.
+        """
         layer_count = extract_layer_count(raw)
         filament_info = extract_filament_info(raw)
         data = patch_gcode_time(raw)
@@ -121,8 +129,15 @@ class FileTransferService(Service):
         fui = FileUploadInfo.from_data(data, filename, user_name=user_name, user_id=user_id, machine_id=file_uuid)  # type: ignore[arg-type]  # the upload route refuses a missing file name (T-07.6-05)
         log.info(f"Going to upload {fui.size} bytes as {fui.name!r}")
         upload_name = fui.name
-        if start_print_flag and archive_info is None:
-            archive_info = _archive_upload(upload_name, data, printer_index)
+        new_archive = archive_info is None
+        if new_archive:
+            archive_info = _archive_upload(upload_name, data, printer_index, start_print_flag)
+        # A print of a file already archived: protected from now on; unmarked again if the start
+        # request never reaches the printer.
+        marked = bool(not new_archive and start_print_flag and archive_info)
+        if marked:
+            _mark_print_requested(printer_index, upload_name, archive_info, True)
+        start_sent = False
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
@@ -160,6 +175,8 @@ class FileTransferService(Service):
                 self._notify_upload(
                     {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
                 )
+                if marked:
+                    _mark_print_requested(printer_index, upload_name, archive_info, False)
                 raise ConnectionError(f"No pppp connection to printer: {e}") from e
             try:
                 cli.pppp.pppp_send_file(
@@ -172,12 +189,15 @@ class FileTransferService(Service):
                 )
                 if start_print:
                     log.info("File upload complete. Requesting print start of job.")
+                    start_sent = True
                     api.aabb_request(b"", frametype=FileTransfer.END, timeout=15.0)
                     _mark_print_pending(printer_index, upload_name, archive_info)
                 else:
                     log.info("File upload complete (upload-only)")
             except Exception as e:
                 log.error(f"Could not send print job: {e}")
+                if marked and not start_sent:
+                    _mark_print_requested(printer_index, upload_name, archive_info, False)
                 self._notify_upload(
                     {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
                 )
@@ -187,6 +207,8 @@ class FileTransferService(Service):
                     raise ConnectionError(f"PPPP transfer failed: {e}") from e
                 raise
             else:
+                if new_archive and archive_info:
+                    _record_upload(printer_index, upload_name, archive_info, start_print_flag)
                 if start_print:
                     log.info("Successfully sent print job")
                 else:
@@ -205,6 +227,7 @@ class FileTransferService(Service):
         # Outside reserve_session(): the Apprise POST can take seconds and
         # must not keep video and timelapse off the printer meanwhile.
         self._notify_apprise_upload(upload_name, fui.size, start_print, printer_index=effective_printer_index)
+        return archive_info
 
     def _notify_apprise_upload(self, filename, size_bytes, start_print, printer_index=None):
         payload = {
@@ -247,16 +270,58 @@ def _upload_user_id() -> str:
     return "-"
 
 
-def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: int | None) -> dict[str, Any] | None:
-    """Archive a G-code that is about to print in the print history, best effort."""
+def _archive_upload(
+    upload_name: str, data: bytes | bytearray, printer_index: int | None, start_print: bool = True
+) -> dict[str, Any] | None:
+    """Archive an uploaded G-code (printed or not) in the print archive, best effort.
+
+    A file the archive quota cannot hold is refused before anything is sent when it is only
+    stored (ArchiveQuotaError, the upload route answers 507); a print still goes out, unarchived.
+    """
     try:
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
             if history and hasattr(history, "archive_upload"):
-                return history.archive_upload(upload_name, data)
+                return history.archive_upload(upload_name, data, print_requested=start_print)
+    except ArchiveQuotaError as e:
+        if not start_print:
+            raise
+        log.warning(f"Printing without archiving the upload: {e}")
     except Exception as e:
         log.warning(f"Could not archive uploaded GCode locally: {e}")
     return None
+
+
+def _record_upload(
+    printer_index: int | None, upload_name: str, archive_info: dict[str, Any], start_print: bool
+) -> None:
+    """List a sent upload among the archive's files (OctoPrint's ``local`` storage), best effort."""
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            history = getattr(mqtt, "history", None)
+            if history and hasattr(history, "record_upload"):
+                history.record_upload(upload_name, print_requested=start_print, **archive_info)
+    except Exception as e:
+        log.warning(f"Could not list the uploaded GCode among the archived files: {e}")
+
+
+def _mark_print_requested(
+    printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None, requested: bool
+) -> None:
+    """Protect an archived file that is printed again until its start is reported (``requested``),
+    or drop that protection when the start request never reached the printer; best effort."""
+    relpath = (archive_info or {}).get("archive_relpath")
+    if not relpath or archive_info is None:
+        return
+    try:
+        with runtime.borrow_mqtt(printer_index) as mqtt:
+            history = getattr(mqtt, "history", None)
+            if requested and history and hasattr(history, "mark_print_requested"):
+                history.mark_print_requested(relpath, upload_name, archive_info.get("archive_size"))
+            elif not requested and history and hasattr(history, "clear_print_requested"):
+                history.clear_print_requested(relpath)
+    except Exception as e:
+        log.warning(f"Could not protect the archived GCode being printed: {e}")
 
 
 def _mark_print_pending(printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None) -> None:

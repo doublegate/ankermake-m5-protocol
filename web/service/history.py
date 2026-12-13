@@ -51,6 +51,20 @@ CREATE TABLE IF NOT EXISTS print_history (
     archive_size INTEGER,
     preview_url TEXT
 );
+-- Uploads kept in the archive without a print (T-09.3-03): what OctoPrint clients list, select
+-- and delete. A file printed later is referenced by both tables.
+CREATE TABLE IF NOT EXISTS archived_uploads (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    archive_relpath TEXT NOT NULL UNIQUE,
+    filename        TEXT NOT NULL,
+    printer_index   INTEGER,
+    archive_size    INTEGER,
+    uploaded_at     TEXT NOT NULL,
+    -- When a print of this file was requested (an upload with print=true, a job start, a
+    -- reprint): kept from the quota and DELETE until the print's history row protects it.
+    print_requested_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_archived_uploads_printer ON archived_uploads(printer_index, uploaded_at);
 """
 
 # Explicit column list used in SELECT statements (M-3).
@@ -93,6 +107,15 @@ def _is_open(conn):
         return conn.total_changes >= 0  # raises ProgrammingError once the connection is closed
     except sqlite3.ProgrammingError:
         return False
+
+
+# An archived file whose print was requested within the grace period (see _pending_cutoff()).
+_PENDING = "print_requested_at IS NOT NULL AND print_requested_at >= ?"
+
+
+class ArchiveQuotaError(OSError):
+    """A file cannot be archived: with what running and starting prints keep, it would exceed
+    ``PRINT_HISTORY_MAX_ARCHIVE_MB`` even after the older files were pruned."""
 
 
 class PrintHistory(SqliteStore):
@@ -275,13 +298,88 @@ class PrintHistory(SqliteStore):
                     """,
                     (self._max_entries - 1,),
                 )
+            dropped = self._prune_uploads(conn)
             if self._max_archive_bytes > 0:
                 evicted = self._evict_archives_over_quota(conn)
+            evicted += [relpath for relpath in dropped if relpath not in self._referenced(conn, dropped)]
             # The evicted files are unreferenced inside this transaction only: leave them to the
             # post-commit deletion, so a failed commit cannot orphan rows from their files.
             self._delete_unreferenced_archives(conn, spare=evicted)
         # After the commit: a failed transaction must not leave rows pointing at deleted files.
         self._delete_archive_relpaths(evicted)
+
+    @staticmethod
+    def _pending_cutoff():
+        """Uploads sent with print=true after this time count as active: the printer has not yet
+        reported the start that gives them a history row (the unreferenced sweep's grace)."""
+        return (datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=_PENDING_ARCHIVE_GRACE_SECONDS)).isoformat()
+
+    def _check_quota_room(self, size, print_requested=False):
+        """Refuse a file that cannot fit beside what pruning may not remove: running prints and
+        starting ones (this printer's own starting print only stays when the new file is no print,
+        as a new print request supersedes it)."""
+        if self._max_archive_bytes <= 0:
+            return
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            rows = conn.execute(
+                "SELECT DISTINCT archive_relpath FROM print_history WHERE status = 'started' "  # noqa: S608 -- fixed SQL fragments; values are bound
+                "AND archive_relpath IS NOT NULL AND archive_relpath != '' "
+                f"UNION SELECT archive_relpath FROM archived_uploads WHERE {_PENDING} "
+                f"AND NOT (printer_index IS ? AND ?)",
+                (self._pending_cutoff(), self._printer_index, 1 if print_requested else 0),
+            ).fetchall()
+        kept = sum(self._archive_bytes(row[0]) for row in rows)
+        if kept + size > self._max_archive_bytes:
+            raise ArchiveQuotaError(
+                errno.ENOSPC,
+                f"Not archiving {size} bytes: running or starting prints keep {kept} bytes of the "
+                f"{self._max_archive_bytes // storage.MB} MB archive quota (PRINT_HISTORY_MAX_ARCHIVE_MB)",
+            )
+
+    def _prune_uploads(self, conn):
+        """Apply the history's retention and entry limits to the upload rows; returns their files."""
+        dropped = []
+        if self._retention_days > 0:
+            cutoff = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=self._retention_days)).isoformat()
+            dropped += [
+                row[0]
+                for row in conn.execute(
+                    f"SELECT archive_relpath FROM archived_uploads WHERE uploaded_at < ? AND NOT ({_PENDING})",  # noqa: S608 -- fixed SQL fragments; values are bound
+                    (cutoff, self._pending_cutoff()),
+                ).fetchall()
+            ]
+            conn.execute(
+                f"DELETE FROM archived_uploads WHERE uploaded_at < ? AND NOT ({_PENDING})",  # noqa: S608 -- fixed SQL fragments; values are bound
+                (cutoff, self._pending_cutoff()),
+            )
+        if self._max_entries > 0:
+            excess = conn.execute(
+                f"SELECT archive_relpath FROM archived_uploads WHERE NOT ({_PENDING}) "  # noqa: S608 -- fixed SQL fragments; values are bound
+                "ORDER BY uploaded_at DESC, id DESC LIMIT -1 OFFSET ?",
+                (self._pending_cutoff(), self._max_entries),
+            ).fetchall()
+            for row in excess:
+                dropped.append(row[0])
+                conn.execute("DELETE FROM archived_uploads WHERE archive_relpath=?", (row[0],))
+        return dropped
+
+    @staticmethod
+    def _referenced(conn, relpaths):
+        """The relpaths among ``relpaths`` a history row or an upload row still uses."""
+        relpaths = [r for r in relpaths if r]
+        if not relpaths:
+            return set()
+        marks = ",".join("?" for _ in relpaths)
+        found = set()
+        for table in ("print_history", "archived_uploads"):
+            found |= {
+                row[0]
+                for row in conn.execute(
+                    f"SELECT DISTINCT archive_relpath FROM {table} WHERE archive_relpath IN ({marks})",  # noqa: S608 -- fixed table names and placeholders; values are bound
+                    tuple(relpaths),
+                ).fetchall()
+            }
+        return found
 
     def _archive_bytes(self, relpath):
         """Bytes on disk for one archived upload and its thumbnail (0 when missing)."""
@@ -300,11 +398,16 @@ class PrintHistory(SqliteStore):
         first; the rest are kept newest first. Returns the evicted relpaths, to delete after
         the commit.
         """
+        # Newest use first: a print's start or an upload's time, whichever is later.
         rows = conn.execute(
-            "SELECT archive_relpath, MAX(id) AS newest, "
-            "MAX(CASE WHEN status = 'started' THEN 1 ELSE 0 END) AS active "
+            "SELECT archive_relpath, MAX(newest) AS newest, MAX(active) AS active FROM ("  # noqa: S608 -- fixed SQL fragments; values are bound
+            "SELECT archive_relpath, started_at AS newest, "
+            "CASE WHEN status = 'started' THEN 1 ELSE 0 END AS active "
             "FROM print_history WHERE archive_relpath IS NOT NULL AND archive_relpath != '' "
-            "GROUP BY archive_relpath ORDER BY newest DESC"
+            "UNION ALL SELECT archive_relpath, uploaded_at, "
+            f"CASE WHEN {_PENDING} THEN 1 ELSE 0 END FROM archived_uploads"
+            ") GROUP BY archive_relpath ORDER BY newest DESC",
+            (self._pending_cutoff(),),
         ).fetchall()
         sizes = {row["archive_relpath"]: self._archive_bytes(row["archive_relpath"]) for row in rows}
         total = sum(sizes[row["archive_relpath"]] for row in rows if row["active"])
@@ -322,6 +425,7 @@ class PrintHistory(SqliteStore):
                 "UPDATE print_history SET archive_relpath=NULL, archive_size=NULL WHERE archive_relpath=?",
                 (relpath,),
             )
+            conn.execute("DELETE FROM archived_uploads WHERE archive_relpath=?", (relpath,))
         if evicted:
             log.info(
                 "History: removed the stored G-code of %d older print(s) to stay within "
@@ -348,7 +452,7 @@ class PrintHistory(SqliteStore):
             safe = stem[: _ARCHIVE_NAME_MAX - len(ext)].rstrip(" .") + ext
         return safe or "upload.gcode"
 
-    def archive_upload(self, filename: str | None, data: bytes) -> dict[str, Any] | None:
+    def archive_upload(self, filename: str | None, data: bytes, print_requested: bool = False) -> dict[str, Any] | None:
         archive_dir = self._ensure_archive_dir()
         if not archive_dir:
             return None
@@ -363,6 +467,9 @@ class PrintHistory(SqliteStore):
                 f"keeping at least {storage.min_free_bytes()} in reserve (ANKERCTL_MIN_FREE_MB)",
             )
 
+        # The quota counts the extracted thumbnail too, so the admission does.
+        thumbnail_bytes = cli.util.extract_gcode_thumbnail(data)
+        self._check_quota_room(size + len(thumbnail_bytes or b""), print_requested)
         safe_name = self._sanitize_archive_filename(filename)
         stored_name = f"{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
         archive_path = os.path.join(archive_dir, stored_name)
@@ -373,7 +480,6 @@ class PrintHistory(SqliteStore):
             with contextlib.suppress(OSError):
                 os.unlink(archive_path)  # never leave a truncated archive behind
             raise
-        thumbnail_bytes = cli.util.extract_gcode_thumbnail(data)
         if thumbnail_bytes:
             thumbnail_path = self._thumbnail_abspath(self._thumbnail_relpath(stored_name))
             if thumbnail_path:
@@ -514,6 +620,7 @@ class PrintHistory(SqliteStore):
             ).fetchall()
             if row[0]
         }
+        keep |= {row[0] for row in conn.execute("SELECT archive_relpath FROM archived_uploads").fetchall()}
         keep |= set(spare)
         keep |= {self._thumbnail_relpath(name) for name in keep if self._thumbnail_relpath(name)}
         for name in os.listdir(archive_dir):
@@ -569,6 +676,13 @@ class PrintHistory(SqliteStore):
             return None
 
         with self._lock, self._connect() as conn:
+            # The printer started something: a pending upload's protection ends (its history row,
+            # if it is this file, protects it from here on).
+            conn.execute(
+                "UPDATE archived_uploads SET print_requested_at=NULL "
+                "WHERE print_requested_at IS NOT NULL AND printer_index IS ?",
+                (self._printer_index,),
+            )
             # 1. Reuse existing entry for the same task_id. The printer can emit
             # late duplicate updates for an already-finished job; task_id is the
             # safest stable identity we have for deduplicating those.
@@ -845,21 +959,28 @@ class PrintHistory(SqliteStore):
         return rows
 
     # Rows of one printer plus the legacy rows without one, as get_history() scopes them.
+    # Upload rows (T-09.3-03) count too; their upload time stands in for a print's start.
     _ARCHIVE_ROWS = (
         "SELECT filename, archive_relpath, archive_size, started_at FROM print_history "
         "WHERE archive_relpath IS NOT NULL AND archive_relpath != ''"
     )
+    _UPLOAD_ROWS = (
+        "SELECT filename, archive_relpath, archive_size, uploaded_at AS started_at FROM archived_uploads WHERE 1=1"
+    )
     _ARCHIVE_SCOPE = " AND (printer_index=? OR printer_index IS NULL)"
 
     def _archive_rows(self, printer_index, relpath=None):
-        sql, args = self._ARCHIVE_ROWS, []
-        if printer_index is not None:
-            sql += self._ARCHIVE_SCOPE
-            args.append(int(printer_index))
-        if relpath is not None:
-            sql += " AND archive_relpath=?"
-            args.append(relpath)
-        sql += " ORDER BY id DESC"
+        parts, args = [], []
+        for base in (self._ARCHIVE_ROWS, self._UPLOAD_ROWS):
+            sql = base
+            if printer_index is not None:
+                sql += self._ARCHIVE_SCOPE
+                args.append(int(printer_index))
+            if relpath is not None:
+                sql += " AND archive_relpath=?"
+                args.append(relpath)
+            parts.append(sql)
+        sql = " UNION ALL ".join(parts) + " ORDER BY started_at DESC"
         with self._lock, self._connect() as conn, self._read_snapshot(conn):
             return conn.execute(sql, tuple(args)).fetchall()
 
@@ -907,6 +1028,101 @@ class PrintHistory(SqliteStore):
         if not self._regular_file_in_archive(relpath):
             return None
         return os.path.join(self._archive_dir, relpath)
+
+    def record_upload(
+        self,
+        filename: str | None,
+        archive_relpath: str,
+        archive_size: int | None = None,
+        print_requested: bool = False,
+    ) -> None:
+        """List an archived upload as a file (T-09.3-03), within the archive's limits.
+
+        ``print_requested``: the upload also starts a print; its file is kept from the quota for
+        the grace period, until the start's history row protects it.
+        """
+        now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+        with self._lock, self._connect() as conn:
+            if print_requested:
+                self._supersede_pending(conn)
+            conn.execute(
+                "INSERT OR REPLACE INTO archived_uploads "
+                "(archive_relpath, filename, printer_index, archive_size, uploaded_at, print_requested_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    archive_relpath,
+                    filename or archive_relpath,
+                    self._printer_index,
+                    archive_size,
+                    now,
+                    now if print_requested else None,
+                ),
+            )
+        threading.Thread(target=self._prune, daemon=True, name="history-prune").start()
+
+    def _supersede_pending(self, conn):
+        """One starting print per printer: a newer print request ends the older one's protection."""
+        conn.execute(
+            "UPDATE archived_uploads SET print_requested_at=NULL WHERE printer_index IS ?", (self._printer_index,)
+        )
+
+    def mark_print_requested(self, archive_relpath: str, filename: str | None, archive_size: int | None) -> None:
+        """A print of a file already in the archive was requested (job start, select+print, reprint):
+        protect it like a fresh print upload until the printer reports the start."""
+        now = datetime.now(UTC).replace(tzinfo=None).isoformat()
+        with self._lock, self._connect() as conn:
+            self._supersede_pending(conn)
+            updated = conn.execute(
+                "UPDATE archived_uploads SET print_requested_at=? WHERE archive_relpath=?", (now, archive_relpath)
+            ).rowcount
+            if not updated:
+                conn.execute(
+                    "INSERT INTO archived_uploads "
+                    "(archive_relpath, filename, printer_index, archive_size, uploaded_at, print_requested_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (archive_relpath, filename or archive_relpath, self._printer_index, archive_size, now, now),
+                )
+
+    def clear_print_requested(self, archive_relpath: str) -> None:
+        """The requested print never reached the printer: the file is an ordinary archive again."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE archived_uploads SET print_requested_at=NULL WHERE archive_relpath=?", (archive_relpath,)
+            )
+
+    def delete_archived_file(self, relpath: str, printer_index: int | None = None) -> str:
+        """Remove one archived file (OctoPrint's DELETE): ``deleted``, ``missing`` or ``busy``.
+
+        Same scoping as ``archived_file()``. History rows that printed it stay, without their
+        archive (as the quota's eviction leaves them); the file of a running print is ``busy``.
+        """
+        if not self._archive_dir or not self._plain_archive_name(relpath):
+            return "missing"
+        scope, args = "", [relpath]
+        if printer_index is not None:
+            scope = self._ARCHIVE_SCOPE
+            args.append(str(int(printer_index)))
+        with self._lock, self._connect() as conn:
+            found = conn.execute(
+                f"SELECT 1 FROM print_history WHERE archive_relpath=?{scope} "  # noqa: S608 -- fixed SQL fragments; values are bound
+                f"UNION ALL SELECT 1 FROM archived_uploads WHERE archive_relpath=?{scope} LIMIT 1",
+                tuple(args + args),
+            ).fetchone()
+            if found is None or not self._regular_file_in_archive(relpath):
+                return "missing"
+            if conn.execute(
+                "SELECT 1 FROM print_history WHERE archive_relpath=? AND status='started' "  # noqa: S608 -- fixed SQL fragments; values are bound
+                f"UNION ALL SELECT 1 FROM archived_uploads WHERE archive_relpath=? AND {_PENDING} LIMIT 1",
+                (relpath, relpath, self._pending_cutoff()),
+            ).fetchone():
+                return "busy"
+            conn.execute(
+                "UPDATE print_history SET archive_relpath=NULL, archive_size=NULL WHERE archive_relpath=?", (relpath,)
+            )
+            conn.execute("DELETE FROM archived_uploads WHERE archive_relpath=?", (relpath,))
+        self._delete_archive_relpaths([relpath])
+        log.info("History: deleted archived file %s", relpath)
+        return "deleted"
 
     @property
     def archive_dir(self) -> str | None:
@@ -1009,15 +1225,7 @@ class PrintHistory(SqliteStore):
             )
             deleted = cursor.rowcount or 0
             if archive_relpaths:
-                still_referenced = {
-                    row[0]
-                    for row in conn.execute(
-                        "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
-                        f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
-                        tuple(archive_relpaths),
-                    ).fetchall()
-                    if row[0]
-                }
+                still_referenced = self._referenced(conn, archive_relpaths)
                 self._delete_archive_relpaths(
                     [relpath for relpath in archive_relpaths if relpath not in still_referenced]
                 )
@@ -1052,7 +1260,8 @@ class PrintHistory(SqliteStore):
         with self._lock, self._connect() as conn:
             delete_archive_dir = False
             # Fast path: nothing is printing anywhere, so wipe table + archive dir.
-            if printer_index is None and not self._has_active_entry_locked(conn):
+            uploads_kept = conn.execute("SELECT 1 FROM archived_uploads LIMIT 1").fetchone() is not None
+            if printer_index is None and not self._has_active_entry_locked(conn) and not uploads_kept:
                 conn.execute("DELETE FROM print_history")
                 log.info("Print history cleared")
                 delete_archive_dir = True
@@ -1074,15 +1283,7 @@ class PrintHistory(SqliteStore):
                 ]
                 conn.execute(f"DELETE FROM print_history WHERE {where}", params)  # noqa: S608 -- fixed column lists and placeholders; values are bound
                 if archive_relpaths:
-                    still_referenced = {
-                        row[0]
-                        for row in conn.execute(
-                            "SELECT DISTINCT archive_relpath FROM print_history "  # noqa: S608 -- fixed column lists and placeholders; values are bound
-                            f"WHERE archive_relpath IN ({','.join('?' for _ in archive_relpaths)})",
-                            tuple(archive_relpaths),
-                        ).fetchall()
-                        if row[0]
-                    }
+                    still_referenced = self._referenced(conn, archive_relpaths)
                     self._delete_archive_relpaths(
                         [relpath for relpath in archive_relpaths if relpath not in still_referenced]
                     )

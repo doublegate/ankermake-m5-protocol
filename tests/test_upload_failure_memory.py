@@ -95,5 +95,5 @@ def test_a_failed_upload_keeps_no_copy_of_the_file(client, monkeypatch, fail_in)
         # them), so its finalizer does not run, and warn, inside a later test.
         gc.collect()
     assert status == 503
-    assert "Cannot connect to printer" in text
+    assert "Cannot connect to the printer" in text
     assert held < PAYLOAD_MB * 1024 * 1024 / 4, f"{held / 1e6:.1f} MB still held"

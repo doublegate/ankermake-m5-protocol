@@ -294,7 +294,8 @@ parts of OctoPrint's REST API it serves, how errors look and how each client is 
 Home Assistant and Cura can also pause, resume and cancel prints, set temperatures, home, jog and
 send G-code through it (with the same guards as the web UI). Give each slicer or app its
 own **application key** (Setup -> OctoPrint apps: scoped, revocable, or paired with one click from
-Cura and Home Assistant) instead of the admin key.
+Cura and Home Assistant) instead of the admin key. Every upload is also kept in the print archive
+(within `PRINT_HISTORY_MAX_ARCHIVE_MB`), where OctoPrint clients list, select, print and delete it.
 
 ![Screenshot of PrusaSlicer](/static/img/setup/prusaslicer-2.png "PrusaSlicer host setup")
 

@@ -78,5 +78,5 @@ def test_an_upload_with_a_file_name_is_sent(client):
 
     resp = _post(client, {"file": (io.BytesIO(b"G28\n"), "part.gcode"), "print": "false"})
 
-    assert resp.status_code == 200
+    assert resp.status_code == 201
     assert sent == ["part.gcode"]
