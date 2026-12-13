@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -92,11 +93,12 @@ def test_quota_keeps_the_archive_of_a_running_print(tmp_path, monkeypatch):
         chunk = b";" + b"x" * (600 * 1024)
         printing = upload(h, "printing.gcode", chunk)
         h.record_start("printing.gcode", task_id="t1", archive_relpath=printing, archive_size=len(chunk))
-        time.sleep(0.01)
-        newer = upload(h, "newer.gcode", chunk)
+        from web.service.history import ArchiveQuotaError
+
+        with pytest.raises(ArchiveQuotaError):  # it could only fit by deleting the running print's
+            upload(h, "newer.gcode", chunk)
         h._prune_locked()
         assert h.archived_file_path(printing)
-        assert h.archived_file_path(newer) is None
     finally:
         h.close()
 
@@ -199,16 +201,103 @@ def test_quota_keeps_the_file_of_a_print_that_is_starting(tmp_path, monkeypatch)
     monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
     h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
     try:
-        chunk = b";" + b"x" * (1200 * 1024)
-        info = h.archive_upload("big.gcode", chunk)
+        info = h.archive_upload("big.gcode", b";" + b"x" * (700 * 1024))
         h.record_upload("big.gcode", print_requested=True, **info)
+        other = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=1)
+        try:
+            theirs = other.archive_upload("theirs.gcode", b";" + b"x" * (300 * 1024))
+            other.record_upload("theirs.gcode", **theirs)
+            time.sleep(0.01)
+            newer = other.archive_upload("newer.gcode", b";" + b"x" * (300 * 1024))
+            other.record_upload("newer.gcode", **newer)
+        finally:
+            other.close()
         h._prune_locked()
-        assert h.archived_file_path(info["archive_relpath"])
+        _settle()
+        assert h.archived_file_path(info["archive_relpath"])  # protected, so the older of theirs went
+        assert h.archived_file_path(newer["archive_relpath"])
+        assert h.archived_file_path(theirs["archive_relpath"]) is None
         # Once that window has passed without a start, the quota applies again.
         stale = (datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)).isoformat()
         with sqlite3.connect(tmp_path / "history.db") as conn:
-            conn.execute("UPDATE archived_uploads SET uploaded_at=?", (stale,))
+            conn.execute(
+                "UPDATE archived_uploads SET uploaded_at=? WHERE archive_relpath=?", (stale, info["archive_relpath"])
+            )
         h._prune_locked()
+        _settle()
+        # Past the window it is the oldest file, the first to go once the quota is short.
+        big = h.archive_upload("big2.gcode", b";" + b"x" * (700 * 1024))
+        h.record_upload("big2.gcode", **big)
+        h._prune_locked()
+        _settle()
         assert h.archived_file_path(info["archive_relpath"]) is None
     finally:
         h.close()
+
+
+def _settle():
+    """Wait for the prunes record_upload()/record_start() start in the background."""
+    for thread in threading.enumerate():
+        if thread.name == "history-prune":
+            thread.join(5)
+
+
+def _archive_bytes(h):
+    _settle()
+    return sum(os.path.getsize(os.path.join(h.archive_dir, n)) for n in os.listdir(h.archive_dir))
+
+
+def test_repeated_print_uploads_cannot_grow_past_the_quota(tmp_path, monkeypatch):
+    """Only the newest print=true upload per printer is kept from the quota (security review)."""
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        chunk = b";" + b"x" * (400 * 1024)
+        for n in range(8):
+            info = h.archive_upload(f"p{n}.gcode", chunk)
+            h.record_upload(f"p{n}.gcode", print_requested=True, **info)
+            h._prune_locked()
+            assert _archive_bytes(h) <= 1024 * 1024
+        assert h.archived_file_path(info["archive_relpath"])  # the newest is still there
+    finally:
+        h.close()
+
+
+def test_a_print_start_ends_the_pending_protection(tmp_path, monkeypatch):
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        info = h.archive_upload("p.gcode", GCODE)
+        h.record_upload("p.gcode", print_requested=True, **info)
+        other = upload(h, "other.gcode")
+        h.record_start("other.gcode", task_id="t1", archive_relpath=other, archive_size=5)
+        with sqlite3.connect(tmp_path / "history.db") as conn:
+            assert conn.execute("SELECT SUM(print_requested) FROM archived_uploads").fetchone()[0] == 0
+    finally:
+        h.close()
+
+
+def test_archive_refuses_a_file_that_cannot_fit(tmp_path, monkeypatch):
+    """What a running or starting print keeps plus the new file over the quota: nothing is written."""
+    from web.service.history import ArchiveQuotaError
+
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    other = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=1)
+    try:
+        chunk = b";" + b"x" * (700 * 1024)
+        info = other.archive_upload("theirs.gcode", chunk)
+        other.record_upload("theirs.gcode", print_requested=True, **info)
+        before = set(os.listdir(h.archive_dir))
+        with pytest.raises(ArchiveQuotaError):
+            h.archive_upload("mine.gcode", chunk)
+        assert set(os.listdir(h.archive_dir)) == before
+        h.archive_upload("small.gcode", GCODE)  # what fits is still archived
+    finally:
+        other.close()
+        h.close()
+
+
+def test_delete_refuses_the_file_of_a_starting_print(history):
+    info = history.archive_upload("p.gcode", GCODE)
+    history.record_upload("p.gcode", print_requested=True, **info)
+    assert history.delete_archived_file(info["archive_relpath"], printer_index=0) == "busy"

@@ -27,8 +27,10 @@ point at that repository. 1.11.2 is the first release of this fork
   New: `POST /api/files/local/<path>` `select` (with `print: true` it prints, as Reprint does),
   `unselect` (other OctoPrint commands 501) and `DELETE /api/files/local/<path>` (409 while the
   file prints). `GET /api/job` shows the selected file while nothing prints. Clearing the print
-  history keeps uploaded files; deleting a file keeps the history entries that printed it. See
-  `documentation/octoprint-api.md`.
+  history keeps uploaded files; deleting a file keeps the history entries that printed it. A file
+  that cannot fit in `PRINT_HISTORY_MAX_ARCHIVE_MB` beside running and starting prints is not
+  archived: an upload without `print` then answers **507** before anything is sent, a print still
+  goes out. See `documentation/octoprint-api.md`.
 - **Job and printer control on the OctoPrint-compatible API** (OctoPrint-RPi T-09.3-01, ADR 0013),
   for Home Assistant, Cura and scripts; every route needs the application-key scope `control` and
   answers 204, or 409 `Printer is not operational` when the printer has been silent for 60 s.

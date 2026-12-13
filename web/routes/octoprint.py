@@ -28,6 +28,7 @@ from web.lib import storage
 from web.lib.service import ServiceUnavailableError
 from web.routes import camera as camera_routes
 from web.routes import printer as printer_routes
+from web.service.history import ArchiveQuotaError
 
 log = logging.getLogger("web")
 bp = Blueprint("octoprint", __name__)
@@ -533,7 +534,7 @@ def app_api_files_local() -> ResponseReturnValue:
     with runtime.app.config["config"].open() as cfg:
         rate_limit_mbps, rate_limit_source = cli.util.resolve_upload_rate_mbps_with_source(cfg)
 
-    transfer_failed = False
+    transfer_failed = archive_full = False
     archive_info = None
     with runtime.app.svc.borrow("filetransfer") as ft:
         try:
@@ -543,6 +544,15 @@ def app_api_files_local() -> ResponseReturnValue:
         except ConnectionError as E:
             log.error(f"Connection error: {E}")
             transfer_failed = True
+        except ArchiveQuotaError as E:
+            log.warning(f"Upload refused: {E}")
+            archive_full = True
+    if archive_full:
+        # Only an upload without print: it exists to be stored, so it is refused before sending.
+        return {
+            "error": "The print archive is full (PRINT_HISTORY_MAX_ARCHIVE_MB): running or starting prints "
+            "keep the space this file needs. Try again after they finish, or raise the quota."
+        }, 507
     if transfer_failed:
         # Answered outside the except block (T-05.2-05): raising there kept the exception in
         # this frame, and its traceback held the upload buffer until the next GC pass.

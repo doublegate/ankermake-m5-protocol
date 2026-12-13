@@ -59,11 +59,13 @@ class FakeFileTransfer:
     def send_bytes(
         self, raw, filename, user_name, rate_limit_mbps=None, start_print=True, printer_index=None, archive_info=None
     ):
+        new_archive = archive_info is None and self.archive
+        if new_archive:  # archived before anything is sent, as the real service does
+            archive_info = self.history.archive_upload(filename, raw)
         if self.fail:
             raise ConnectionError("No pppp connection to printer")
         self.calls.append({"filename": filename, "start_print": start_print, "archive_info": archive_info})
-        if archive_info is None and self.archive:
-            archive_info = self.history.archive_upload(filename, raw)
+        if new_archive:
             self.history.record_upload(filename, **archive_info)
         return archive_info
 
@@ -384,3 +386,16 @@ def test_a_failed_start_keeps_no_copy_of_the_file(env):
         gc.collect()
     assert status == 503
     assert held < size / 4, f"{held / 1e6:.1f} MB still held"
+
+
+def test_upload_only_into_a_full_archive_is_507(env, monkeypatch):
+    from web.service.history import ArchiveQuotaError
+
+    def full(*args, **kwargs):
+        raise ArchiveQuotaError("full")
+
+    monkeypatch.setattr(env.history, "archive_upload", full)
+    resp = upload(env)
+    assert resp.status_code == 507
+    assert "PRINT_HISTORY_MAX_ARCHIVE_MB" in resp.get_json()["error"]
+    assert env.ft.calls == []

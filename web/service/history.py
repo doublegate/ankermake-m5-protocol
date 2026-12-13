@@ -108,6 +108,11 @@ def _is_open(conn):
         return False
 
 
+class ArchiveQuotaError(OSError):
+    """A file cannot be archived: with what running and starting prints keep, it would exceed
+    ``PRINT_HISTORY_MAX_ARCHIVE_MB`` even after the older files were pruned."""
+
+
 class PrintHistory(SqliteStore):
     """Thread-safe SQLite print history store."""
 
@@ -304,6 +309,27 @@ class PrintHistory(SqliteStore):
         reported the start that gives them a history row (the unreferenced sweep's grace)."""
         return (datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=_PENDING_ARCHIVE_GRACE_SECONDS)).isoformat()
 
+    def _check_quota_room(self, size):
+        """Refuse a file that cannot fit beside what pruning may not remove (running prints and
+        other printers' starting ones; this printer's own pending upload is replaced by it)."""
+        if self._max_archive_bytes <= 0:
+            return
+        with self._lock, self._connect() as conn, self._read_snapshot(conn):
+            rows = conn.execute(
+                "SELECT DISTINCT archive_relpath FROM print_history WHERE status = 'started' "
+                "AND archive_relpath IS NOT NULL AND archive_relpath != '' "
+                "UNION SELECT archive_relpath FROM archived_uploads WHERE print_requested = 1 AND uploaded_at >= ? "
+                "AND printer_index IS NOT ?",
+                (self._pending_cutoff(), self._printer_index),
+            ).fetchall()
+        kept = sum(self._archive_bytes(row[0]) for row in rows)
+        if kept + size > self._max_archive_bytes:
+            raise ArchiveQuotaError(
+                errno.ENOSPC,
+                f"Not archiving {size} bytes: running or starting prints keep {kept} bytes of the "
+                f"{self._max_archive_bytes // storage.MB} MB archive quota (PRINT_HISTORY_MAX_ARCHIVE_MB)",
+            )
+
     def _prune_uploads(self, conn):
         """Apply the history's retention and entry limits to the upload rows; returns their files."""
         dropped = []
@@ -431,6 +457,7 @@ class PrintHistory(SqliteStore):
                 f"keeping at least {storage.min_free_bytes()} in reserve (ANKERCTL_MIN_FREE_MB)",
             )
 
+        self._check_quota_room(size)
         safe_name = self._sanitize_archive_filename(filename)
         stored_name = f"{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
         archive_path = os.path.join(archive_dir, stored_name)
@@ -638,6 +665,12 @@ class PrintHistory(SqliteStore):
             return None
 
         with self._lock, self._connect() as conn:
+            # The printer started something: a pending upload's protection ends (its history row,
+            # if it is this file, protects it from here on).
+            conn.execute(
+                "UPDATE archived_uploads SET print_requested=0 WHERE print_requested=1 AND printer_index IS ?",
+                (self._printer_index,),
+            )
             # 1. Reuse existing entry for the same task_id. The printer can emit
             # late duplicate updates for an already-finished job; task_id is the
             # safest stable identity we have for deduplicating those.
@@ -997,6 +1030,10 @@ class PrintHistory(SqliteStore):
         the grace period, until the start's history row protects it.
         """
         with self._lock, self._connect() as conn:
+            # One starting print per printer: a newer upload ends the older one's protection.
+            conn.execute(
+                "UPDATE archived_uploads SET print_requested=0 WHERE printer_index IS ?", (self._printer_index,)
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO archived_uploads "
                 "(archive_relpath, filename, printer_index, archive_size, uploaded_at, print_requested) "
@@ -1033,7 +1070,10 @@ class PrintHistory(SqliteStore):
             if found is None or not self._regular_file_in_archive(relpath):
                 return "missing"
             if conn.execute(
-                "SELECT 1 FROM print_history WHERE archive_relpath=? AND status='started' LIMIT 1", (relpath,)
+                "SELECT 1 FROM print_history WHERE archive_relpath=? AND status='started' "
+                "UNION ALL SELECT 1 FROM archived_uploads WHERE archive_relpath=? AND print_requested=1 "
+                "AND uploaded_at >= ? LIMIT 1",
+                (relpath, relpath, self._pending_cutoff()),
             ).fetchone():
                 return "busy"
             conn.execute(

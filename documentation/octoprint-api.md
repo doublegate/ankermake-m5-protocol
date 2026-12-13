@@ -146,10 +146,13 @@ needs a signed-in session).
 **Every upload is archived** in ankerctl's print archive (`gcode_archive/` beside `history.db`),
 whether it prints or not, so `GET /api/files/local` lists it and it can be selected and printed
 later. The archive's limits apply to these files as to printed ones: `PRINT_HISTORY_MAX_ARCHIVE_MB`
-(the oldest files go first; a running print's file never), `PRINT_HISTORY_RETENTION_DAYS` and
+(the oldest files go first; a running print's file never, nor, for up to an hour until the
+printer reports the start, the newest `print=true` upload of each printer), `PRINT_HISTORY_RETENTION_DAYS` and
 `PRINT_HISTORY_MAX_ENTRIES` (counted separately for uploads), and the free-space floor
 `ANKERCTL_MIN_FREE_MB` (below it the upload is sent without being archived, and is then not
-listed). Clearing the print history keeps uploaded files; deleting a file keeps the history entries
+listed). A file that cannot fit in the quota beside what running and starting prints keep is not
+archived: an upload without `print` is then refused with **507** before anything is sent (it exists
+only to be stored), one with `print=true` still prints, unarchived. Clearing the print history keeps uploaded files; deleting a file keeps the history entries
 that printed it, without their stored G-code (no reprint).
 
 `POST /api/files/local` (multipart, scope `files`; `print=true` also needs `control`):
@@ -193,7 +196,8 @@ the start requested, which can take as long as the upload did; `409` when nothin
 the selected file is no longer in the archive, `503` when the printer cannot be reached.
 
 `DELETE /api/files/local/<path>` (scope `files`) removes the file: `204`, `404` when unknown, `409`
-while it is the file of a running print.
+while it is the file of a running print or of a `print=true` upload the printer has not yet
+reported as started.
 
 ## Job and printer control
 

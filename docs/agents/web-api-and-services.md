@@ -242,7 +242,12 @@ unique, `filename`, `printer_index`, `archive_size`, `uploaded_at`), so an uploa
 is kept and listed. A file is kept while either table references it: the unreferenced sweep,
 `delete_entries()` and `clear()` check both (`_referenced()`); the quota's eviction orders both by
 their latest use (print start or upload); retention and the entry limit apply to upload rows
-separately (`_prune_uploads()`). `list_archived_files()`/`archived_file()` read both,
+separately (`_prune_uploads()`). Rows sent with `print=true` carry `print_requested`: the newest one
+per printer counts as active for an hour (the sweep's grace) until `record_start()` clears it, and
+a newer upload of that printer clears it too, so repeated print uploads cannot grow the archive.
+`archive_upload()` raises `ArchiveQuotaError` when the file cannot fit beside what running and
+other printers' starting prints keep; `send_bytes()` then refuses an upload-only (507 on
+`POST /api/files/local`) and prints a `print=true` upload unarchived. `list_archived_files()`/`archived_file()` read both,
 `delete_archived_file()` is OctoPrint's DELETE (`deleted`, `missing`, `busy` for a running
 print's file). The OctoPrint layer's file selection is in memory, per printer
 (`web.octoprint.select_file()`/`selected_file()`/`clear_selection()`).

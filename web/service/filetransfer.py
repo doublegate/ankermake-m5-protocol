@@ -13,6 +13,7 @@ from web import runtime
 
 from ..lib.service import Service
 from ..notifications import AppriseNotifier, format_bytes
+from .history import ArchiveQuotaError
 from .pppp import reserve_session
 
 if TYPE_CHECKING:
@@ -130,7 +131,7 @@ class FileTransferService(Service):
         upload_name = fui.name
         new_archive = archive_info is None
         if new_archive:
-            archive_info = _archive_upload(upload_name, data, printer_index)
+            archive_info = _archive_upload(upload_name, data, printer_index, start_print_flag)
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
@@ -258,13 +259,23 @@ def _upload_user_id() -> str:
     return "-"
 
 
-def _archive_upload(upload_name: str, data: bytes | bytearray, printer_index: int | None) -> dict[str, Any] | None:
-    """Archive an uploaded G-code (printed or not) in the print archive, best effort."""
+def _archive_upload(
+    upload_name: str, data: bytes | bytearray, printer_index: int | None, start_print: bool = True
+) -> dict[str, Any] | None:
+    """Archive an uploaded G-code (printed or not) in the print archive, best effort.
+
+    A file the archive quota cannot hold is refused before anything is sent when it is only
+    stored (ArchiveQuotaError, the upload route answers 507); a print still goes out, unarchived.
+    """
     try:
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
             if history and hasattr(history, "archive_upload"):
                 return history.archive_upload(upload_name, data)
+    except ArchiveQuotaError as e:
+        if not start_print:
+            raise
+        log.warning(f"Printing without archiving the upload: {e}")
     except Exception as e:
         log.warning(f"Could not archive uploaded GCode locally: {e}")
     return None
