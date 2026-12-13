@@ -98,12 +98,43 @@ def _wait(url, proc, limit=60.0):
     raise RuntimeError(f"no answer from {url}")
 
 
-def _tree(pid):
-    pids = [pid]
+def _ppid_from_stat(stat: bytes) -> int:
+    """The parent PID from a raw ``/proc/<n>/stat`` line.
+
+    The command name in parentheses may hold spaces, ``)`` or bytes that are not UTF-8, so the
+    line is split after its last ``)`` as bytes; the fields after it start with the state.
+    """
+    return int(stat.rsplit(b")", 1)[1].split()[1])
+
+
+def _children_from_stat(pid):
+    """Child PIDs found by scanning every ``/proc/<n>/stat`` for the parent PID."""
+    kids = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_bytes()
+        except OSError:
+            continue
+        if _ppid_from_stat(stat) == pid:
+            kids.append(int(entry.name))
+    return kids
+
+
+def _children(pid):
+    # /proc/<pid>/task/<pid>/children needs CONFIG_PROC_CHILDREN, which the Raspberry Pi OS
+    # kernel lacks; without the fallback only gunicorn's master was measured there.
     children = Path(f"/proc/{pid}/task/{pid}/children")
     if children.exists():
-        for child in children.read_text().split():
-            pids.extend(_tree(int(child)))
+        return [int(child) for child in children.read_text().split()]
+    return _children_from_stat(pid)
+
+
+def _tree(pid):
+    pids = [pid]
+    for child in _children(pid):
+        pids.extend(_tree(child))
     return pids
 
 
