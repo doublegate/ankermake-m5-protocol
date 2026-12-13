@@ -19,7 +19,7 @@ import secrets
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -339,7 +339,9 @@ class Pairing:
                 del self._pending[app_token]
                 return None if req.denied else req
             req.last_poll = now
-            return req
+            # A snapshot: an approval that lands after this lock is released must not turn this
+            # poll into a delivery (the next poll consumes the approved request exactly once).
+            return replace(req)
 
     def decide(self, user_token: str, approve: bool, scopes: Any, by_address: str | None) -> PendingRequest:
         chosen = normalize_scopes(scopes) if approve else None

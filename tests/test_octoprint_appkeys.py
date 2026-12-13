@@ -469,3 +469,17 @@ def test_the_request_body_cap_holds_without_a_content_length(client):
 def test_a_closed_window_refuses_before_reading_the_body(client):
     resp = client.post("/plugin/appkeys/request", data="not json", content_type="application/json")
     assert resp.status_code == 403
+
+
+def test_a_poll_racing_an_approval_issues_no_second_key(clock):
+    """poll() hands out a snapshot: an approval landing after it must not turn that poll into a
+    delivery, or the next poll would deliver a second key."""
+    pairing = web.appkeys.Pairing(clock=clock)
+    pairing.open("192.0.2.1")
+    req = pairing.request("Cura", None, "192.0.2.2", "ua")
+    polled = pairing.poll(req.app_token)
+    pairing.decide(req.user_token, True, ["read"], "192.0.2.1")
+    assert polled.scopes is None  # still pending as far as that poll is concerned
+    delivered = pairing.poll(req.app_token)
+    assert delivered is not None and delivered.scopes == ("read",)
+    assert pairing.poll(req.app_token) is None
