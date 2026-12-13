@@ -113,3 +113,19 @@ def test_starting_an_archived_file_marks_it_pending(svc):
     first = svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=False, printer_index=0)
     svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=True, printer_index=0, archive_info=first)
     assert svc.history.delete_archived_file(first["archive_relpath"], printer_index=0) == "busy"
+
+
+@pytest.mark.parametrize("fail_in", ["open", "send"])
+def test_a_start_that_never_reached_the_printer_is_not_pending(svc, monkeypatch, fail_in):
+    first = svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=False, printer_index=0)
+    if fail_in == "open":
+
+        def offline(*args, **kwargs):
+            raise OSError("printer offline")
+
+        monkeypatch.setattr("web.service.filetransfer.cli.pppp.pppp_open", offline)
+    else:
+        svc.service.fail = True
+    with pytest.raises(ConnectionError):
+        svc.service.send_bytes(GCODE, "cube.gcode", "t", start_print=True, printer_index=0, archive_info=first)
+    assert svc.history.delete_archived_file(first["archive_relpath"], printer_index=0) == "deleted"

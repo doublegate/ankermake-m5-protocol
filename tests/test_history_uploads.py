@@ -346,3 +346,21 @@ def test_starting_an_archived_file_protects_it(tmp_path, monkeypatch):
     finally:
         other.close()
         h.close()
+
+
+def test_retention_keeps_a_pending_print(tmp_path, monkeypatch):
+    monkeypatch.setenv("PRINT_HISTORY_RETENTION_DAYS", "1")
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        old = upload(h, "old.gcode")
+        stale = (datetime.now(UTC).replace(tzinfo=None) - timedelta(days=3)).isoformat()
+        with sqlite3.connect(tmp_path / "history.db") as conn:
+            conn.execute("UPDATE archived_uploads SET uploaded_at=?", (stale,))
+        h.mark_print_requested(old, "old.gcode", len(GCODE))
+        h._prune_locked()
+        _settle()
+        assert h.archived_file_path(old)
+        h.clear_print_requested(old)
+        assert h.delete_archived_file(old, printer_index=0) == "deleted"
+    finally:
+        h.close()

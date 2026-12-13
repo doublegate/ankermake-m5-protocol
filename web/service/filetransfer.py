@@ -132,8 +132,12 @@ class FileTransferService(Service):
         new_archive = archive_info is None
         if new_archive:
             archive_info = _archive_upload(upload_name, data, printer_index, start_print_flag)
-        elif start_print_flag and archive_info:
-            _mark_print_requested(printer_index, upload_name, archive_info)
+        # A print of a file already archived: protected from now on; unmarked again if the start
+        # request never reaches the printer.
+        marked = bool(not new_archive and start_print_flag and archive_info)
+        if marked:
+            _mark_print_requested(printer_index, upload_name, archive_info, True)
+        start_sent = False
         self._notify_upload({"status": "start", "name": upload_name, "size": fui.size, "start_print": start_print_flag})
         if rate_limit_mbps:
             log.info(f"Using upload rate limit: {rate_limit_mbps} Mbps")
@@ -171,6 +175,8 @@ class FileTransferService(Service):
                 self._notify_upload(
                     {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
                 )
+                if marked:
+                    _mark_print_requested(printer_index, upload_name, archive_info, False)
                 raise ConnectionError(f"No pppp connection to printer: {e}") from e
             try:
                 cli.pppp.pppp_send_file(
@@ -183,12 +189,15 @@ class FileTransferService(Service):
                 )
                 if start_print:
                     log.info("File upload complete. Requesting print start of job.")
+                    start_sent = True
                     api.aabb_request(b"", frametype=FileTransfer.END, timeout=15.0)
                     _mark_print_pending(printer_index, upload_name, archive_info)
                 else:
                     log.info("File upload complete (upload-only)")
             except Exception as e:
                 log.error(f"Could not send print job: {e}")
+                if marked and not start_sent:
+                    _mark_print_requested(printer_index, upload_name, archive_info, False)
                 self._notify_upload(
                     {"status": "error", "name": upload_name, "error": str(e), "start_print": start_print_flag}
                 )
@@ -296,16 +305,21 @@ def _record_upload(
         log.warning(f"Could not list the uploaded GCode among the archived files: {e}")
 
 
-def _mark_print_requested(printer_index: int | None, upload_name: str, archive_info: dict[str, Any]) -> None:
-    """Protect an archived file that is printed again until its start is reported, best effort."""
-    relpath = archive_info.get("archive_relpath")
-    if not relpath:
+def _mark_print_requested(
+    printer_index: int | None, upload_name: str, archive_info: dict[str, Any] | None, requested: bool
+) -> None:
+    """Protect an archived file that is printed again until its start is reported (``requested``),
+    or drop that protection when the start request never reached the printer; best effort."""
+    relpath = (archive_info or {}).get("archive_relpath")
+    if not relpath or archive_info is None:
         return
     try:
         with runtime.borrow_mqtt(printer_index) as mqtt:
             history = getattr(mqtt, "history", None)
-            if history and hasattr(history, "mark_print_requested"):
+            if requested and history and hasattr(history, "mark_print_requested"):
                 history.mark_print_requested(relpath, upload_name, archive_info.get("archive_size"))
+            elif not requested and history and hasattr(history, "clear_print_requested"):
+                history.clear_print_requested(relpath)
     except Exception as e:
         log.warning(f"Could not protect the archived GCode being printed: {e}")
 

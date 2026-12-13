@@ -344,10 +344,14 @@ class PrintHistory(SqliteStore):
             dropped += [
                 row[0]
                 for row in conn.execute(
-                    "SELECT archive_relpath FROM archived_uploads WHERE uploaded_at < ?", (cutoff,)
+                    f"SELECT archive_relpath FROM archived_uploads WHERE uploaded_at < ? AND NOT ({_PENDING})",  # noqa: S608 -- fixed SQL fragments; values are bound
+                    (cutoff, self._pending_cutoff()),
                 ).fetchall()
             ]
-            conn.execute("DELETE FROM archived_uploads WHERE uploaded_at < ?", (cutoff,))
+            conn.execute(
+                f"DELETE FROM archived_uploads WHERE uploaded_at < ? AND NOT ({_PENDING})",  # noqa: S608 -- fixed SQL fragments; values are bound
+                (cutoff, self._pending_cutoff()),
+            )
         if self._max_entries > 0:
             excess = conn.execute(
                 f"SELECT archive_relpath FROM archived_uploads WHERE NOT ({_PENDING}) "  # noqa: S608 -- fixed SQL fragments; values are bound
@@ -1077,6 +1081,13 @@ class PrintHistory(SqliteStore):
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (archive_relpath, filename or archive_relpath, self._printer_index, archive_size, now, now),
                 )
+
+    def clear_print_requested(self, archive_relpath: str) -> None:
+        """The requested print never reached the printer: the file is an ordinary archive again."""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE archived_uploads SET print_requested_at=NULL WHERE archive_relpath=?", (archive_relpath,)
+            )
 
     def delete_archived_file(self, relpath: str, printer_index: int | None = None) -> str:
         """Remove one archived file (OctoPrint's DELETE): ``deleted``, ``missing`` or ``busy``.
