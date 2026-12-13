@@ -171,10 +171,10 @@ def app_api_octoprint_files() -> ResponseReturnValue:
         path = history.archived_file_path(item["relpath"])
         estimate = web.octoprint.estimated_print_time(path) if path else None
         files.append(web.octoprint.file_entry(item, *_file_refs(item["relpath"]), estimate))
-    used = sum(int(item.get("size") or 0) for item in items)
-    free, total = web.octoprint.storage_space(
-        getattr(history, "archive_dir", None), storage.archive_quota_bytes(), used
-    )
+    # The quota covers the whole archive (every printer's files and thumbnails), as its eviction does.
+    archive_dir = getattr(history, "archive_dir", None)
+    used = storage.tree_size(archive_dir) if archive_dir else 0
+    free, total = web.octoprint.storage_space(archive_dir, storage.archive_quota_bytes(), used)
     return {"files": files, "free": free, "total": total}
 
 

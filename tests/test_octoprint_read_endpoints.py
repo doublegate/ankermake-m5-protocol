@@ -1,6 +1,7 @@
 """Read endpoints of the OctoPrint-compatible API (T-09.2-01, T-09.2-02, T-09.2-07; ADR 0013)."""
 
 import json
+import os
 import time
 import uuid
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import web
 import web.appkeys
 import web.auth
 import web.octoprint
+from web.lib import storage
 from web.routes import camera as camera_routes
 
 ADMIN_KEY = "admin-key-0123456789abcdef0123456789"
@@ -343,6 +345,18 @@ def test_the_archive_quota_is_free_and_total(env, archive, monkeypatch):
     body = get(env, "/api/files/local").get_json()
     assert body["total"] == 1024 * 1024
     assert body["free"] == 1024 * 1024 - archive[1]["archive_size"]
+
+
+def test_quota_free_space_counts_the_whole_shared_archive(env, archive, monkeypatch):
+    """The quota covers every printer's files and thumbnails, not only the ones listed."""
+    history, info = archive
+    other = os.path.join(history.archive_dir, "other-printers-file.gcode")
+    with open(other, "wb") as fh:
+        fh.write(b"x" * 300_000)
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    body = get(env, "/api/files/local").get_json()
+    assert body["free"] == 1024 * 1024 - storage.tree_size(history.archive_dir)
+    assert body["free"] <= 1024 * 1024 - 300_000 - info["archive_size"]
 
 
 def test_one_file_and_its_download(env, archive):
