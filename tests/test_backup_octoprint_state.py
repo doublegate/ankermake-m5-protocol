@@ -317,3 +317,20 @@ def test_a_key_use_during_the_restore_cannot_write_the_old_keys_back(tmp_path, m
         stored = json.loads((env.root / KEYS).read_text())["keys"]
         assert [rec["name"] for rec in stored] == ["Kept"]
         assert env.client.get("/api/currentuser", headers={"X-Api-Key": revoked}).status_code == 403
+
+
+def test_a_key_created_during_a_reload_uses_the_new_secret(tmp_path):
+    """Codex review: create() hashed outside the lock, so a key made while a restore held the store
+    could carry the old secret's hash and fail at once."""
+    import threading
+
+    (tmp_path / SECRET).write_text("n" * 43)
+    store = web.appkeys.AppKeyStore(tmp_path / KEYS, "o" * 43)
+    made = {}
+    with store.held():
+        worker = threading.Thread(target=lambda: made.update(key=store.create("App", ["read"], "manual")[1]))
+        worker.start()
+        worker.join(0.3)
+        store.reload(tmp_path / SECRET)
+    worker.join(5)
+    assert store.lookup(made["key"]) is not None

@@ -152,15 +152,17 @@ class AppKeyStore:
             "id": secrets.token_hex(4),
             "name": name,
             "scopes": list(chosen),
-            "hash": self._hash(key),
             "created": int(time.time()),
             "source": source,
             "last_used": None,
             "last_address": None,
         }
+        # Hashed under the lock, with the secret in force when the record is stored (a restore
+        # may reload() a new secret in between).
         with self._lock:
             if len(self._records) >= MAX_KEYS:
                 raise AppKeyError(f"at most {MAX_KEYS} application keys; revoke one first")
+            record["hash"] = self._hash(key)
             self._records.append(record)
             self._save()
         log.info(f"OctoPrint application key {record['id']} created for {name!r} ({source}), scopes {list(chosen)}")
@@ -186,9 +188,9 @@ class AppKeyStore:
         """The record of ``key``, or None. Every stored hash is compared in constant time."""
         if not key:
             return None
-        supplied = self._hash(key)
         found = None
         with self._lock:
+            supplied = self._hash(key)
             for rec in self._records:
                 if hmac.compare_digest(rec["hash"], supplied):
                     found = rec
@@ -204,10 +206,9 @@ class AppKeyStore:
             return None
         found = None
         with self._lock:
-            records = [dict(rec) for rec in self._records]
-        for rec in records:
-            if hmac.compare_digest(self.webcam_token(rec), token):
-                found = rec
+            for rec in self._records:
+                if hmac.compare_digest(self.webcam_token(rec), token):
+                    found = dict(rec)
         return found
 
     def touch(self, key_id: str, address: str | None) -> None:
