@@ -27,7 +27,8 @@ printer ──DNS: make-mqtt[-eu].ankermake.com = this host──► Mosquitto :
   `pppp lan-search`) sends to `255.255.255.255`, which Linux sends out of the default-route
   interface only, and, on Linux, also to the directed broadcast address of every interface that
   is up and broadcast-capable (loopback and point-to-point links such as Tailscale excluded), so
-  it reaches a printer on a Pi-hosted access point too. Where the search still cannot reach the
+  it reaches a printer on a Pi-hosted access point too. Interface names are read from
+  `/sys/class/net`, which works inside the packaged unit's `RestrictAddressFamilies` sandbox. Where the search still cannot reach the
   printer (another platform, a routed network, a firewall), set its IP by hand: **Setup ->
   Refresh Printer IP -> Save IP** (or `config manual --ip`), then **Reload Services**.
 - **TLS:** the broker presents a certificate from a local CA that names Anker's MQTT hosts (for
