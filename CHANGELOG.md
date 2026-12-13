@@ -13,46 +13,77 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-13
+
+**1.18.0, the local MQTT broker release** (OctoPrint-RPi phase 8). The printer and ankerctl
+normally meet on Anker's cloud MQTT broker; this release lets them meet on a broker you run
+instead, so the cloud is out of the MQTT path. **It is opt-in: without the new settings nothing
+changes, and Anker's cloud broker stays the default.**
+
+- **An opt-in local broker** (`ANKERCTL_MQTT_BROKER=local`): ankerctl verifies the broker
+  against a CA you name, host name included, signs in with its own broker account and needs no
+  Anker account for MQTT. The offline Mosquitto stack is hardened to match (TLS 1.2+, no
+  anonymous clients, a per-printer ACL), and a probe tool checks what a printer's firmware
+  presents to a local broker.
+- **Made for a printer on its own access point.** The reference deployment
+  ([OctoPrint-RPi](https://doublegate.github.io/OctoPrint-RPi/operations/local-mqtt-broker.html))
+  runs an access point just for the printer on the Pi's spare Wi-Fi interface, with DNS that
+  overrides only Anker's MQTT names, a TCP 8789 redirect, a time server and Mosquitto. ankerctl's
+  LAN search now reaches a printer on such a second network, and Setup can take a printer's IP
+  address by hand.
+- **Verified on hardware** (M5, firmware V8111, 2026-12-12): on the reference Pi, with the
+  printer on, the printer joined the access point through the Anker app and accepted the local
+  CA's certificate; live status and controls, camera (PPPP), light, uploads and the LAN search
+  over the access point work on the local broker; after a printer power cycle it was back on the local broker in about
+  40 s, and everything came back after a Pi reboot. **Not yet done:** a print on the local
+  broker and a 24-hour soak; both follow on v1.19.0 final (maintainer decision, 2026-12-13).
+- **Joining the printer through the Anker app may rotate its MQTT key.** ankerctl then logs
+  `Padding is incorrect`: fetch the configuration again in Setup, and refresh the key backup
+  (`config export --encrypt`).
+
+What a user of the cloud broker notices: the Home tab's Live Console starts collapsed, Setup ->
+Printer shows a broker card and lays its cards out in two columns, the LAN search also finds
+printers on other local networks, and `GET /api/health/details` gains `mqtt_broker` and a
+per-printer `online` flag. Users of the offline Docker stack must renew certificates and create
+broker accounts (see Changed).
+
 ### Added
 
-- **An opt-in local MQTT broker** (OctoPrint-RPi phase 8, T-08.3-01). `ANKERCTL_MQTT_BROKER=local`
-  connects ankerctl to a broker you run instead of Anker's cloud broker; `cloud` (the default)
-  leaves the cloud path exactly as it was. The local broker's certificate is verified against a
-  CA you name (`ANKERCTL_MQTT_LOCAL_CA_CERT`, falling back to `--mqtt-ca-cert`), host name
-  included, never against the bundled Anker certificate and never skipped by `-k` (OPS-22,
-  T-08.2-03); the host is pinned to loopback unless `ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE=true`
-  (FORK-03, T-08.2-02); ankerctl signs in with its own broker account
-  (`ANKERCTL_MQTT_LOCAL_USERNAME`, `ANKERCTL_MQTT_LOCAL_PASSWORD_FILE`), not the Anker
-  credentials, and needs no Anker account for MQTT. On connect it logs the broker's certificate
-  and warns 30 days before it expires. Verified with an M5 on firmware V8111 (2026-12-12): the
-  printer accepts the local CA's certificate, and status, controls, camera, light and uploads
-  work on the local broker, also after a printer power cycle and a host reboot. See
-  `documentation/local-mqtt-broker.md`.
+- **An opt-in local MQTT broker** (T-08.3-01; [#102]). `ANKERCTL_MQTT_BROKER=local` connects
+  ankerctl to a broker you run instead of Anker's cloud broker; `cloud` (the default) leaves the
+  cloud path exactly as it was. The local broker's certificate is verified against a CA you name
+  (`ANKERCTL_MQTT_LOCAL_CA_CERT`, falling back to `--mqtt-ca-cert`), host name included, never
+  against the bundled Anker certificate and never skipped by `-k` (OPS-22, T-08.2-03); the host
+  is pinned to loopback unless `ANKERCTL_MQTT_LOCAL_ALLOW_REMOTE=true` (FORK-03, T-08.2-02);
+  ankerctl signs in with its own broker account (`ANKERCTL_MQTT_LOCAL_USERNAME`,
+  `ANKERCTL_MQTT_LOCAL_PASSWORD_FILE`), not the Anker credentials, and needs no Anker account
+  for MQTT. On connect it logs the broker's certificate and warns 30 days before it expires.
+  See `documentation/local-mqtt-broker.md`.
 - **Setup -> Printer -> Printer MQTT Broker** shows the broker in use, whether ankerctl is
   connected (or which setting is missing) and whether the printer is talking to it;
-  `GET /api/health/details` gains `mqtt_broker` and a per-printer `online` flag.
-- `scripts/mqtt_broker_tool.py`: `passwd` adds broker accounts to a Mosquitto password file
-  (passwords generated into 0600 files, never printed); `acl` writes the per-printer ACL;
-  `probe` reports what a connecting printer presents (TLS handshake result, server name, TLS
-  version, MQTT CONNECT fields), to check a printer's firmware against a local broker, and can
-  store the printer's account: only the expected one (`--printer-sn`/`--expect-user`), never
-  `ankerctl` or `healthcheck`, an existing entry only with `--replace`, on an explicit `--bind`
-  address, optionally from `--allow-ip` only.
+  `GET /api/health/details` gains `mqtt_broker` and a per-printer `online` flag ([#102]).
+- `scripts/mqtt_broker_tool.py` ([#102], [#108]): `passwd` adds broker accounts to a Mosquitto
+  password file (passwords generated into 0600 files, never printed); `acl` writes the
+  per-printer ACL; `probe` reports what a connecting printer presents (TLS handshake result,
+  server name, TLS version, MQTT CONNECT fields), to check a printer's firmware against a local
+  broker, and can store the printer's account: only the expected one
+  (`--printer-sn`/`--expect-user`), never `ankerctl` or `healthcheck`, an existing entry only
+  with `--replace`, on an explicit `--bind` address, optionally from `--allow-ip` only.
 - `offline/setup-users.sh` creates the offline stack's `ankerctl` and `healthcheck` accounts and
-  the per-printer ACL.
-- **Setup -> Refresh Printer IP** can save the active printer's IPv4 address by hand (`POST
-  /api/printers/ip`, JSON `{"ip_addr": "..."}`), for a printer the LAN search cannot reach. The
-  address is validated server-side (IPv4 only, no host names, IPv6, loopback, multicast or
-  broadcast addresses) and saved through the same path as the search; authenticated and
-  same-origin checked like the other Setup routes. Reload Services afterwards, as after a search.
+  the per-printer ACL ([#108]).
+- **Setup -> Refresh Printer IP** can save the active printer's IPv4 address by hand
+  (`POST /api/printers/ip`, JSON `{"ip_addr": "..."}`), for a printer the LAN search cannot
+  reach. The address is validated server-side (IPv4 only, no host names, IPv6, loopback,
+  multicast or broadcast addresses) and saved through the same path as the search;
+  authenticated and same-origin checked like the other Setup routes. Reload Services
+  afterwards, as after a search ([#109]).
 
 ### Changed
 
-- The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
-  is current when opened.
-- **The offline Mosquitto stack is hardened** (OPS-19, T-08.2-09): TLS 1.2 or later only, no
-  anonymous clients (accounts from a password file, including one for the printer made with the
-  probe), connection notices logged to stdout only (no unrotated log file).
+- **The offline Mosquitto stack is hardened** (OPS-19, T-08.2-09; [#102], [#108]): TLS 1.2 or
+  later only, no anonymous clients (accounts from a password file, including one for the
+  printer made with the probe), connection notices logged to stdout only (no unrotated log
+  file).
   - **Each printer is kept to its own topics.** `offline/setup-users.sh` writes
     `offline/mosquitto/config/acl.generated` from the printer accounts in the password file
     (`scripts/mqtt_broker_tool.py acl`): each `eufy_fdm_<serial>` account may use only its own
@@ -72,43 +103,54 @@ point at that repository. 1.11.2 is the first release of this fork
   - The compose health check verifies the certificate and host name and signs in (FORK-03), and
     ankerctl runs there in local mode with only the CA certificate mounted.
   - **Upgrading the offline stack:** run `offline/setup-certs.sh --renew`, the printer probe
-    (documentation/local-mqtt-broker.md), then `bash offline/setup-users.sh` (after the
+    (`documentation/local-mqtt-broker.md`), then `bash offline/setup-users.sh` (after the
     printer's account exists), and recreate the stack
     (`docker compose -f docker-compose_offline.yaml up -d`).
+- The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
+  is current when opened ([#103]).
 - **Setup -> Printer lays its cards out in two independent columns** (Reload Services, Upload
   Speed, Hotend | Printer MQTT Broker, Refresh Printer IP) with the settings snapshot full width
   below; narrow screens show one column in that order. In rows of two, a row was as tall as its
-  taller card, so the grown "Refresh Printer IP" left a large gap under "Upload Speed" and pushed
-  "Hotend" down.
-- **Documentation:** `documentation/local-mqtt-broker.md` now reads end to end with the results
-  of the 2026-12-12 printer sessions (firmware V8111): the printer needs internet to finish its
-  Wi-Fi setup in the Anker app, falls back to Anker's broker by IP (so TCP 8789 is redirected as
-  well as the names), and may get a new MQTT key when it joins through the app (`Padding is
-  incorrect` in the log: fetch the configuration again, then refresh the key backup with
-  `config export --encrypt`); day-to-day behaviour (the watchdog's "No messages for 90 s" lines
-  while the printer is off, back on the broker about 40 s after a power cycle, a host reboot);
-  a troubleshooting table; the reference deployment on OctoPrint-RPi. README,
-  `documentation/offline-feasibility.md` (the firmware TLS question answered),
-  `docs/agents/` (`mqtt_broker` and `online` in the monitoring reference, the printer-address
-  routes, feature notes) and the AGENTS.md module map (`cli/broker.py`,
-  `libflagship/lanbroadcast.py`) follow. ADR 0001 records the Pi 3B web-server numbers.
+  taller card, so the grown "Refresh Printer IP" left a large gap under "Upload Speed" and
+  pushed "Hotend" down ([#110]).
+- **Documentation** ([#107], [#113]): `documentation/local-mqtt-broker.md` reads end to end with
+  the results of the 2026-12-12 printer sessions (firmware V8111): the printer needs internet to
+  finish its Wi-Fi setup in the Anker app, falls back to Anker's broker by IP (so TCP 8789 is
+  redirected as well as the names), and may get a new MQTT key when it joins through the app
+  (`Padding is incorrect` in the log: fetch the configuration again, then refresh the key backup
+  with `config export --encrypt`); day-to-day behaviour (the watchdog's "No messages for 90 s"
+  lines while the printer is off, back on the broker about 40 s after a power cycle, a host
+  reboot); a troubleshooting table; the reference deployment on OctoPrint-RPi. README,
+  `documentation/offline-feasibility.md` (the firmware TLS question answered), `docs/agents/`
+  (`mqtt_broker` and `online` in the monitoring reference, the printer-address routes, feature
+  notes) and the AGENTS.md module map (`cli/broker.py`, `libflagship/lanbroadcast.py`) follow.
+  ADR 0001 records the Pi 3B web-server numbers.
 
 ### Fixed
 
 - **The LAN search misses printers on a second network** (`pppp lan-search`, Setup's "Find
-  Printer on LAN", and the reconnect fallback). It only sent to `255.255.255.255`, which Linux
-  sends out of the default-route interface alone, so a printer on another network of a
-  multi-homed host (for example a Pi-hosted access point on wlan0 while the default route is
-  eth0) never answered. On Linux the search now also goes to the directed broadcast address of
-  every interface that is up, running and broadcast-capable (loopback and point-to-point links
-  such as Tailscale excluded, at most 16), read with the standard library (`SIOCGIFFLAGS`,
-  `SIOCGIFBRDADDR` on an `AF_INET` socket). Interface names come from `/sys/class/net`
-  (validated with the kernel's interface-name rules), so this works inside the packaged systemd
-  service too: `socket.if_nameindex()`, used only when sysfs is unavailable, is implemented by
-  glibc with a netlink socket, which the unit's `RestrictAddressFamilies=AF_INET AF_INET6
-  AF_UNIX` refuses (`EAFNOSUPPORT`). The unit's address families are unchanged; a fallback is
-  logged once at debug level. Other platforms keep `255.255.255.255` alone. Retries now
-  broadcast again instead of going to the printer that answered the first attempt.
+  Printer on LAN", and the reconnect fallback; [#109], [#110]). It only sent to
+  `255.255.255.255`, which Linux sends out of the default-route interface alone, so a printer on
+  another network of a multi-homed host (for example a Pi-hosted access point on wlan0 while the
+  default route is eth0) never answered. On Linux the search now also goes to the directed
+  broadcast address of every interface that is up, running and broadcast-capable (loopback and
+  point-to-point links such as Tailscale excluded, at most 16), read with the standard library
+  (`SIOCGIFFLAGS`, `SIOCGIFBRDADDR` on an `AF_INET` socket). Interface names come from
+  `/sys/class/net` (validated with the kernel's interface-name rules), so this works inside the
+  packaged systemd service too: `socket.if_nameindex()`, used only when sysfs is unavailable, is
+  implemented by glibc with a netlink socket, which the unit's `RestrictAddressFamilies=AF_INET
+  AF_INET6 AF_UNIX` refuses (`EAFNOSUPPORT`). The unit's address families are unchanged; a
+  fallback is logged once at debug level. Other platforms keep `255.255.255.255` alone. Retries
+  now broadcast again instead of going to the printer that answered the first attempt.
+
+### Security
+
+- The local broker never falls back to the bundled Anker certificate or to `-k`: its
+  certificate is checked against the CA you configure, host name included (OPS-22), its host is
+  loopback-only unless explicitly allowed (FORK-03), and ankerctl uses its own broker account
+  instead of Anker credentials (see Added; [#102]).
+- The offline Mosquitto stack refuses anonymous clients and TLS below 1.2, keeps each printer to
+  its own topics, and holds its account files 0600 (OPS-19; see Changed; [#102], [#108]).
 
 ### Changed (internal)
 
@@ -116,8 +158,23 @@ point at that repository. 1.11.2 is the first release of this fork
   threads do: the Apprise snapshot test records only its own `time.sleep` calls (the patch is
   process-wide, and threads left by earlier tests sleep too), and the MQTT reconnect test checks
   that each socket pair's sockets are gone by inode instead of counting every descriptor in the
-  process.
-- `benchmarks/bench_web_server.py` measures the whole process tree on kernels without `/proc/<pid>/task/<pid>/children` (CONFIG_PROC_CHILDREN; the Raspberry Pi OS kernel lacks it). On the Pi it counted only gunicorn's master: 1 process and 19 MiB PSS instead of 2 and 37 MiB.
+  process ([#106]).
+- `benchmarks/bench_web_server.py` measures the whole process tree on kernels without
+  `/proc/<pid>/task/<pid>/children` (CONFIG_PROC_CHILDREN; the Raspberry Pi OS kernel lacks it).
+  On the Pi it counted only gunicorn's master: 1 process and 19 MiB PSS instead of 2 and
+  37 MiB ([#105]).
+- Version 1.18.0 in `pyproject.toml`, `cli/version.py` and the Home Assistant app
+  (`config.yaml`, the Dockerfile's `BUILD_FROM` and `BUILD_VERSION`).
+
+[#102]: https://github.com/doublegate/ankermake-m5-protocol/pull/102
+[#103]: https://github.com/doublegate/ankermake-m5-protocol/pull/103
+[#105]: https://github.com/doublegate/ankermake-m5-protocol/pull/105
+[#106]: https://github.com/doublegate/ankermake-m5-protocol/pull/106
+[#107]: https://github.com/doublegate/ankermake-m5-protocol/pull/107
+[#108]: https://github.com/doublegate/ankermake-m5-protocol/pull/108
+[#109]: https://github.com/doublegate/ankermake-m5-protocol/pull/109
+[#110]: https://github.com/doublegate/ankermake-m5-protocol/pull/110
+[#113]: https://github.com/doublegate/ankermake-m5-protocol/pull/113
 
 ## [1.17.0] - 2026-12-12
 
