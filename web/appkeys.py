@@ -336,7 +336,7 @@ class Pairing:
             now = self._clock()
             self._expire(now)
             if not self._open_until:
-                raise PairingError(403, "Pairing is not open. Open it in ankerctl: Setup -> OctoPrint apps.")
+                raise PairingError(403, "Pairing is not open. Open it in ankerctl: Setup -> OctoPrint Apps.")
             last = self._last_request_by_address.get(address or "?")
             if last is not None and now - last < REQUEST_INTERVAL_SEC:
                 raise PairingError(429, "Too many pairing requests", retry_after=int(REQUEST_INTERVAL_SEC))

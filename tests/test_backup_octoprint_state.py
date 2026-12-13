@@ -267,7 +267,7 @@ def test_restored_keys_are_listed_in_the_log_and_summary(root, target, caplog):
     assert summary["app_keys"] == [{"id": record["id"], "name": "Cura"}]
     assert "Restored 1 OctoPrint application key" in summary["app_keys_notice"]
     assert f"{record['id']} (Cura)" in summary["app_keys_notice"]
-    assert "Setup -> OctoPrint apps" in summary["app_keys_notice"]
+    assert "Setup -> OctoPrint Apps" in summary["app_keys_notice"]
     assert summary["app_keys_notice"] in caplog.text
     assert record["hash"] not in caplog.text and "s" * 43 not in caplog.text
 

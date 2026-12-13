@@ -13,6 +13,11 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ## [Unreleased]
 
+### Changed
+
+- The Setup tab's last section is labelled **OctoPrint Apps** (was "OctoPrint apps"), and the
+  messages that point to it say so too.
+
 ## [1.19.0-rc.1] - 2026-12-13
 
 First release candidate of 1.19.0, the OctoPrint-compatible API (OctoPrint-RPi phase 9, part A).

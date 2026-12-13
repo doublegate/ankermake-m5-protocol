@@ -979,5 +979,5 @@ def _installed_keys_notice(members: dict[str, bytes]) -> tuple[list[dict[str, st
     plural = "" if len(keys) == 1 else "s"
     return keys, (
         f"Restored {len(keys)} OctoPrint application key{plural} from the backup: {listed}. "
-        "Review them in Setup -> OctoPrint apps and revoke any you do not recognise."
+        "Review them in Setup -> OctoPrint Apps and revoke any you do not recognise."
     )

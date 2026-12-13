@@ -226,7 +226,7 @@ Assistant's ID for ankerctl), and, **only when encrypted**, the OctoPrint applic
 them, so after restoring one, pair the apps again. `camera_token.key` and `flask_secret.key` are
 never backed up (they are regenerated). Importing a backup trusts everything in it, including its
 application keys: only import your own backups. The import lists the keys it installed (ID and
-name); review them afterwards under Setup -> OctoPrint apps and revoke any you don't recognise.
+name); review them afterwards under Setup -> OctoPrint Apps and revoke any you don't recognise.
 
 Restore it on a fresh install, or after a mistake, with no cloud call:
 
@@ -301,7 +301,7 @@ parts of OctoPrint's REST API it serves, how errors look and how each client is 
 [`documentation/octoprint-api.md`](documentation/octoprint-api.md). Dashboards and apps such as
 Home Assistant and Cura can also pause, resume and cancel prints, set temperatures, home, jog and
 send G-code through it (with the same guards as the web UI). Give each slicer or app its
-own **application key** (Setup -> OctoPrint apps: scoped, revocable, or paired with one click from
+own **application key** (Setup -> OctoPrint Apps: scoped, revocable, or paired with one click from
 Cura and Home Assistant) instead of the admin key. Every upload is also kept in the print archive
 (within `PRINT_HISTORY_MAX_ARCHIVE_MB`), where OctoPrint clients list, select, print and delete it.
 

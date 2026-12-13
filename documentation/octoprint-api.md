@@ -114,11 +114,11 @@ working); after `config import` on the command line, restart ankerctl. `octoprin
 in every backup, so Home Assistant keeps recognising the instance. Importing a backup trusts
 everything in it, including its application keys: only import your own backups. The import logs
 and shows each key it installed (ID and name, never the key); review them afterwards under
-**Setup -> OctoPrint apps** and revoke any you don't recognise.
+**Setup -> OctoPrint Apps** and revoke any you don't recognise.
 
 ### Creating keys
 
-**Setup -> OctoPrint apps** in the web UI:
+**Setup -> OctoPrint Apps** in the web UI:
 
 - **Create an application key** (name and scopes) for clients that take a pasted key: OrcaSlicer,
   PrusaSlicer, scripts. Copy the key when it is shown.
@@ -139,7 +139,7 @@ that user, in ankerctl's own page, can approve a request. Nothing is approved au
 | `GET /plugin/appkeys/probe` | 204 while pairing is open, 404 otherwise |
 | `POST /plugin/appkeys/request` `{"app": ..., "user": ...}` | 201 with `app_token`, `auth_dialog` and `Location`; 403 outside the window; 429 for a second request from the same address within 10 s or more than 3 pending; 413 above 4 KB |
 | `GET /plugin/appkeys/request/<app_token>` | 202 while pending, 200 `{"api_key": ...}` once after approval, 404 when denied, expired or unknown |
-| `GET /plugin/appkeys/auth/<app_token>` | redirects to Setup -> OctoPrint apps |
+| `GET /plugin/appkeys/auth/<app_token>` | redirects to Setup -> OctoPrint Apps |
 | `POST /plugin/appkeys/decision/<user_token>` `{"decision": bool, "scopes": [...]}` | 204; needs a signed-in session from ankerctl's own page, never a key header |
 
 A request that is not polled for 5 s, or is older than 5 minutes, expires. Requests outside the
@@ -270,7 +270,7 @@ an application key in **API Key / Password** (scopes `read` + `files`, plus `con
 **Send and Print**; the admin key also works). **Test** calls `GET /api/version`; **Send** uploads
 with `POST /api/files/local`, and **Send and Print** adds `print=true`.
 
-**Home Assistant (`octoprint` integration).** Open **Setup -> OctoPrint apps -> Open pairing**
+**Home Assistant (`octoprint` integration).** Open **Setup -> OctoPrint Apps -> Open pairing**
 first, then add the integration with ankerctl's host and port (and SSL and path if Caddy fronts
 it) and any user name; Home Assistant requests a key, which you approve with `read` (add `control`
 for its pause, resume and cancel buttons). It reads `/api/settings` (its unique ID is
