@@ -6,6 +6,7 @@ import { init as initUi } from "./core/ui.js";
 import { init as initHomeConsole } from "./tabs/home-console.js";
 import { init as initHome } from "./tabs/home.js";
 import { init as initSetup } from "./tabs/setup.js";
+import { init as initOctoprintApps } from "./tabs/octoprint-apps.js";
 import { init as initBedlevel } from "./tabs/bedlevel.js";
 import { init as initGcode } from "./tabs/gcode.js";
 import { init as initHomeChart } from "./tabs/home-chart.js";
@@ -20,6 +21,7 @@ $(function () {
     initHomeConsole();
     initHome();
     initSetup();
+    initOctoprintApps();
     initBedlevel();
     initGcode();
     initHomeChart();

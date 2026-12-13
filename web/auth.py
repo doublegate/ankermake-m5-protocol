@@ -17,6 +17,7 @@ import time
 from flask import Blueprint, Response, g, jsonify, request, session, url_for
 
 import web.hosts
+import web.octoprint
 from web import runtime
 
 log = logging.getLogger("web")
@@ -480,7 +481,7 @@ def _check_request_origin():
     is_write_get = request.path == "/api/snapshot" and _truthy_query_flag(request.args.get("save"))
     if request.method in _SAFE_METHODS and not is_ws and not is_write_get:
         return None
-    if request.headers.get("X-Api-Key") and not is_ws:
+    if (request.headers.get("X-Api-Key") or _compat_bearer_token()) and not is_ws:
         # A web page cannot add a custom header cross-origin without a CORS preflight, which
         # this server never grants, so header clients (slicers, scripts) are not forged forms.
         return None
@@ -535,6 +536,102 @@ def _is_open_read():
     )
 
 
+# --- The OctoPrint-compatible layer (ADR 0014) ------------------------------------------------------
+
+ADMIN_PRINCIPAL = "admin"
+
+
+def _compat_bearer_token():
+    """The token of an ``Authorization: Bearer`` header on OctoPrint's paths, else None.
+
+    Other schemes (Cura and reverse proxies send Basic) are ignored: they belong to Caddy.
+    """
+    if not web.octoprint.is_compat_path(request.path):
+        return None
+    scheme, _, value = (request.headers.get("Authorization") or "").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    return value.strip() or None
+
+
+def _compat_forbidden(message="Forbidden: a valid API key with the needed scope is required."):
+    return jsonify({"error": message}), 403
+
+
+def human_session_ok():
+    """True for a request from a person signed in to ankerctl's UI (or when no key is set at all).
+
+    Pairing decisions are a person's act in a browser, so an API key in a header never counts.
+    """
+    if not runtime.app.config.get("api_key"):
+        return True
+    if request.headers.get("X-Api-Key") or request.headers.get("Authorization"):
+        return False
+    return _session_is_authenticated()
+
+
+def octoprint_scope_allows(scope):
+    """True when the request's credential on the compatibility layer includes ``scope``."""
+    principal = g.get("octoprint_principal")
+    if principal is None:
+        return not runtime.app.config.get("api_key")
+    if principal == ADMIN_PRINCIPAL:
+        return True
+    return scope in principal.get("scopes", ())
+
+
+def _check_octoprint_auth(api_key):
+    """Authentication on the OctoPrint-compatible routes (ADR 0014); None lets the request through.
+
+    Credentials: the admin key and a signed-in session (everything), or an application key
+    (within its scopes). Keys come from ``X-Api-Key`` or ``Authorization: Bearer`` (the same key
+    when both are sent), or from ``?apikey=`` on GET and HEAD only. Every refusal is 403, as
+    OctoPrint answers; wrong keys count toward the lockout.
+    """
+    path = request.path
+    if path.startswith("/plugin/appkeys/"):
+        # Probe, request, poll and the auth dialog are open by design; the decision checks the
+        # session in its view (403 there), so nothing is decided here.
+        return None
+    header_key = request.headers.get("X-Api-Key")
+    bearer = _compat_bearer_token()
+    url_key = request.args.get("apikey")
+    safe = request.method in ("GET", "HEAD")
+    if header_key and bearer and not secrets.compare_digest(header_key, bearer):
+        _record_key_failure()
+        return _compat_forbidden("X-Api-Key and Authorization carry different keys.")
+    offered = header_key or bearer
+    if not offered and url_key:
+        if not safe:
+            return _compat_forbidden("A key in the URL is accepted on GET and HEAD only; send it in X-Api-Key.")
+        offered = url_key
+    if offered and not _session_is_authenticated() and _key_attempts_blocked():
+        return _key_lockout_response()
+    public = safe and path in _PUBLIC_API_GET_PATHS
+    if offered:
+        if secrets.compare_digest(offered, api_key):
+            g.octoprint_principal = ADMIN_PRINCIPAL
+            return None
+        store = getattr(runtime.app, "appkeys", None)
+        record = store.lookup(offered) if store is not None else None
+        if record is None:
+            _record_key_failure()
+            return None if public else _compat_forbidden()
+        g.octoprint_principal = record
+        store.touch(record["id"], request.remote_addr)
+        needed = web.octoprint.required_scope(request.method, path)
+        if needed not in record.get("scopes", ()):
+            log.info(f"OctoPrint application key {record['id']} lacks scope {needed!r} for {request.method} {path}")
+            return _compat_forbidden(f"This application key lacks the {needed!r} scope.")
+        return None
+    if public:
+        return None
+    if _session_is_authenticated():
+        g.octoprint_principal = ADMIN_PRINCIPAL
+        return None
+    return _compat_forbidden()
+
+
 @bp.before_app_request
 def _check_api_key():
     """Middleware: enforce API key on write operations (POST/PUT/DELETE).
@@ -555,6 +652,9 @@ def _check_api_key():
     # Allow static assets without auth
     if request.path.startswith("/static/"):
         return None
+
+    if web.octoprint.is_compat_path(request.path):
+        return _check_octoprint_auth(api_key)
 
     # Check ?apikey= URL parameter. For browser UI navigation we redirect to
     # strip the key from the visible URL and set a session cookie instead.

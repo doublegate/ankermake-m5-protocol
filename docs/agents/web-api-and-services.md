@@ -24,6 +24,14 @@ OctoPrint's paths one by one, because native routes share prefixes with them
 (`/api/printer/*`, `/api/files/printer`, `/api/settings/*`); on those paths HTTP errors are JSON
 `{"error": ...}` (`_compat_http_error`, app-wide so routing 404/405 are covered), elsewhere
 Flask's default pages are unchanged. User-facing description: `documentation/octoprint-api.md`.
+Authentication on those paths is `_check_octoprint_auth()` (`web/auth.py`, called from
+`_check_api_key()`): admin key, signed-in session or an application key (`web/appkeys.py`,
+blueprint `appkeys` in `web/routes/appkeys.py`) within its scope (`web.octoprint.required_scope()`;
+the upload view also checks `control` for `print=true` with `octoprint_scope_allows()`); keys from
+`X-Api-Key`, `Authorization: Bearer`, or `?apikey=` on GET/HEAD only; Basic ignored; every refusal
+403. `/plugin/appkeys/*` pass that hook: probe/request/poll are bounded by the pairing window in
+`web/appkeys.py`, and the decision view requires `auth.human_session_ok()` (a session, never a key
+header). Application keys are worthless on native routes, which compare against the admin key only.
 
 ### Authentication Rules
 

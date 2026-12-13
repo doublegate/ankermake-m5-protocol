@@ -15,6 +15,7 @@ from test_security_validation import (
 from werkzeug.routing import Rule
 
 import web
+import web.octoprint
 from web import app
 
 # Placeholder values for URL converters, so parameterised routes can be requested.
@@ -57,6 +58,9 @@ def test_every_api_get_requires_auth_unless_public(secured, rule):
     status = secured.get(path).status_code
     if rule.rule in web.auth._PUBLIC_API_GET_PATHS:
         assert status != 401, f"{rule.rule} is on the public allowlist but returned 401"
+    elif web.octoprint.is_compat_path(rule.rule):
+        # The OctoPrint-compatible layer refuses with 403, as OctoPrint does (ADR 0014).
+        assert status == 403, f"GET {rule.rule} ({path}) returned {status} without authentication"
     else:
         assert status == 401, f"GET {rule.rule} ({path}) returned {status} without authentication"
 

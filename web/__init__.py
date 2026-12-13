@@ -20,11 +20,13 @@ from flask import Flask
 
 import cli.config
 import cli.redact
+import web.appkeys
 import web.hosts
 from cli.env import env_bool, env_int
 from libflagship import ROOT_DIR
 from web import auth, lifecycle, logbuffers, runtime
 from web.lib.service import ServiceManager, ServiceUnavailableError
+from web.routes import appkeys as appkeys_routes
 from web.routes import camera as camera_routes
 from web.routes import config as config_routes
 from web.routes import debug
@@ -43,6 +45,8 @@ log = logging.getLogger("web")
 
 
 app = Flask(__name__, root_path=ROOT_DIR, static_folder="static", template_folder="static")
+# Pending OctoPrint app-key requests and the pairing window live in memory only (ADR 0014).
+app.pairing = web.appkeys.Pairing()
 runtime.app = app  # the shared runtime state (web/runtime.py) uses this app
 app.config.from_prefixed_env()
 # secret_key is required for session cookies and flash() to function.
@@ -246,6 +250,12 @@ def _prepare(config, printer_index, host, port, insecure=False, **kwargs):
         config_root / "camera_token.key", nbytes=32
     )
     app.config["camera_token"] = camera_token
+    # OctoPrint application keys (ADR 0014): keyed hashes only, under a secret of their own so a
+    # changed FLASK_SECRET_KEY does not void them.
+    app.appkeys = web.appkeys.AppKeyStore(
+        config_root / "octoprint_app_keys.json",
+        _ensure_private_secret_file(config_root / "octoprint_app_keys.secret", nbytes=32),
+    )
     cli.redact.set_secrets([api_key, camera_token])
     cli.redact.install()
     if api_key:
@@ -314,6 +324,7 @@ app.register_blueprint(history_routes.bp)
 app.register_blueprint(camera_routes.bp)
 app.register_blueprint(files_routes.bp)
 app.register_blueprint(octoprint_routes.bp)
+app.register_blueprint(appkeys_routes.bp)
 app.register_blueprint(printer_routes.bp)
 app.register_blueprint(health_routes.bp)
 app.register_blueprint(auth.bp)

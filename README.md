@@ -282,7 +282,9 @@ lives on the **Instructions** page inside the web UI.
 
 ankerctl answers the slicers as an OctoPrint server would (host type **OctoPrint**). Which
 parts of OctoPrint's REST API it serves, how errors look and how each client is set up:
-[`documentation/octoprint-api.md`](documentation/octoprint-api.md).
+[`documentation/octoprint-api.md`](documentation/octoprint-api.md). Give each slicer or app its
+own **application key** (Setup -> OctoPrint apps: scoped, revocable, or paired with one click from
+Cura and Home Assistant) instead of the admin key.
 
 ![Screenshot of PrusaSlicer](/static/img/setup/prusaslicer-2.png "PrusaSlicer host setup")
 

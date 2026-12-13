@@ -24,6 +24,18 @@ point at that repository. 1.11.2 is the first release of this fork
   paths (unknown path, wrong method, oversized upload) are JSON `{"error": ...}` rather than an
   HTML page. The `X-OctoPrint-Api-Version` header is ignored: every client gets OctoPrint's
   pre-2.0 shapes. New page: `documentation/octoprint-api.md`.
+- **Application keys and pairing for OctoPrint clients** (T-09.2-05, T-09.2-06, ADR 0014).
+  **Setup -> OctoPrint apps** creates scoped (`read`, `files`, `control`), revocable keys that are
+  valid only on the OctoPrint-compatible routes (never on ankerctl's own routes, never a web
+  session), shown once and stored only as an HMAC-SHA256 in `octoprint_app_keys.json` (0600, at
+  most 32, secret in `octoprint_app_keys.secret`). OctoPrint's app-key flow
+  (`/plugin/appkeys/probe|request|request/<token>|auth/<token>|decision/<token>`, OctoPrint's
+  status codes) lets Cura and Home Assistant request a key, but only inside a 5-minute, one-key
+  pairing window opened by a signed-in user, who approves each request and picks its scopes;
+  bounded to 3 pending requests, one per address per 10 s and 4 KB bodies. Keys are accepted in
+  `X-Api-Key` or `Authorization: Bearer`; `Authorization: Basic` is ignored. Audit log lines
+  carry key IDs and names, never keys; Bearer keys, `?token=` and the flow's path tokens are
+  redacted from logs.
 
 - **An opt-in local MQTT broker** (OctoPrint-RPi phase 8, T-08.3-01). `ANKERCTL_MQTT_BROKER=local`
   connects ankerctl to a broker you run instead of Anker's cloud broker; `cloud` (the default)
@@ -54,6 +66,10 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed
 
+- **OctoPrint-compatible routes answer 403, not 401, without a valid credential** (ADR 0014),
+  as OctoPrint does (Home Assistant recognises only 403). On those routes a key only in the URL
+  (`?apikey=`) is refused for writes: `POST /api/files/local?apikey=...` now answers 403; send the
+  key in `X-Api-Key`, as slicers do. ankerctl's own routes are unchanged.
 - The Home tab's **Live Console** starts collapsed; it keeps loading in the background, so it
   is current when opened.
 - **The offline Mosquitto stack is hardened** (OPS-19): TLS 1.2 or later only, no anonymous

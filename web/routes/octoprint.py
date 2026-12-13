@@ -21,7 +21,7 @@ from werkzeug.exceptions import HTTPException
 import cli.util
 import web.octoprint
 from libflagship.ppppapi import FileUploadInfo
-from web import runtime
+from web import auth, runtime
 from web.lib.service import ServiceUnavailableError
 
 log = logging.getLogger("web")
@@ -86,6 +86,10 @@ def app_api_files_local() -> ResponseReturnValue:
         no_act = not cli.util.parse_http_bool(request.form.get("print", "false"))
     except ValueError:
         return {"error": "Invalid value for 'print' field"}, 400
+
+    if not no_act and not auth.octoprint_scope_allows("control"):
+        # An application key with the files scope may upload, but starting a print needs control.
+        return {"error": "This application key lacks the 'control' scope needed to print."}, 403
 
     fd = request.files.get("file")
     if fd is None:
