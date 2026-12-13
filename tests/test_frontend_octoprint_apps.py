@@ -56,3 +56,20 @@ def test_status_text():
     assert _status({"open": False, "expires_in": 0, "pending": []}) == "Pairing is closed."
     assert _status({"open": True, "expires_in": 125, "pending": []}).startswith("Pairing is open (2:05 left). Start")
     assert "Approve or deny" in _status({"open": True, "expires_in": 59, "pending": [{"app": "x"}]})
+
+
+def _scopes(saved, token, defaults):
+    script = f"""
+import {{ scopesFor }} from {json.dumps(module_url("tabs/octoprint-apps.js"))};
+const saved = new Map(Object.entries({json.dumps(saved)}));
+console.log(JSON.stringify(scopesFor(saved, {json.dumps(token)}, {json.dumps(defaults)})));
+"""
+    return json.loads(run_module(script))
+
+
+def test_the_approvers_choice_survives_a_refresh():
+    """The pending cards are rebuilt every 2 s; a changed scope selection must not reset."""
+    assert _scopes({}, "t1", ["read", "files"]) == ["read", "files"]
+    assert _scopes({"t1": ["read", "control"]}, "t1", ["read", "files"]) == ["read", "control"]
+    assert _scopes({"t1": []}, "t1", ["read", "files"]) == ["read"]
+    assert _scopes({"t2": ["control"]}, "t1", ["read", "files"]) == ["read", "files"]

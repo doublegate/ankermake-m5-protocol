@@ -9,6 +9,15 @@ const SCOPE_LABELS = { read: "Read", files: "Files", control: "Control" };
 
 let pollTimer = null;
 let lastState = null;
+// The approver's scope choice per pending request (by user token), kept across the 2 s refreshes
+// that rebuild the cards.
+const chosenScopes = new Map();
+
+/** The scopes a pending request's checkboxes show: the approver's choice if any, else the defaults. */
+export function scopesFor(saved, userToken, defaults) {
+    const scopes = saved.has(userToken) ? saved.get(userToken) : defaults;
+    return ["read", ...scopes.filter((scope) => scope !== "read")];
+}
 
 function el(tag, { text, className, attrs } = {}) {
     const node = document.createElement(tag);
@@ -34,6 +43,8 @@ function scopeCheckbox(id, scope, checked, disabled) {
 function renderPending(pairing, defaults) {
     const box = document.getElementById("octoprint-pairing-pending");
     box.replaceChildren();
+    const live = new Set(pairing.pending.map((req) => req.user_token));
+    for (const token of [...chosenScopes.keys()]) if (!live.has(token)) chosenScopes.delete(token);
     pairing.pending.forEach((req, index) => {
         const card = el("div", { className: "border rounded p-2 vstack gap-2" });
         const who = el("div");
@@ -43,10 +54,14 @@ function renderPending(pairing, defaults) {
         card.append(who);
         card.append(el("div", { className: "small text-body-secondary text-break", text: req.user_agent || "" }));
         const scopes = el("div");
+        const shown = scopesFor(chosenScopes, req.user_token, defaults);
         for (const scope of ["read", "files", "control"]) {
             const id = `octoprint-pending-${index}-${scope}`;
-            scopes.append(scopeCheckbox(id, scope, scope === "read" || defaults.includes(scope), scope === "read"));
+            scopes.append(scopeCheckbox(id, scope, shown.includes(scope), scope === "read"));
         }
+        scopes.addEventListener("change", () => {
+            chosenScopes.set(req.user_token, [...scopes.querySelectorAll("input:checked")].map((input) => input.value));
+        });
         card.append(scopes);
         const buttons = el("div", { className: "d-flex gap-2" });
         const approve = el("button", { className: "btn btn-success btn-sm", text: "Approve", attrs: { type: "button" } });
