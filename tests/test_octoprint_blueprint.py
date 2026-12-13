@@ -93,6 +93,13 @@ def test_errors_on_the_layer_are_json(client, method, path, status):
     assert isinstance(body.get("error"), str) and body["error"]
 
 
+def test_json_errors_keep_the_exception_headers(client):
+    """A 405 still names the allowed methods (Allow), as Flask's own page does."""
+    resp = client.delete("/api/version")
+    assert resp.status_code == 405 and resp.is_json
+    assert "GET" in resp.headers.get("Allow", "")
+
+
 def test_errors_off_the_layer_keep_flasks_default_page(client):
     resp = client.get("/no/such/page")
     assert resp.status_code == 404

@@ -10,6 +10,7 @@ Errors on this layer are JSON ``{"error": ...}`` (see ``_compat_http_error``); p
 paths, no ``url_prefix``, because they must match OctoPrint's exactly.
 """
 
+import json
 import logging
 import os
 
@@ -37,7 +38,11 @@ def _compat_http_error(err: HTTPException) -> ResponseReturnValue:
     """
     if err.code is None or not web.octoprint.is_compat_path(request.path):
         return err
-    return {"error": err.description or err.name}, err.code
+    # The exception's own response keeps its status and protocol headers (Allow on a 405).
+    response = err.get_response()
+    response.set_data(json.dumps({"error": err.description or err.name}))
+    response.mimetype = "application/json"
+    return response
 
 
 @bp.get("/api/version")
