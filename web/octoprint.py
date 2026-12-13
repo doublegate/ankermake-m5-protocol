@@ -4,6 +4,7 @@ The routes are in `web/routes/octoprint.py`; this module builds what they answer
 2.0.3 answers clients that send no ``X-OctoPrint-Api-Version`` header (the pre-2.0 shapes).
 """
 
+import math
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import cli.util
 import cli.version
 
 # The shapes served are OctoPrint's pre-2.0 ones, so the banner names the last 1.x release.
@@ -385,3 +387,124 @@ def storage_space(archive_dir: str | None, quota: int, used: int) -> tuple[int |
     except OSError:
         return None, None
     return usage.free, usage.total
+
+
+# --- the write side: request parsing for job and printer control (T-09.3-01) ---------------------------
+
+
+class CommandError(Exception):
+    """A request the layer refuses: ``status`` (400, 409, 501) and an ``{"error": ...}`` message."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def not_supported(what: str) -> CommandError:
+    return CommandError(501, f"{what} is not supported by ankerctl")
+
+
+def command_of(body: Any, known: Iterable[str], unsupported: Iterable[str] = ()) -> str:
+    """The ``command`` of a JSON command body; 400 for anything else, 501 for a known unsupported one."""
+    if not isinstance(body, dict):
+        raise CommandError(400, "Expected a JSON object with a command")
+    command = body.get("command")
+    if isinstance(command, str) and command in unsupported:
+        raise not_supported(f"The {command!r} command")
+    if not isinstance(command, str) or command not in known:
+        raise CommandError(400, "command is invalid")
+    return command
+
+
+def _number(value: Any, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise CommandError(400, f"{what} must be a number")
+    return float(value)
+
+
+def target_temperature(value: Any, ceiling: int, what: str) -> int:
+    """A target in whole degrees Celsius, clamped to 0..``ceiling`` as ankerctl's filament paths clamp."""
+    return max(0, min(round(_number(value, what)), int(ceiling)))
+
+
+def tool_target(body: Mapping[str, Any]) -> Any:
+    """The requested ``tool0`` target of ``/api/printer/tool``; the M5 has one extruder."""
+    targets = body.get("targets")
+    if not isinstance(targets, dict) or not targets:
+        raise CommandError(400, 'targets must be an object such as {"tool0": 200}')
+    unknown = sorted(set(targets) - {"tool0"})
+    if unknown:
+        raise CommandError(400, f"Unknown tool(s) {unknown}: the printer has one extruder, tool0")
+    return targets["tool0"]
+
+
+# Homing on the M5: its native XY home moves both axes, and its Z home homes every axis.
+def home_axis(axes: Any) -> str:
+    """The native home command (``xy`` or ``all``) for OctoPrint's ``axes`` list."""
+    if not isinstance(axes, list) or not axes or not all(isinstance(a, str) for a in axes):
+        raise CommandError(400, "axes must be a non-empty list of x, y and z")
+    chosen = {a.lower() for a in axes}
+    if not chosen <= {"x", "y", "z"}:
+        raise CommandError(400, "axes must be a non-empty list of x, y and z")
+    return "all" if "z" in chosen else "xy"
+
+
+# Bounds for jogs: no move longer than the build volume, speeds as the printer profile allows.
+JOG_MAX_MM = 300.0
+JOG_MAX_SPEED = 30000.0
+
+
+def _mm(value: float) -> str:
+    return (f"{value:.3f}".rstrip("0").rstrip(".")) or "0"
+
+
+def jog_gcode(body: Mapping[str, Any]) -> str:
+    """G-code for a jog, as ankerctl's own jog buttons send it (G91, G0, G90)."""
+    moves = []
+    for axis in ("x", "y", "z"):
+        if axis in body:
+            value = _number(body[axis], axis)
+            if abs(value) > JOG_MAX_MM:
+                raise CommandError(400, f"{axis} must be within ±{JOG_MAX_MM:g} mm")
+            moves.append(f"{axis.upper()}{_mm(value)}")
+    if not moves:
+        raise CommandError(400, "A jog needs at least one of x, y and z")
+    absolute = body.get("absolute", False)
+    if not isinstance(absolute, bool):
+        raise CommandError(400, "absolute must be true or false")
+    if "speed" in body:
+        speed = _number(body["speed"], "speed")
+        if not 0 < speed <= JOG_MAX_SPEED:
+            raise CommandError(400, f"speed must be above 0 and at most {JOG_MAX_SPEED:g} mm/min")
+        feed = round(speed)
+    else:
+        feed = 600 if "z" in body else 3000
+    move = f"G0 {' '.join(moves)} F{feed}"
+    return f"G90\n{move}" if absolute else f"G91\n{move}\nG90"
+
+
+def command_lines(body: Any) -> list[str]:
+    """The G-code lines of ``/api/printer/command``: exactly one of ``command`` or ``commands``."""
+    if not isinstance(body, dict):
+        raise CommandError(400, "Expected a JSON object")
+    given = [key for key in ("command", "commands", "script") if key in body]
+    if not given:
+        raise CommandError(400, "Need one of 'command', 'commands' or 'script'")
+    if len(given) > 1:
+        raise CommandError(400, f"{' and '.join(repr(k) for k in given)} are mutually exclusive")
+    if given == ["script"]:
+        raise not_supported("Running OctoPrint G-code scripts")
+    if "command" in body:
+        if not isinstance(body["command"], str):
+            raise CommandError(400, "command must be a string")
+        text = body["command"]
+    else:
+        commands = body["commands"]
+        if not isinstance(commands, list) or not all(isinstance(c, str) for c in commands):
+            raise CommandError(400, "commands must be a list of strings")
+        text = "\n".join(commands)
+    lines = cli.util.normalize_gcode_lines(text)
+    if not lines:
+        raise CommandError(400, "No executable G-code lines found")
+    return lines

@@ -19,13 +19,15 @@ from flask import Blueprint, request, send_file, url_for
 from flask.typing import ResponseReturnValue
 from werkzeug.exceptions import HTTPException
 
+import cli.model
 import cli.util
 import web.octoprint
 from libflagship.ppppapi import FileUploadInfo
-from web import appkeys, auth, runtime
+from web import appkeys, auth, filament_swap, runtime
 from web.lib import storage
 from web.lib.service import ServiceUnavailableError
 from web.routes import camera as camera_routes
+from web.routes import printer as printer_routes
 
 log = logging.getLogger("web")
 bp = Blueprint("octoprint", __name__)
@@ -305,6 +307,141 @@ def app_octoprint_webcam() -> ResponseReturnValue:
 def app_octoprint_camera_current() -> ResponseReturnValue:
     """OctoPrint's own snapshot route: one JPEG."""
     return _camera_view("snapshot")
+
+
+# --- the write side: job, connection and printer control (T-09.3-01, ADR 0013) -----------------------
+
+
+@bp.errorhandler(web.octoprint.CommandError)
+def _command_error(err: web.octoprint.CommandError) -> ResponseReturnValue:
+    return {"error": err.message}, err.status
+
+
+def _json_body() -> Any:
+    body = request.get_json(silent=True)
+    if body is None:
+        raise web.octoprint.CommandError(400, "Expected a JSON body")
+    return body
+
+
+def _require_operational() -> int:
+    """The requested printer's index; 409 as OctoPrint answers when it is not connected."""
+    printer_index = runtime._requested_printer_index()
+    mqtt = runtime.get_mqtt_service(printer_index)
+    if mqtt is None or not web.octoprint.is_online(mqtt.last_message_time):
+        raise web.octoprint.CommandError(409, "Printer is not operational")
+    return printer_index
+
+
+def _busy(mqtt) -> bool:
+    """A print runs, waits to start or the printer prepares one (the native routes' rule)."""
+    return bool(mqtt.is_printing or mqtt.has_pending_print_start or mqtt.is_preparing_print)
+
+
+# MQTT print-control values, as ankerctl's own buttons send them.
+_PAUSE, _RESUME, _STOP = 2, 3, 4
+
+
+@bp.post("/api/job")
+def app_api_octoprint_job_command() -> ResponseReturnValue:
+    """Start, pause/resume/toggle and cancel; ``restart`` is not possible on the M5 (501)."""
+    body = _json_body()
+    command = web.octoprint.command_of(body, ("start", "pause", "cancel"), unsupported=("restart",))
+    action = body.get("action", "toggle") if command == "pause" else None
+    if command == "pause" and action not in ("pause", "resume", "toggle"):
+        raise web.octoprint.CommandError(400, "action must be pause, resume or toggle")
+    printer_index = _require_operational()
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        text = web.octoprint._state_text(mqtt.get_state(), True)
+        if command == "start":
+            if _busy(mqtt) or text in ("Printing", "Paused"):
+                raise web.octoprint.CommandError(409, "Printer already has an active print job")
+            raise web.octoprint.CommandError(
+                409, "No file is selected; select an uploaded file first (POST /api/files/local/<path>)"
+            )
+        if command == "cancel":
+            if not (_busy(mqtt) or text in ("Printing", "Paused")):
+                raise web.octoprint.CommandError(409, "Printer is neither printing nor paused, nothing to cancel")
+            mqtt.send_print_control(_STOP)
+            return "", 204
+        if text not in ("Printing", "Paused"):
+            raise web.octoprint.CommandError(
+                409, f"Printer is neither printing nor paused, {action!r} cannot be performed"
+            )
+        if action == "toggle":
+            action = "resume" if text == "Paused" else "pause"
+        # Already in the requested state: nothing to send, as OctoPrint answers.
+        if action == "pause" and text == "Printing":
+            mqtt.send_print_control(_PAUSE)
+        elif action == "resume" and text == "Paused":
+            mqtt.send_print_control(_RESUME)
+    return "", 204
+
+
+@bp.post("/api/connection")
+def app_api_octoprint_connection_command() -> ResponseReturnValue:
+    """``connect`` succeeds when ankerctl holds the printer's MQTT connection; it owns it."""
+    web.octoprint.command_of(_json_body(), ("connect",), unsupported=("disconnect", "repair"))
+    _require_operational()
+    return "", 204
+
+
+@bp.post("/api/printer/tool")
+def app_api_octoprint_tool() -> ResponseReturnValue:
+    body = _json_body()
+    web.octoprint.command_of(body, ("target",), unsupported=("select", "offset", "extrude", "flowrate"))
+    requested = web.octoprint.tool_target(body)
+    printer_index = _require_operational()
+    ceiling = filament_swap._hotend_nozzle_max_c(printer_index=printer_index)
+    target = web.octoprint.target_temperature(requested, ceiling, "tool0")
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        mqtt.send_gcode(f"M104 S{target}")
+    return "", 204
+
+
+@bp.post("/api/printer/bed")
+def app_api_octoprint_bed() -> ResponseReturnValue:
+    body = _json_body()
+    web.octoprint.command_of(body, ("target",), unsupported=("offset",))
+    target = web.octoprint.target_temperature(body.get("target"), cli.model.HOTEND_BED_MAX_C, "target")
+    printer_index = _require_operational()
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        mqtt.send_gcode(f"M140 S{target}")
+    return "", 204
+
+
+@bp.post("/api/printer/printhead")
+def app_api_octoprint_printhead() -> ResponseReturnValue:
+    """``home`` and ``jog``, refused (409) while a print is active or about to start."""
+    body = _json_body()
+    command = web.octoprint.command_of(body, ("home", "jog"), unsupported=("feedrate",))
+    axis = web.octoprint.home_axis(body.get("axes")) if command == "home" else ""
+    gcode = web.octoprint.jog_gcode(body) if command == "jog" else ""
+    printer_index = _require_operational()
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        if _busy(mqtt):
+            raise web.octoprint.CommandError(409, "Printer is not operational or currently printing")
+        if axis:
+            mqtt.send_home(axis)
+        else:
+            mqtt.send_gcode(gcode)
+    return "", 204
+
+
+@bp.post("/api/printer/command")
+def app_api_octoprint_command() -> ResponseReturnValue:
+    """Arbitrary G-code through the console's path: the 200-line cap and the SEC-13 motion guard."""
+    lines = web.octoprint.command_lines(_json_body())
+    if len(lines) > printer_routes.GCODE_CONSOLE_MAX_LINES:
+        raise web.octoprint.CommandError(
+            400, f"Too many G-code lines ({len(lines)}); at most {printer_routes.GCODE_CONSOLE_MAX_LINES}"
+        )
+    printer_index = _require_operational()
+    with runtime.borrow_request_mqtt(printer_index) as mqtt:
+        if printer_routes.motion_blocked(mqtt, lines):
+            raise web.octoprint.CommandError(409, "Motion commands blocked while printing")
+        mqtt.send_gcode("\n".join(lines))
+    return "", 204
 
 
 @bp.post("/api/files/local")

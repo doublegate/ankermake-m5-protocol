@@ -290,7 +290,9 @@ lives on the **Instructions** page inside the web UI.
 
 ankerctl answers the slicers as an OctoPrint server would (host type **OctoPrint**). Which
 parts of OctoPrint's REST API it serves, how errors look and how each client is set up:
-[`documentation/octoprint-api.md`](documentation/octoprint-api.md). Give each slicer or app its
+[`documentation/octoprint-api.md`](documentation/octoprint-api.md). Dashboards and apps such as
+Home Assistant and Cura can also pause, resume and cancel prints, set temperatures, home, jog and
+send G-code through it (with the same guards as the web UI). Give each slicer or app its
 own **application key** (Setup -> OctoPrint apps: scoped, revocable, or paired with one click from
 Cura and Home Assistant) instead of the admin key.
 

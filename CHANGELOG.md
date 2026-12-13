@@ -15,6 +15,21 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Added
 
+- **Job and printer control on the OctoPrint-compatible API** (OctoPrint-RPi T-09.3-01, ADR 0013),
+  for Home Assistant, Cura and scripts; every route needs the application-key scope `control` and
+  answers 204, or 409 `Printer is not operational` when the printer has been silent for 60 s.
+  `POST /api/job`: `pause` (`pause`, `resume`, `toggle`) and `cancel` through the same MQTT print
+  control as the Home tab's buttons, `start` (409 while printing and, until file selection lands,
+  when nothing is selected), `restart` 501. `POST /api/connection`: `connect` 204 while ankerctl
+  holds the printer's MQTT connection, `disconnect`/`repair` 501. `POST /api/printer/tool` and
+  `/bed`: `target` as `M104`/`M140`, clamped to 260 °C (300 °C with an all-metal hotend) and 100 °C
+  as the filament paths clamp; `tool0` only. `POST /api/printer/printhead`: `home` (native homing)
+  and `jog` (`G91`/`G0`/`G90` as the jog buttons send it), 409 while a print is active or starting.
+  `POST /api/printer/command`: `command` or `commands` (400 when both, or with `script`), through
+  the G-code console's path with its 200-line cap and the SEC-13 motion guard (409 while printing).
+  See `documentation/octoprint-api.md`. The OctoPrint 2.0.3 recording
+  (`tests/data/octoprint_2_0_3_responses.json`) gains the write side, and the contract tests
+  compare it.
 - **The OctoPrint-compatible API gets its own blueprint** (OctoPrint-RPi phase 9, T-09.2-04,
   ADR 0013). `/api/version`, `/api/printer`, `/api/job` and `POST /api/files/local` move into
   `web/routes/octoprint.py` with unchanged paths and behaviour, apart from two things:
@@ -159,6 +174,8 @@ point at that repository. 1.11.2 is the first release of this fork
 
 ### Changed (internal)
 
+- The G-code console's SEC-13 check is `web.routes.printer.motion_blocked()`, shared with the
+  OctoPrint-compatible `/api/printer/command` (behaviour unchanged).
 - Two tests that failed now and then on the slow armv7 job no longer depend on what other
   threads do: the Apprise snapshot test records only its own `time.sleep` calls (the patch is
   process-wide, and threads left by earlier tests sleep too), and the MQTT reconnect test checks

@@ -14,10 +14,12 @@ The second part pins what each client checks, from the clients' source (OctoPrin
 ``ref-docs/octoprint-2.0-findings.md``).
 """
 
+import contextlib
 import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -81,6 +83,24 @@ class FakeMqtt:
 
     def get_state(self):
         return self.state
+
+    # The control surface of MqttQueue (write tests); what would go to the printer is recorded.
+    sent: ClassVar[list] = []
+    has_pending_print_start = False
+    is_preparing_print = False
+
+    @property
+    def is_printing(self):
+        return self.state.get("print", {}).get("print_state") in ("printing", "paused")
+
+    def send_gcode(self, gcode):
+        self.sent.append(gcode)
+
+    def send_print_control(self, value):
+        self.sent.append(value)
+
+    def send_home(self, axis="all"):
+        self.sent.append(axis)
 
 
 class FakeConfigManager:
@@ -372,3 +392,63 @@ def test_cura_checks(env):
     web.app.pairing.open("192.0.2.1")
     resp = env.client.post("/plugin/appkeys/request", json={"app": "Cura"})
     assert resp.status_code in (201, 202)
+
+
+# --- the write side (T-09.3-01): status codes and error bodies as OctoPrint 2.0.3 answers ------------
+
+WRITES = [
+    ("tool_target", IDLE, True, "/api/printer/tool", {"command": "target", "targets": {"tool0": 0}}),
+    ("bed_target", IDLE, True, "/api/printer/bed", {"command": "target", "target": 0}),
+    ("printhead_home", IDLE, True, "/api/printer/printhead", {"command": "home", "axes": ["x", "y"]}),
+    ("printhead_jog", IDLE, True, "/api/printer/printhead", {"command": "jog", "x": 1, "y": -1}),
+    ("command_single", IDLE, True, "/api/printer/command", {"command": "M115"}),
+    ("command_list", IDLE, True, "/api/printer/command", {"commands": ["M115", "M114"]}),
+    ("command_mixed", IDLE, True, "/api/printer/command", {"command": "M115", "commands": ["M114"]}),
+    ("command_unknown", IDLE, True, "/api/printer/command", {"foo": 1}),
+    ("job_pause_idle", IDLE, True, "/api/job", {"command": "pause", "action": "pause"}),
+    ("job_unknown", IDLE, True, "/api/job", {"command": "nosuchthing"}),
+    ("connection_connect", IDLE, True, "/api/connection", {"command": "connect"}),
+    ("job_pause_offline", IDLE, False, "/api/job", {"command": "pause", "action": "pause"}),
+    ("tool_offline", IDLE, False, "/api/printer/tool", {"command": "target", "targets": {"tool0": 0}}),
+    ("command_offline", IDLE, False, "/api/printer/command", {"command": "M115"}),
+    ("job_start_printing", PRINTING, True, "/api/job", {"command": "start"}),
+    ("printhead_printing", PRINTING, True, "/api/printer/printhead", {"command": "jog", "x": 1}),
+    ("job_resume_printing", PRINTING, True, "/api/job", {"command": "pause", "action": "resume"}),
+    ("job_pause", PRINTING, True, "/api/job", {"command": "pause", "action": "pause"}),
+    ("job_cancel", PAUSED, True, "/api/job", {"command": "cancel"}),
+]
+
+
+@pytest.fixture
+def control(env, monkeypatch):
+    @contextlib.contextmanager
+    def borrow(printer_index=None):
+        yield env.mqtt
+
+    monkeypatch.setattr(web.runtime, "borrow_request_mqtt", borrow)
+    monkeypatch.setattr(FakeMqtt, "sent", [])
+    return env
+
+
+@pytest.mark.parametrize(("name", "state", "online", "path", "body"), WRITES, ids=[w[0] for w in WRITES])
+def test_write_status_codes(control, name, state, online, path, body):
+    _set(control, state, online)
+    resp = control.client.post(path, headers=ADMIN, json=body)
+    if FIXTURES[name]["body"] is None:
+        assert resp.status_code == FIXTURES[name]["status"] == 204
+        assert not resp.data
+    else:
+        _check(resp, name, full=True)
+
+
+def test_write_differences_on_purpose(control):
+    """Two places where ankerctl answers more strictly than OctoPrint 2.0.3 (ADR 0013: 409 when the
+    state does not allow a command, 400 for invalid values): starting with no file selected
+    (OctoPrint answers 204 and does nothing) and a target for a tool the printer does not have
+    (OctoPrint answers 204 and ignores it)."""
+    assert FIXTURES["job_start_nothing"]["status"] == FIXTURES["tool_bad_target"]["status"] == 204
+    resp = control.client.post("/api/job", headers=ADMIN, json={"command": "start"})
+    assert resp.status_code == 409 and resp.is_json
+    resp = control.client.post("/api/printer/tool", headers=ADMIN, json={"command": "target", "targets": {"tool9": 0}})
+    assert resp.status_code == 400 and resp.is_json
+    assert FakeMqtt.sent == []

@@ -71,6 +71,14 @@ def _gcode_unsafe_while_printing(line):
     return (letter, number) == ("M", 420) and bool(_M420_DISABLE_RE.search(rest))
 
 
+def motion_blocked(mqtt, lines) -> bool:
+    """The SEC-13 guard: True when a print is active and any line is unsafe during one.
+
+    Shared by the G-code console and the OctoPrint-compatible ``/api/printer/command``.
+    """
+    return bool(mqtt.is_printing) and any(_gcode_unsafe_while_printing(line) for line in lines)
+
+
 @bp.post("/api/printer/gcode")
 def app_api_printer_gcode() -> ResponseReturnValue:
     printer_index = runtime._requested_printer_index()
@@ -96,10 +104,8 @@ def app_api_printer_gcode() -> ResponseReturnValue:
     normalized_gcode = "\n".join(lines)
 
     with runtime.borrow_request_mqtt(printer_index) as mqtt:
-        if mqtt.is_printing:
-            unsafe = [line for line in lines if _gcode_unsafe_while_printing(line)]
-            if unsafe:
-                return {"error": "Motion commands blocked while printing"}, 409
+        if motion_blocked(mqtt, lines):
+            return {"error": "Motion commands blocked while printing"}, 409
         mqtt.send_gcode(normalized_gcode)
 
     return {"status": "ok"}

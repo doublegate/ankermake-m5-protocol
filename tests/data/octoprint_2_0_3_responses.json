@@ -44,6 +44,54 @@
    "path": "/plugin/appkeys/request",
    "status": 201
   },
+  "bed_target": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/bed",
+   "status": 204
+  },
+  "command_list": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/command",
+   "status": 204
+  },
+  "command_mixed": {
+   "body": {
+    "error": "'command' and 'commands' are mutually exclusive"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/command",
+   "status": 400
+  },
+  "command_offline": {
+   "body": {
+    "error": "Printer is not operational"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/command",
+   "status": 409
+  },
+  "command_single": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/command",
+   "status": 204
+  },
+  "command_unknown": {
+   "body": {
+    "error": "Need one of 'command', 'commands' or 'script'"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/command",
+   "status": 400
+  },
   "connection_closed": {
    "body": {
     "current": {
@@ -113,6 +161,13 @@
    "method": "GET",
    "path": "/api/connection",
    "status": 200
+  },
+  "connection_connect": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/connection",
+   "status": 204
   },
   "connection_operational": {
    "body": {
@@ -311,6 +366,31 @@
    "path": "/api/currentuser",
    "status": 200
   },
+  "file_delete": {
+   "body": null,
+   "headers": {},
+   "method": "DELETE",
+   "path": "/api/files/local/cube.gcode",
+   "status": 204
+  },
+  "file_delete_missing": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "DELETE",
+   "path": "/api/files/local/cube.gcode",
+   "status": 404
+  },
+  "file_delete_printing": {
+   "body": {
+    "error": "Trying to delete a file that is currently in use"
+   },
+   "headers": {},
+   "method": "DELETE",
+   "path": "/api/files/local/cube.gcode",
+   "status": 409
+  },
   "file_local": {
    "body": {
     "date": 1700000000,
@@ -377,6 +457,38 @@
    "method": "GET",
    "path": "/api/files/local/missing.gcode",
    "status": 404
+  },
+  "file_select": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/files/local/cube.gcode",
+   "status": 204
+  },
+  "file_select_missing": {
+   "body": {
+    "error": "The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again."
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/files/local/missing.gcode",
+   "status": 404
+  },
+  "file_unknown_command": {
+   "body": {
+    "error": "command is invalid"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/files/local/cube.gcode",
+   "status": 400
+  },
+  "file_unselect": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/files/local/cube.gcode",
+   "status": 204
   },
   "files": {
    "body": {
@@ -517,6 +629,13 @@
    "path": "/api/files/sdcard",
    "status": 404
   },
+  "job_cancel": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 204
+  },
   "job_offline": {
    "body": {
     "error": null,
@@ -581,6 +700,31 @@
    "path": "/api/job",
    "status": 200
   },
+  "job_pause": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 204
+  },
+  "job_pause_idle": {
+   "body": {
+    "error": "Printer is neither printing nor paused, 'pause' command cannot be performed"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 409
+  },
+  "job_pause_offline": {
+   "body": {
+    "error": "Printer is not operational"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 409
+  },
   "job_paused": {
    "body": {
     "error": null,
@@ -600,9 +744,9 @@
      "user": "_api"
     },
     "progress": {
-     "completion": 2.1361549211419444,
-     "filepos": 214,
-     "printTime": 3,
+     "completion": 2.3857057296865642,
+     "filepos": 239,
+     "printTime": 4,
      "printTimeLeft": null,
      "printTimeLeftOrigin": "linear"
     },
@@ -645,6 +789,77 @@
    "path": "/api/job",
    "status": 200
   },
+  "job_resume_printing": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 204
+  },
+  "job_selected": {
+   "body": {
+    "error": null,
+    "job": {
+     "estimatedPrintTime": null,
+     "filament": null,
+     "file": {
+      "date": 1700000000,
+      "display": "cube.gcode",
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "size": 10018,
+      "upload": false
+     },
+     "lastPrintTime": null,
+     "user": "_api"
+    },
+    "progress": {
+     "completion": null,
+     "filepos": null,
+     "printTime": null,
+     "printTimeLeft": null,
+     "printTimeLeftOrigin": null
+    },
+    "state": "Operational"
+   },
+   "headers": {},
+   "method": "GET",
+   "path": "/api/job",
+   "status": 200
+  },
+  "job_start": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 204
+  },
+  "job_start_nothing": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 204
+  },
+  "job_start_printing": {
+   "body": {
+    "error": "Printer already has an active print job, did you mean 'restart'?"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 409
+  },
+  "job_unknown": {
+   "body": {
+    "error": "command is invalid"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/job",
+   "status": 400
+  },
   "login_passive": {
    "body": {
     "_credentials_recheck_supported": false,
@@ -661,52 +876,52 @@
     "name": "_api",
     "needs": {
      "group": [
-      "users",
-      "admins"
+      "admins",
+      "users"
      ],
      "role": [
+      "plugin_backup_create",
+      "files_list",
+      "admin",
+      "files_select",
+      "plugin_action_command_notification_show",
+      "files_delete",
+      "timelapse_manage_unrendered",
+      "plugin_achievements_reset",
+      "connection",
+      "timelapse_list",
+      "settings",
+      "plugin_action_command_prompt_interact",
+      "plugin_firmware_check_display",
+      "slice",
+      "plugin_announcements_read",
+      "plugin_announcements_manage",
+      "plugin_logging_manage",
+      "monitor_terminal",
+      "timelapse_delete",
+      "status",
+      "webcam",
+      "plugin_file_check_run",
+      "settings_read",
+      "system",
+      "timelapse_download",
+      "files_download",
+      "files_upload",
+      "plugin_softwareupdate_check",
+      "print",
+      "plugin_softwareupdate_configure",
+      "plugin_pluginmanager_install",
+      "plugin_pluginmanager_list",
+      "control",
+      "plugin_softwareupdate_update",
+      "plugin_pluginmanager_manage",
       "timelapse_admin",
       "plugin_action_command_notification_clear",
-      "files_select",
-      "plugin_announcements_manage",
-      "files_list",
-      "plugin_softwareupdate_check",
-      "plugin_file_check_run",
-      "plugin_softwareupdate_update",
-      "settings",
-      "plugin_logging_manage",
-      "plugin_announcements_read",
-      "plugin_pluginmanager_list",
-      "admin",
-      "plugin_action_command_prompt_interact",
-      "timelapse_delete",
-      "webcam",
-      "plugin_backup_create",
-      "plugin_pluginmanager_install",
-      "plugin_achievements_reset",
-      "timelapse_manage_unrendered",
-      "timelapse_download",
-      "connection",
-      "files_download",
-      "plugin_appkeys_user",
-      "slice",
-      "plugin_action_command_notification_show",
-      "plugin_achievements_view",
       "gcodeviewer",
-      "files_upload",
-      "system",
-      "monitor_terminal",
-      "plugin_softwareupdate_configure",
-      "plugin_firmware_check_display",
-      "plugin_appkeys_admin",
-      "status",
-      "files_delete",
-      "print",
-      "settings_read",
+      "plugin_achievements_view",
       "plugin_health_check_check",
-      "timelapse_list",
-      "control",
-      "plugin_pluginmanager_manage"
+      "plugin_appkeys_admin",
+      "plugin_appkeys_user"
      ]
     },
     "permissions": [],
@@ -803,14 +1018,14 @@
         "actual": 21.3,
         "target": 0.0
        },
-       "time": 1797137700,
+       "time": 1797140166,
        "tool0": {
         "actual": 21.3,
         "target": 0.0
        }
       },
       {
-       "time": 1797137700
+       "time": 1797140167
       }
      ]
     }
@@ -1070,6 +1285,29 @@
    "path": "/api/printerprofiles",
    "status": 200
   },
+  "printhead_home": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/printhead",
+   "status": 204
+  },
+  "printhead_jog": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/printhead",
+   "status": 204
+  },
+  "printhead_printing": {
+   "body": {
+    "error": "Printer is not operational or currently printing"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/printhead",
+   "status": 409
+  },
   "server": {
    "body": {
     "safemode": null,
@@ -1219,6 +1457,107 @@
    "method": "GET",
    "path": "/api/system/commands",
    "status": 200
+  },
+  "tool_bad_target": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/tool",
+   "status": 204
+  },
+  "tool_offline": {
+   "body": {
+    "error": "Printer is not operational"
+   },
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/tool",
+   "status": 409
+  },
+  "tool_target": {
+   "body": null,
+   "headers": {},
+   "method": "POST",
+   "path": "/api/printer/tool",
+   "status": 204
+  },
+  "upload": {
+   "body": {
+    "done": true,
+    "effectivePrint": false,
+    "effectiveSelect": false,
+    "files": {
+     "local": {
+      "display": "cube.gcode",
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "cube.gcode",
+      "refs": {
+       "download": "http://octoprint.invalid/downloads/files/local/cube.gcode",
+       "resource": "http://octoprint.invalid/api/files/local/cube.gcode"
+      }
+     }
+    },
+    "folder": null
+   },
+   "headers": {
+    "Location": "http://octoprint.invalid/api/files/local/cube.gcode"
+   },
+   "method": "POST",
+   "path": "/api/files/local",
+   "status": 201
+  },
+  "upload_bad_name": {
+   "body": {
+    "done": true,
+    "effectivePrint": false,
+    "effectiveSelect": false,
+    "files": {
+     "local": {
+      "display": "ab.gcode",
+      "name": "ab.gcode",
+      "origin": "local",
+      "path": "ab.gcode",
+      "refs": {
+       "download": "http://octoprint.invalid/downloads/files/local/ab.gcode",
+       "resource": "http://octoprint.invalid/api/files/local/ab.gcode"
+      }
+     }
+    },
+    "folder": null
+   },
+   "headers": {
+    "Location": "http://octoprint.invalid/api/files/local/ab.gcode"
+   },
+   "method": "POST",
+   "path": "/api/files/local",
+   "status": 201
+  },
+  "upload_bad_path": {
+   "body": {
+    "done": true,
+    "effectivePrint": false,
+    "effectiveSelect": false,
+    "files": {
+     "local": {
+      "display": "cube.gcode",
+      "name": "cube.gcode",
+      "origin": "local",
+      "path": "outside/cube.gcode",
+      "refs": {
+       "download": "http://octoprint.invalid/downloads/files/local/outside/cube.gcode",
+       "resource": "http://octoprint.invalid/api/files/local/outside/cube.gcode"
+      }
+     }
+    },
+    "folder": null
+   },
+   "headers": {
+    "Location": "http://octoprint.invalid/api/files/local/outside/cube.gcode"
+   },
+   "method": "POST",
+   "path": "/api/files/local",
+   "status": 201
   },
   "version": {
    "body": {
