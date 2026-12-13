@@ -4,7 +4,8 @@
 #   1. Broker certificate from a local CA:  bash offline/setup-certs.sh
 #   2. Broker accounts for ankerctl and the health check:  bash offline/setup-users.sh
 #   3. The printer's account: run scripts/mqtt_broker_tool.py probe once (the broker accepts no
-#      anonymous clients, so the printer needs an account made from what it sends).
+#      anonymous clients, so the printer needs an account made from what it sends), then
+#      bash offline/setup-users.sh again: it writes the per-printer ACL (acl.generated).
 #   4. DNS rewrites (AdGuard, Pi-hole or similar) pointing Anker's MQTT names at this host:
 #        make-mqtt-eu.ankermake.com → <this-host-ip>
 #        make-mqtt.ankermake.com    → <this-host-ip>
@@ -31,7 +32,16 @@ services:
     container_name: mosquitto-anker
     restart: unless-stopped
     network_mode: host
+    # The entrypoint copies the password file and the per-printer ACL into /mosquitto/auth,
+    # owned by Mosquitto's user (1883) with mode 0600, then starts Mosquitto as the image does
+    # (T-08.2-09): Mosquitto warns about, and future versions refuse, files it does not own or
+    # that others can read. On the host both stay the operator's, 0600; no sudo needed.
+    entrypoint: ["/bin/sh", "/usr/local/bin/ankerctl-mosquitto-entrypoint"]
+    command: ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+    tmpfs:
+      - /mosquitto/auth
     volumes:
+      - ./offline/mosquitto/entrypoint.sh:/usr/local/bin/ankerctl-mosquitto-entrypoint:ro
       - ./offline/mosquitto/config:/mosquitto/config:ro
       - ./offline/mosquitto/certs:/mosquitto/certs:ro
       - ./offline/mosquitto/secrets/healthcheck.password:/mosquitto/secrets/healthcheck.password:ro

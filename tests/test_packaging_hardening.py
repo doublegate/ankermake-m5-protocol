@@ -41,18 +41,38 @@ def test_offline_broker_is_tls_only_and_authenticated():
     settings = {words[0]: words[1:] for words in conf}
     assert [words for words in conf if words[0] == "listener"] == [["listener", "8789"]]
     assert settings["allow_anonymous"] == ["false"]
-    assert settings["password_file"] == ["/mosquitto/config/passwd"]
-    assert settings["acl_file"] == ["/mosquitto/config/acl"]
+    # copies owned by Mosquitto's user, made by offline/mosquitto/entrypoint.sh (T-08.2-09)
+    assert settings["password_file"] == ["/mosquitto/auth/passwd"]
+    assert settings["acl_file"] == ["/mosquitto/auth/acl"]
     assert settings["tls_version"] == ["tlsv1.2"]
     for key in ("certfile", "keyfile", "cafile"):
         assert key in settings
+    # The shipped ACL is the deny-by-default fallback: the health check's uptime read and
+    # nothing else; the per-printer rules are generated (acl.generated, T-08.2-09).
     acl = _directives("offline/mosquitto/config/acl")
-    assert ["pattern", "readwrite", "#"] not in acl and ["topic", "readwrite", "#"] not in acl
-    assert all(
-        words[-1].startswith(("/phone/maker/", "/device/maker/", "/smart/maker/", "/server/maker/", "$SYS/"))
-        for words in acl
-        if words[0] in ("pattern", "topic")
-    )
+    assert acl == [["user", "healthcheck"], ["topic", "read", "$SYS/broker/uptime"]]
+    # Connection notices stay in the log, and the levels are named explicitly.
+    assert [words[1] for words in conf if words[0] == "log_type"] == ["error", "warning", "notice"]
+    assert settings["connection_messages"] == ["true"]
+
+
+def test_offline_broker_gets_its_accounts_through_the_entrypoint():
+    """T-08.2-09: the container hands the password file and ACL to Mosquitto's user (0600) at
+    start, so the host files stay the operator's and need no chgrp/sudo."""
+    text = (ROOT / "docker-compose_offline.yaml").read_text(encoding="utf-8")
+    service = text[text.index("  mosquitto-anker:") : text.index("  ankerctl:")]
+    assert 'entrypoint: ["/bin/sh", "/usr/local/bin/ankerctl-mosquitto-entrypoint"]' in service
+    assert 'command: ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]' in service
+    assert "./offline/mosquitto/entrypoint.sh:/usr/local/bin/ankerctl-mosquitto-entrypoint:ro" in service
+    assert "- /mosquitto/auth" in service
+    assert "./offline/mosquitto/config:/mosquitto/config:ro" in service
+    script = (ROOT / "offline" / "mosquitto" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "MOSQUITTO_UID=${MOSQUITTO_UID:-1883}" in script
+    assert 'chmod 600 "$DST/passwd" "$DST/acl"' in script
+    assert 'ACL="$SRC/acl.generated"' in script
+    assert script.rstrip().endswith('exec /docker-entrypoint.sh "$@"')
+    users = (ROOT / "offline" / "setup-users.sh").read_text(encoding="utf-8")
+    assert "chgrp" not in users
 
 
 def test_offline_healthcheck_verifies_tls_and_signs_in():

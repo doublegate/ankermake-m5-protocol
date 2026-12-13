@@ -7,12 +7,21 @@
 # (0600; never printed) and adds its hash to offline/mosquitto/config/passwd. An account that
 # already has a password file is left alone. The printer's account is added separately, from
 # what the printer itself sends (documentation/local-mqtt-broker.md, "Printer account").
+#
+# Then writes offline/mosquitto/config/acl.generated (0600) from the printer accounts in the
+# password file (T-08.2-09): each eufy_fdm_<serial> account may use its own printer's topics
+# only, ankerctl's account every printer's. Run this again after adding or replacing a printer
+# account, then restart Mosquitto.
+#
+# Both files stay yours, mode 0600: the Mosquitto container copies them to its own user at
+# start (offline/mosquitto/entrypoint.sh), so no sudo is needed for them.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TOOL="$HERE/../scripts/mqtt_broker_tool.py"
 PASSWD="$HERE/mosquitto/config/passwd"
 SECRETS="$HERE/mosquitto/secrets"
+ACL="$HERE/mosquitto/config/acl.generated"
 
 umask 077
 mkdir -p "$SECRETS"
@@ -36,11 +45,7 @@ if [ "$(stat -c %u "$SECRETS/ankerctl.password")" != "$ANKERCTL_UID" ]; then
     fi
 fi
 
-# Mosquitto in the container (UID/GID 1883) reads the password file through its group; the
-# health check runs as root.
-chmod 640 "$PASSWD"
-if ! chgrp 1883 "$PASSWD" 2>/dev/null; then
-    echo "NOTE: Mosquitto (GID 1883 in the container) must be able to read the password file. Run:"
-    echo "      sudo chgrp 1883 \"$PASSWD\""
-fi
+# Private to the operator: the container's entrypoint hands a copy to Mosquitto's user.
+chmod 600 "$PASSWD"
+python3 "$TOOL" acl "$PASSWD" "$ACL"
 echo "Done. Accounts in $PASSWD: $(cut -d: -f1 "$PASSWD" | tr '\n' ' ')"

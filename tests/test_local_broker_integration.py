@@ -35,6 +35,9 @@ from libflagship.mqttapi import AnkerMQTTBaseClient
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "docker.io/library/eclipse-mosquitto:2"
 PRINTER_USER_PREFIX = "eufy_fdm_"  # what an M5 sends (documentation/offline-feasibility.md)
+OTHER_SN = "AK7ZRM2B00000000"  # a second printer on the same broker (made-up serial)
+ENTRYPOINT = ROOT / "offline" / "mosquitto" / "entrypoint.sh"
+PERMISSION_WARNING = "Future versions will refuse to load this file"
 
 
 def _tool():
@@ -84,9 +87,41 @@ def _wait_for_port(port, proc=None, timeout=20.0):
 def _container_runtime(prefer=None):
     for name in (prefer,) if prefer in ("podman", "docker") else ("docker", "podman"):
         path = shutil.which(name)
-        if path and subprocess.run([path, "info"], capture_output=True, timeout=30).returncode == 0:
+        # 'version' rather than 'info': both fail without a daemon or socket, but 'podman info'
+        # can take half a minute gathering host details; a failing 'run' skips the tests anyway.
+        if path and subprocess.run([path, "version"], capture_output=True, timeout=30).returncode == 0:
             return path
     return None
+
+
+def _start_container(runtime, port, config, certs, data, base):
+    """The image with the offline stack's own entrypoint (offline/mosquitto/entrypoint.sh)."""
+    # Test keys in a temp dir: readable for the container's mosquitto user (1883).
+    for path in certs.iterdir():
+        path.chmod(0o644)
+    for path in (base, certs, config, data):
+        path.chmod(0o777 if path in (data, base) else 0o755)
+    run = subprocess.run(
+        [
+            runtime, "run", "-d", "--network", "host", "--tmpfs", "/mosquitto/auth",
+            "-v", f"{config}:/mosquitto/config:ro", "-v", f"{certs}:/mosquitto/certs:ro",
+            "-v", f"{data}:/mosquitto/data",
+            "-v", f"{ENTRYPOINT}:/usr/local/bin/ankerctl-mosquitto-entrypoint:ro",
+            "--entrypoint", "/bin/sh", IMAGE, "/usr/local/bin/ankerctl-mosquitto-entrypoint",
+            "/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )  # fmt: skip
+    if run.returncode != 0:
+        pytest.skip(f"could not start {IMAGE}: {run.stderr.strip()[:200]}")
+    return run.stdout.strip(), _wait_for_port(port)
+
+
+def _container_logs(runtime, container):
+    logs = subprocess.run([runtime, "logs", container], capture_output=True, text=True, timeout=60)
+    return logs.stdout + logs.stderr
 
 
 @pytest.fixture(scope="module")
@@ -101,16 +136,25 @@ def broker(tmp_path_factory):
         path.mkdir()
     cfg = _cloud_config()
     sn = cfg.printers[0].sn
-    accounts = {"ankerctl": None, "healthcheck": None, f"{PRINTER_USER_PREFIX}{sn}": None}
+    accounts = {
+        "ankerctl": None,
+        "healthcheck": None,
+        f"{PRINTER_USER_PREFIX}{sn}": None,
+        f"{PRINTER_USER_PREFIX}{OTHER_SN}": None,
+    }
     for name in accounts:
         password_file = secrets / f"{name}.password"
         accounts[name] = tool.generate_password_file(str(password_file))
         tool.set_password_entry(str(config / "passwd"), name, accounts[name])
-    shutil.copy(ROOT / "offline" / "mosquitto" / "config" / "acl", config / "acl")
+    # The per-printer ACL, made the way offline/setup-users.sh makes it (T-08.2-09).
+    assert tool.main(["acl", str(config / "passwd"), str(config / "acl")]) == 0
     port = _free_port()
     conf = (ROOT / "offline" / "mosquitto" / "config" / "mosquitto.conf").read_text(encoding="utf-8")
     assert "listener 8789\n" in conf
     conf = conf.replace("listener 8789\n", f"listener {port}\n")
+    # Mosquitto reports password-file and ACL permission problems at information level, which
+    # the stack does not log; the tests turn it on to see them.
+    conf += "\nlog_type information\n"
 
     # ANKERCTL_TEST_BROKER=container skips the system binary (to exercise the image path).
     choice = os.environ.get("ANKERCTL_TEST_BROKER", "")
@@ -120,6 +164,7 @@ def broker(tmp_path_factory):
         conf = (
             conf.replace("/mosquitto/certs/", f"{certs}/")
             .replace("/mosquitto/config/", f"{config}/")
+            .replace("/mosquitto/auth/", f"{config}/")
             .replace("/mosquitto/data/", f"{data}/")
         )
         (config / "mosquitto.conf").write_text(conf, encoding="utf-8")
@@ -131,34 +176,23 @@ def broker(tmp_path_factory):
         if runtime is None:
             pytest.skip("neither mosquitto nor podman/docker is available")
         (config / "mosquitto.conf").write_text(conf, encoding="utf-8")
-        # The container's mosquitto user (1883) reads these; only test keys in a temp dir.
-        for path in [*certs.iterdir(), *config.iterdir()]:
-            path.chmod(0o644)
-        for path in (base, certs, config, data):
-            path.chmod(0o777)
-        run = subprocess.run(
-            [
-                runtime, "run", "-d", "--network", "host",
-                "-v", f"{config}:/mosquitto/config:ro", "-v", f"{certs}:/mosquitto/certs:ro",
-                "-v", f"{data}:/mosquitto/data", IMAGE,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )  # fmt: skip
-        if run.returncode != 0:
-            pytest.skip(f"could not start {IMAGE}: {run.stderr.strip()[:200]}")
-        container = run.stdout.strip()
-        started = _wait_for_port(port)
+        # The password file and ACL stay 0600 and the operator's: the compose entrypoint hands
+        # copies to the container's mosquitto user, as in docker-compose_offline.yaml.
+        shutil.copy(config / "acl", config / "acl.generated")
+        container, started = _start_container(runtime, port, config, certs, data, base)
     try:
         if not started:
-            if proc:
-                output = (base / "mosquitto.log").read_text()
-            else:
-                logs = subprocess.run([runtime, "logs", container], capture_output=True, text=True, timeout=60)
-                output = logs.stdout + logs.stderr
+            output = (base / "mosquitto.log").read_text() if proc else _container_logs(runtime, container)
             pytest.fail(f"mosquitto did not start:\n{output}")
+
+        def read_log():
+            if proc is not None:
+                return (base / "mosquitto.log").read_text(encoding="utf-8", errors="replace")
+            return _container_logs(runtime, container)
+
         yield SimpleNamespace(
+            read_log=read_log,
+            other_user=f"{PRINTER_USER_PREFIX}{OTHER_SN}",
             port=port,
             certs=certs,
             ca=certs / "ca-cert.pem",
@@ -364,3 +398,66 @@ def test_setup_certs_makes_private_keys_and_a_renewable_broker_certificate(tmp_p
     assert x509("-serial") != first
     verify = _openssl("verify", "-CAfile", str(certs / "ca-cert.pem"), str(certs / "server-cert.pem"), check=False)
     assert verify.returncode == 0, "the renewed certificate comes from the same CA"
+
+
+def test_the_broker_loads_its_accounts_and_acl_without_warnings(broker):
+    """T-08.2-09: Mosquitto warns (and says future versions will refuse) when the password file
+    or ACL is readable by others or not owned by its own user; the per-printer ACL has no
+    pattern lines, so no '%u'/'%c' warning either."""
+    log = broker.read_log()
+    assert "Opening ipv4 listen socket" in log or "Opening ipv6 listen socket" in log
+    assert PERMISSION_WARNING not in log
+    assert [line for line in log.splitlines() if "Warning:" in line] == []
+
+
+def _raw_client(broker, username, received):
+    client = paho.Client(paho.CallbackAPIVersion.VERSION2, client_id=f"test-{username}")
+    client.tls_set(ca_certs=str(broker.ca))
+    client.username_pw_set(username, broker.accounts[username])
+    client.on_message = lambda c, u, msg: received.append(msg.topic)
+    client.connect("localhost", broker.port, 10)
+    client.loop_start()
+    return client
+
+
+def test_a_printer_cannot_reach_another_printers_topics(broker, local_env):
+    """T-08.2-09: each printer account is limited to its own serial's trees; ankerctl's account
+    reaches every printer's."""
+    own, other = broker.sn, OTHER_SN
+    seen_by_other, seen_by_ankerctl = [], []
+    intruder = _raw_client(broker, broker.other_user, seen_by_other)
+    watcher = _raw_client(broker, "ankerctl", seen_by_ankerctl)
+    try:
+        intruder.subscribe("#")
+        watcher.subscribe(f"/device/maker/{other}/#")
+        watcher.subscribe(f"/device/maker/{own}/#")
+        with _printer(broker) as printer:
+            printer.fetch(timeout=0.5)
+            time.sleep(0.5)
+            # the other printer publishes into this printer's command topic: dropped
+            intruder.publish(f"/device/maker/{own}/command", b"x", qos=1).wait_for_publish(5)
+            # and into its own: delivered to ankerctl
+            intruder.publish(f"/device/maker/{other}/command", b"y", qos=1).wait_for_publish(5)
+            # this printer's notice must not reach the other printer
+            printer._mqtt.publish(f"/phone/maker/{own}/notice", b"z", qos=1).wait_for_publish(5)
+            end = time.monotonic() + 10
+            while f"/device/maker/{other}/command" not in seen_by_ankerctl and time.monotonic() < end:
+                printer.fetch(timeout=0.1)
+            time.sleep(0.5)
+    finally:
+        for client in (intruder, watcher):
+            client.loop_stop()
+            client.disconnect()
+    assert f"/device/maker/{other}/command" in seen_by_ankerctl
+    assert f"/device/maker/{own}/command" not in seen_by_ankerctl
+    assert not [topic for topic in seen_by_other if f"/{own}/" in topic]
+
+
+def test_connection_notices_name_the_account(broker, local_env):
+    """The stack's log levels keep one line per client connect with its username."""
+    ankerctl = cli.mqtt.mqtt_open(_manager(broker.cfg), 0, insecure=False)
+    ankerctl.close()
+    end = time.monotonic() + 5
+    while "u'ankerctl'" not in broker.read_log() and time.monotonic() < end:
+        time.sleep(0.1)
+    assert any("New client connected" in line and "u'ankerctl'" in line for line in broker.read_log().splitlines())
