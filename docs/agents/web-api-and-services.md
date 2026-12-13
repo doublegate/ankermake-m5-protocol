@@ -26,6 +26,14 @@ OctoPrint's paths one by one, because native routes share prefixes with them
 Flask's default pages are unchanged. User-facing description: `documentation/octoprint-api.md`. Contract tests against recorded
 OctoPrint 2.0.3 responses: `tests/test_octoprint_contract.py` (re-record with
 `scripts/record_octoprint_responses.py`); a new endpoint should get a recording and a test there.
+The write routes (`POST /api/job`, `/api/connection`, `/api/printer/tool|bed|printhead|command`)
+parse requests with the helpers in `web/octoprint.py` (`command_of()`, `tool_target()`,
+`jog_gcode()`, `command_lines()`, ...), which raise `web.octoprint.CommandError` (status + message,
+turned into JSON by the blueprint's error handler); they refuse with 409 when the printer is not
+online (`_require_operational()`), then borrow the MQTT service and send the same commands as the
+native routes. `/api/printer/command` uses `web.routes.printer.motion_blocked()`, the SEC-13 guard
+the G-code console uses, and its 200-line cap; temperatures clamp with
+`filament_swap._hotend_nozzle_max_c()` and `cli.model.HOTEND_BED_MAX_C`.
 Authentication on those paths is `_check_octoprint_auth()` (`web/auth.py`, called from
 `_check_api_key()`): admin key, signed-in session or an application key (`web/appkeys.py`,
 blueprint `appkeys` in `web/routes/appkeys.py`) within its scope (`web.octoprint.required_scope()`;

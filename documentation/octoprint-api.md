@@ -33,6 +33,11 @@ shapes served. The route is public (no key needed), as before.
 | `/api/printer` | GET | nozzle (`tool0`) and bed temperatures, the state text and OctoPrint's eleven state flags, from the printer's MQTT state; `exclude=temperature,state` honoured; `history=true` adds an empty `temperature.history`; no `sd` key (the M5 has no SD card OctoPrint could drive); `409` when the printer has sent nothing for 60 s |
 | `/api/printer/chamber`, `/api/printer/sd` | GET | `409`: the M5 has neither |
 | `/api/job` | GET | file name, progress and times of the current print; size and date when the file is in the print archive; `printTimeLeftOrigin: "estimate"` |
+| `/api/connection` | POST | `connect`: `204` when ankerctl holds the printer's MQTT connection (nothing is opened; ankerctl owns it), `409` otherwise; `disconnect`, `repair`: `501` |
+| `/api/job` | POST | `pause` with `action` `pause`, `resume` or `toggle` (the default), `cancel`, `start`; see [Job and printer control](#job-and-printer-control) |
+| `/api/printer/tool`, `/api/printer/bed` | POST | `target` temperatures, clamped; see below |
+| `/api/printer/printhead` | POST | `home` and `jog`; see below |
+| `/api/printer/command` | POST | G-code, with the console's guard; see below |
 | `/api/files/local` | POST | upload from a slicer (`print=true` prints, the default `false` only transfers the file) |
 | `/api/files`, `/api/files/local` | GET | ankerctl's print archive as OctoPrint's flat `local` storage: `name`/`path` are the stored (unique) file name, `display` the name it was uploaded with, `size`, `date`, `type: "machinecode"`, `refs` (resource and download URLs), and `gcodeAnalysis.estimatedPrintTime` from the `;TIME:` marker ankerctl writes into each upload; `free`/`total` are the archive quota (`PRINT_HISTORY_MAX_ARCHIVE_MB`) when set, else the disk's; `recursive` is accepted (the archive has no folders); with `?printer_index=N` only that printer's files (and files archived before ankerctl recorded printers) |
 | `/api/files/local/<path>` | GET | one archived file, `404` when unknown |
@@ -134,12 +139,36 @@ The Setup page uses ankerctl's own routes, `GET`/`POST /api/octoprint/appkeys`,
 `DELETE /api/octoprint/appkeys/<id>` and `POST`/`DELETE /api/octoprint/pairing` (opening pairing
 needs a signed-in session).
 
+## Job and printer control
+
+All of these need the `control` scope, answer `204` with no body on success, and answer `409`
+`{"error": "Printer is not operational"}` when the printer has sent nothing over MQTT for 60 s
+(ankerctl has no connection to it). They go through the same MQTT commands as ankerctl's own
+buttons and console, so the native guards apply.
+
+| Request | What ankerctl does | Refusals |
+|---|---|---|
+| `POST /api/job {"command": "pause", "action": "pause"\|"resume"\|"toggle"}` | print control 2 (pause) or 3 (resume); `toggle` (the default) pauses a running print and resumes a paused one; a pause of a paused print or a resume of a running one sends nothing (`204`, as OctoPrint) | `409` when nothing prints; `400` for another `action` |
+| `POST /api/job {"command": "cancel"}` | print control 4 (stop), also while a print is starting | `409` when nothing prints |
+| `POST /api/job {"command": "start"}` | prints the selected file | `409` while a print is active or starting, `409` when no file is selected (OctoPrint 2.0.3 answers `204` and does nothing) |
+| `POST /api/job {"command": "restart"}` | | `501`: the M5 cannot restart a job from the beginning |
+| `POST /api/printer/tool {"command": "target", "targets": {"tool0": 210}}` | `M104 S<t>`, rounded to whole degrees and clamped to 0..260 °C (300 °C with an all-metal hotend: the per-printer Setup option, or a model that ships with one), as the filament paths clamp | `400` for any tool but `tool0` (the M5 has one extruder; OctoPrint ignores unknown tools) or a non-numeric target; `select`, `offset`, `extrude`, `flowrate`: `501` |
+| `POST /api/printer/bed {"command": "target", "target": 60}` | `M140 S<t>`, clamped to 0..100 °C | `400` for a non-numeric target; `offset`: `501` |
+| `POST /api/printer/printhead {"command": "home", "axes": ["x", "y"]}` | the printer's native homing: `x`/`y` home X and Y together (the M5 has no single-axis XY home); any list with `z` homes every axis (the M5's Z home does) | `409` while a print is active, paused or starting; `400` for an empty list or another axis |
+| `POST /api/printer/printhead {"command": "jog", "x": 10, "y": -5, "z": 1}` | `G91`, `G0 ... F<speed>`, `G90`, as the jog buttons send it; `absolute: true` sends `G90`, `G0 ...`; `speed` in mm/min (default 3000, 600 when `z` moves) | as for `home`; `400` for no axis, a move beyond ±300 mm, or a speed outside 0..30000; `feedrate`: `501` |
+| `POST /api/printer/command {"command": "M106 S255"}` or `{"commands": [...]}` | the lines (comments stripped) through ankerctl's G-code console path: at most 200 lines | `400` when both `command` and `commands` (or either with `script`) are given, when neither is, or when no executable line remains; `409` **while a print is active** for motion, homing, levelling, positioning-mode, stepper and emergency-stop commands (SEC-13: `G0`-`G3`, `G28`, `G29`, `G90`-`G92`, `M18`, `M84`, `M112`, `M502`, `M420 S0`; parsed as Marlin does, failing closed); `script`: `501` |
+
+The fan has no endpoint of its own in OctoPrint's API; clients send `M106`/`M107` through
+`/api/printer/command`, which is allowed while printing.
+
 ## Errors
 
 On OctoPrint's paths, errors are JSON, `{"error": "<message>"}`, never an HTML page: `403` for a
 missing, wrong or insufficient key, `404` for
 an unknown path or file, `405` for a wrong method, `409` when the printer's state does not allow
-the request (offline, busy), `400` for invalid input. Routes elsewhere in ankerctl keep their
+the request (offline, busy), `400` for invalid input or unknown commands, `501` for a command
+OctoPrint knows that the M5 or ankerctl cannot carry out (`restart`, `disconnect`, tool offsets,
+scripts), `503` when ankerctl's MQTT service for the printer is not available. Routes elsewhere in ankerctl keep their
 own error pages. The upload's own refusals (`503` when the printer cannot be reached) stay plain
 text, because PrusaSlicer and OrcaSlicer show that text to the user.
 
@@ -151,7 +180,9 @@ sanitised in `tests/data/octoprint_2_0_3_responses.json`: same status code, no k
 does not send, the same JSON types, and, where clients need it, every key OctoPrint sends. A
 second set pins what each client checks: OrcaSlicer's and PrusaSlicer's `/api/version` rule,
 Home Assistant's exact 204/201 app-key statuses, `upnpUuid`, 409 and 403, and Cura's 409 and
-the fields it reads. Known, deliberate differences: `POST /api/logout` answers 204 (OctoPrint
+the fields it reads. The write side is compared by status code and error body for every command recorded. Known,
+deliberate differences: `POST /api/job {"command": "start"}` with nothing selected and a target for
+a tool other than `tool0` answer 409 and 400 (OctoPrint 2.0.3: 204, ignored); `POST /api/logout` answers 204 (OctoPrint
 2.0.3 answers 200, its docs say 204); `gcodeAnalysis` carries only `estimatedPrintTime`;
 `/api/settings` is a subset. `scripts/record_octoprint_responses.py` records the fixture again
 (only responses are stored, never OctoPrint's AGPL code).

@@ -74,6 +74,12 @@
       "code": null,
       "exception": "ServiceUnavailableError",
       "handler": "_service_unavailable"
+    },
+    {
+      "blueprint": "octoprint",
+      "code": null,
+      "exception": "CommandError",
+      "handler": "_command_error"
     }
   ],
   "rules": [
@@ -169,6 +175,14 @@
       "endpoint": "octoprint.app_api_octoprint_connection",
       "methods": [
         "GET"
+      ],
+      "rule": "/api/connection",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_connection_command",
+      "methods": [
+        "POST"
       ],
       "rule": "/api/connection",
       "websocket": false
@@ -406,6 +420,14 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_job_command",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/job",
+      "websocket": false
+    },
+    {
       "endpoint": "octoprint.app_api_octoprint_login",
       "methods": [
         "POST"
@@ -518,6 +540,14 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_bed",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/bed",
+      "websocket": false
+    },
+    {
       "endpoint": "printer.app_api_printer_bed_leveling",
       "methods": [
         "GET"
@@ -539,6 +569,14 @@
         "GET"
       ],
       "rule": "/api/printer/chamber",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_command",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/command",
       "websocket": false
     },
     {
@@ -566,6 +604,14 @@
       "websocket": false
     },
     {
+      "endpoint": "octoprint.app_api_octoprint_printhead",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/printhead",
+      "websocket": false
+    },
+    {
       "endpoint": "printer.app_api_printer_runtime_state",
       "methods": [
         "GET"
@@ -587,6 +633,14 @@
         "GET"
       ],
       "rule": "/api/printer/settings-summary",
+      "websocket": false
+    },
+    {
+      "endpoint": "octoprint.app_api_octoprint_tool",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/printer/tool",
       "websocket": false
     },
     {

@@ -91,6 +91,9 @@ def record(rec: Recorder) -> None:
     rec.save("connection_closed", rec.call("GET", "/api/connection"))
     rec.save("printer_offline", rec.call("GET", "/api/printer"))
     rec.save("job_offline", rec.call("GET", "/api/job"))
+    rec.save("job_pause_offline", rec.call("POST", "/api/job", {"command": "pause", "action": "pause"}))
+    rec.save("tool_offline", rec.call("POST", "/api/printer/tool", {"command": "target", "targets": {"tool0": 0}}))
+    rec.save("command_offline", rec.call("POST", "/api/printer/command", {"command": "M115"}))
     rec.save("settings", rec.call("GET", "/api/settings"))
     rec.save("currentuser", rec.call("GET", "/api/currentuser"))
     rec.save("login_passive", rec.call("POST", "/api/login", {"passive": True}))
@@ -116,6 +119,19 @@ def record(rec: Recorder) -> None:
     rec.save("printer_exclude", rec.call("GET", "/api/printer?exclude=temperature,sd"))
     rec.save("printer_chamber", rec.call("GET", "/api/printer/chamber"))
     rec.save("job_operational", rec.call("GET", "/api/job"))
+    rec.save("tool_target", rec.call("POST", "/api/printer/tool", {"command": "target", "targets": {"tool0": 0}}))
+    rec.save("tool_bad_target", rec.call("POST", "/api/printer/tool", {"command": "target", "targets": {"tool9": 0}}))
+    rec.save("bed_target", rec.call("POST", "/api/printer/bed", {"command": "target", "target": 0}))
+    rec.save("printhead_home", rec.call("POST", "/api/printer/printhead", {"command": "home", "axes": ["x", "y"]}))
+    rec.save("printhead_jog", rec.call("POST", "/api/printer/printhead", {"command": "jog", "x": 1, "y": -1}))
+    rec.save("command_single", rec.call("POST", "/api/printer/command", {"command": "M115"}))
+    rec.save("command_list", rec.call("POST", "/api/printer/command", {"commands": ["M115", "M114"]}))
+    rec.save("command_mixed", rec.call("POST", "/api/printer/command", {"command": "M115", "commands": ["M114"]}))
+    rec.save("command_unknown", rec.call("POST", "/api/printer/command", {"foo": 1}))
+    rec.save("job_pause_idle", rec.call("POST", "/api/job", {"command": "pause", "action": "pause"}))
+    rec.save("job_start_nothing", rec.call("POST", "/api/job", {"command": "start"}))
+    rec.save("job_unknown", rec.call("POST", "/api/job", {"command": "nosuchthing"}))
+    rec.save("connection_connect", rec.call("POST", "/api/connection", {"command": "connect"}))
     boundary = uuid.uuid4().hex
     gcode = b";TIME:600\nG28\n" + b"G1 X10 Y10 F3000\nG4 P500\n" * 400 + b"M84\n"
     body = (
@@ -124,23 +140,47 @@ def record(rec: Recorder) -> None:
     ).encode()
     tail = f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="print"\r\n\r\nfalse\r\n--{boundary}--\r\n'
     body += gcode + tail.encode()
-    rec.call("POST", "/api/files/local", raw=body, content_type=f"multipart/form-data; boundary={boundary}")
+    multipart = f"multipart/form-data; boundary={boundary}"
+    rec.save("upload", rec.call("POST", "/api/files/local", raw=body, content_type=multipart))
+    bad_fields = (("upload_bad_path", "path", "../outside"), ("upload_bad_name", "filename", "a\nb.gcode"))
+    for name, field, value in bad_fields:
+        bad = body.replace(
+            f"--{boundary}--".encode(),
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n--{boundary}--'.encode(),
+        )
+        rec.save(name, rec.call("POST", "/api/files/local", raw=bad, content_type=multipart))
+    # OctoPrint 2.0.3 sanitises both (folder "outside", file "ab.gcode"); remove them so runs repeat.
+    for leftover in ("/api/files/local/outside", "/api/files/local/ab.gcode"):
+        rec.call("DELETE", leftover)
     time.sleep(3)
     rec.save("files", rec.call("GET", "/api/files"))
     rec.save("files_local", rec.call("GET", "/api/files/local"))
     rec.save("file_local", rec.call("GET", "/api/files/local/cube.gcode"))
     rec.save("file_local_missing", rec.call("GET", "/api/files/local/missing.gcode"))
     rec.save("files_sdcard", rec.call("GET", "/api/files/sdcard"))
-    rec.call("POST", "/api/files/local/cube.gcode", {"command": "select", "print": True})
+    rec.save("file_unknown_command", rec.call("POST", "/api/files/local/cube.gcode", {"command": "nosuchthing"}))
+    rec.save("file_select_missing", rec.call("POST", "/api/files/local/missing.gcode", {"command": "select"}))
+    rec.save("file_select", rec.call("POST", "/api/files/local/cube.gcode", {"command": "select"}))
+    rec.save("job_selected", rec.call("GET", "/api/job"))
+    rec.save("file_unselect", rec.call("POST", "/api/files/local/cube.gcode", {"command": "unselect"}))
+    rec.call("POST", "/api/files/local/cube.gcode", {"command": "select"})
+    rec.save("job_start", rec.call("POST", "/api/job", {"command": "start"}))
     time.sleep(4)
     rec.save("job_printing", rec.call("GET", "/api/job"))
     rec.save("printer_printing", rec.call("GET", "/api/printer"))
     rec.save("connection_printing", rec.call("GET", "/api/connection"))
-    rec.call("POST", "/api/job", {"command": "pause", "action": "pause"})
+    rec.save("job_start_printing", rec.call("POST", "/api/job", {"command": "start"}))
+    rec.save("printhead_printing", rec.call("POST", "/api/printer/printhead", {"command": "jog", "x": 1}))
+    rec.save("file_delete_printing", rec.call("DELETE", "/api/files/local/cube.gcode"))
+    rec.save("job_resume_printing", rec.call("POST", "/api/job", {"command": "pause", "action": "resume"}))
+    rec.save("job_pause", rec.call("POST", "/api/job", {"command": "pause", "action": "pause"}))
     time.sleep(3)
     rec.save("job_paused", rec.call("GET", "/api/job"))
     rec.save("printer_paused", rec.call("GET", "/api/printer"))
-    rec.call("POST", "/api/job", {"command": "cancel"})
+    rec.save("job_cancel", rec.call("POST", "/api/job", {"command": "cancel"}))
+    time.sleep(3)
+    rec.save("file_delete", rec.call("DELETE", "/api/files/local/cube.gcode"))
+    rec.save("file_delete_missing", rec.call("DELETE", "/api/files/local/cube.gcode"))
     rec.save("method_not_allowed", rec.call("DELETE", "/api/version"))
 
 
