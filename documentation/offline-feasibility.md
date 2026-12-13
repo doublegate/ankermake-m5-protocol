@@ -33,7 +33,7 @@ no relay. The `open_wan` path exists in the code but is never invoked.
 | GCode file upload (web UI + CLI) | PPPP DRW/AABB frames | `web/service/filetransfer.py:109-129`, `cli/pppp.py:273-310` |
 | Start print | `FileTransfer.END` over PPPP — **no MQTT round-trip needed** | `web/service/filetransfer.py:129` |
 | Camera stream (H.264) | PPPP channel 1, `START_LIVE` command | `web/service/video.py:170`, `ankerctl.py:459` |
-| LAN discovery | Blind UDP broadcast to `255.255.255.255:32108` | `cli/pppp.py:104-149`, `libflagship/ppppapi.py:351-358` |
+| LAN discovery | Blind UDP broadcast to `255.255.255.255:32108` and, on Linux, each interface's directed broadcast address | `cli/pppp.py` (`lan_search`), `libflagship/lanbroadcast.py`, `libflagship/ppppapi.py` (`open_broadcast`) |
 | Printer LED / video quality | PPPP command | `web/service/video.py` |
 
 PPPP session establishment requires only the printer's **DUID** — not the DSK/p2p_key. The

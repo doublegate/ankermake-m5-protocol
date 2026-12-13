@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Any
 from tqdm import tqdm
 
 import cli.util
+from libflagship.lanbroadcast import lan_broadcast_targets
 from libflagship.pktdump import PacketWriter
 from libflagship.pppp import Duid, FileTransfer, P2PCmdType, PktLanSearch, PktPunchPkt
-from libflagship.ppppapi import AnkerPPPPApi, AnkerPPPPAsyncApi, FileUploadInfo, PPPPState
+from libflagship.ppppapi import PPPP_LAN_PORT, AnkerPPPPApi, AnkerPPPPAsyncApi, FileUploadInfo, PPPPState
 
 if TYPE_CHECKING:
     from cli.config import AnkerConfigManager
@@ -157,6 +158,21 @@ def probe_printer_ip(
             log.debug(f"PPPP socket close failed: {exc}")
 
 
+def _send_lan_search(api: AnkerPPPPApi, targets: list[tuple[str, int]]) -> None:
+    """Send one LAN search to every target; raise only if none of them could be sent."""
+    last_error: OSError | None = None
+    sent = 0
+    for target in targets:
+        try:
+            api.send(PktLanSearch(), addr=target)
+            sent += 1
+        except OSError as exc:
+            last_error = exc
+            log.debug("LAN search: could not send to %s: %s", target[0], exc)
+    if not sent and last_error is not None:
+        raise last_error
+
+
 def lan_search(
     config: "AnkerConfigManager",
     timeout: float | None = 1.0,
@@ -166,13 +182,16 @@ def lan_search(
     discovered = []
     api = pppp_open_broadcast(dumpfile=dumpfile)
     try:
+        # 255.255.255.255 only leaves through the default-route interface; a printer on
+        # another network of a multi-homed host needs that network's directed broadcast.
+        targets = [(host, PPPP_LAN_PORT) for host in lan_broadcast_targets()]
         total_timeout = max(float(timeout or 0.0), _PPPP_LAN_SEARCH_MIN_WINDOW)
         max_attempts = max(1, int(retries or 1))
         per_attempt_timeout = max(total_timeout / max_attempts, _PPPP_LAN_SEARCH_MIN_WINDOW)
         deadline = time.monotonic() + total_timeout
         seen = set()
         for attempt in range(max_attempts):
-            api.send(PktLanSearch())
+            _send_lan_search(api, targets)
             attempt_deadline = min(deadline, time.monotonic() + per_attempt_timeout)
             while time.monotonic() < attempt_deadline:
                 remaining = max(0.05, attempt_deadline - time.monotonic())

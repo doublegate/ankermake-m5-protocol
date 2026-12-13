@@ -135,7 +135,7 @@ def test_lan_search_retries_and_deduplicates_replies(monkeypatch):
                 TimeoutError(),
             ]
 
-        def send(self, pkt):
+        def send(self, pkt, addr=None):
             self.send_calls += 1
 
         def recv(self, timeout=None):
@@ -149,6 +149,7 @@ def test_lan_search_retries_and_deduplicates_replies(monkeypatch):
     fake_api = FakeBroadcastApi()
 
     monkeypatch.setattr("cli.pppp.pppp_open_broadcast", lambda dumpfile=None: fake_api)
+    monkeypatch.setattr("cli.pppp.lan_broadcast_targets", lambda: ["255.255.255.255"])
     monkeypatch.setattr("cli.pppp.time.sleep", lambda seconds: None)
     monkeypatch.setattr(
         "cli.pppp.persist_printer_ip",
