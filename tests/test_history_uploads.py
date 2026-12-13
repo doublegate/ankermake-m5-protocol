@@ -364,3 +364,19 @@ def test_retention_keeps_a_pending_print(tmp_path, monkeypatch):
         assert h.delete_archived_file(old, printer_index=0) == "deleted"
     finally:
         h.close()
+
+
+def test_the_quota_check_counts_the_thumbnail(tmp_path, monkeypatch):
+    """The quota counts a file with its extracted thumbnail, so admission must too (Codex review)."""
+    import cli.util
+    from web.service.history import ArchiveQuotaError
+
+    monkeypatch.setenv("PRINT_HISTORY_MAX_ARCHIVE_MB", "1")
+    monkeypatch.setattr(cli.util, "extract_gcode_thumbnail", lambda data: b"p" * (460 * 1024))
+    h = PrintHistory(db_path=str(tmp_path / "history.db"), printer_index=0)
+    try:
+        with pytest.raises(ArchiveQuotaError):
+            h.archive_upload("thumbed.gcode", b";" + b"x" * (614 * 1024))
+        assert os.listdir(h.archive_dir) == []
+    finally:
+        h.close()

@@ -467,7 +467,9 @@ class PrintHistory(SqliteStore):
                 f"keeping at least {storage.min_free_bytes()} in reserve (ANKERCTL_MIN_FREE_MB)",
             )
 
-        self._check_quota_room(size, print_requested)
+        # The quota counts the extracted thumbnail too, so the admission does.
+        thumbnail_bytes = cli.util.extract_gcode_thumbnail(data)
+        self._check_quota_room(size + len(thumbnail_bytes or b""), print_requested)
         safe_name = self._sanitize_archive_filename(filename)
         stored_name = f"{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}_{safe_name}"
         archive_path = os.path.join(archive_dir, stored_name)
@@ -478,7 +480,6 @@ class PrintHistory(SqliteStore):
             with contextlib.suppress(OSError):
                 os.unlink(archive_path)  # never leave a truncated archive behind
             raise
-        thumbnail_bytes = cli.util.extract_gcode_thumbnail(data)
         if thumbnail_bytes:
             thumbnail_path = self._thumbnail_abspath(self._thumbnail_relpath(stored_name))
             if thumbnail_path:
